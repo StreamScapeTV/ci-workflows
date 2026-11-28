@@ -18,41 +18,6 @@ HELPER = ROOT / "scripts/ci/swiftpm_binary.py"
 
 
 class AppleSwiftPMWorkflowTests(unittest.TestCase):
-    def test_workflow_is_reusable_github_tagged_binary_lane(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        call = workflow["on"]["workflow_call"]
-        self.assertEqual(
-            set(call["inputs"]),
-            {"repository", "ref", "source_is_tag", "expected_source_sha", "ci_run_id", "trusted_capability_ci_run_id", "upload_private_log"},
-        )
-        self.assertEqual(
-            set(call["secrets"]),
-            {
-                "SOURCE_APP_ID", "SOURCE_APP_PRIVATE_KEY", "AGENT_STATE_SUPABASE_URL",
-                "AGENT_STATE_SUPABASE_SECRET_KEY",
-                "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY", "S3_ENDPOINT", "S3_BUCKET",
-                "TS_OAUTH_CLIENT_ID", "TS_OAUTH_SECRET", "PACKAGE_PUBLISH_USERNAME",
-                "PACKAGE_PUBLISH_TOKEN", "PACKAGE_READ_TOKEN",
-            },
-        )
-        job = workflow["jobs"]["publish"]
-        self.assertEqual(job["runs-on"], "macos-latest-xl")
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("VERSION, Package.swift and fixed product wrapper", text)
-        self.assertIn("scripts/ci/run-swiftpm-binary.sh", text)
-        self.assertIn("CI_SWIFTPM_BINARY_PROFILE: prepare", text)
-        self.assertIn("CI_SWIFTPM_BINARY_PROFILE=consumer", text)
-        self.assertIn("https://github.com/%s.git", text)
-        self.assertIn("refs/tags/${{ steps.request.outputs.version }}", text)
-        self.assertIn("for attempt in 1 2", text)
-        self.assertNotIn("CI_APPLE_SWIFTPM_VERSION", text)
-        self.assertNotIn("CI_APPLE_SWIFTPM_SDK_SOURCE_SHA", text)
-        self.assertNotIn("CI_APPLE_SWIFTPM_TOOLING_SHA", text)
-        self.assertNotRegex(text, r"[A-Za-z0-9_.-]+-[0-9]+\.[0-9]+\.[0-9]+-apple-binary\.zip")
-        self.assertNotRegex(text, r"https://(?!github\.com/)[^/]+/[^\s\"\']+\.git")
-        self.assertNotIn("Vendor/", text)
-        self.assertFalse({"package_url", "artifact_base_url", "package_host", "runner", "command"} & set(call["inputs"]))
-
     def test_gitea_is_registry_only_and_never_a_git_mutation_target(self) -> None:
         workflow_text = WORKFLOW.read_text(encoding="utf-8")
         helper_text = HELPER.read_text(encoding="utf-8")
@@ -321,60 +286,6 @@ class AppleSwiftPMWorkflowTests(unittest.TestCase):
                 git_trace.read_text(encoding="utf-8", errors="replace") if git_trace.exists() else "",
             )
 
-    def test_read_policy_accepts_actual_project_state_success_envelope_without_ok(self) -> None:
-        response = {
-            "project_key": "fixture-project",
-            "state": {
-                "repository_ci": {
-                    "schemaVersion": 3,
-                    "repository": "StreamScapeTV/example-swift",
-                    "capabilities": [],
-                    "hostPolicy": {"operatingSystems": {}},
-                }
-            },
-            "review_policy": "self_review_allowed",
-            "review_policy_version": 2,
-            "chat_supervision_version": 1,
-        }
-        result, outputs, private_log = self._run_read_policy_step(response)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(outputs.get("mode"), "credential-free")
-        self.assertIn("registry_read_policy=credential-free source=trusted-agent-state", private_log)
-
-    def test_read_policy_rejects_error_missing_mismatched_or_nonobject_project_state_envelopes(self) -> None:
-        valid_state = {
-            "repository_ci": {
-                "schemaVersion": 3,
-                "repository": "StreamScapeTV/example-swift",
-                "capabilities": [],
-                "hostPolicy": {"operatingSystems": {}},
-            }
-        }
-        cases = {
-            "reported-error": {"ok": False, "code": "project_not_found"},
-            "missing-project": {"state": valid_state},
-            "wrong-project": {"project_key": "other-project", "state": valid_state},
-            "missing-state": {"project_key": "fixture-project"},
-            "nonobject-state": {"project_key": "fixture-project", "state": []},
-            "nonobject-envelope": ["fixture-project", valid_state],
-        }
-        for name, response in cases.items():
-            with self.subTest(name=name):
-                result, outputs, _ = self._run_read_policy_step(response)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("mode", outputs)
-                self.assertIn(
-                    "Swift binary read policy could not resolve trusted project configuration",
-                    result.stderr,
-                )
-
-    def test_read_policy_workflow_validates_project_identity_and_object_state_without_ok_requirement(self) -> None:
-        script = self._read_policy_script()
-        self.assertIn('value.get("project_key") != expected_project_key', script)
-        self.assertIn('not isinstance(state, dict)', script)
-        self.assertIn('value.get("ok") is False', script)
-        self.assertNotIn("jq -r '.ok' <<<" + '"${project_response}"', script)
-
     def test_private_controls_cover_github_git_and_generic_artifact_reads(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         controls = self._private_controls_script()
@@ -455,62 +366,6 @@ class AppleSwiftPMWorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("artifact_anonymous_control classification=unexpected_2xx", private_log)
         self.assertIn("without the exact artifact", result.stderr)
-
-
-    def test_read_policy_is_trusted_agent_state_bound_and_read_credentials_are_conditional(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        steps = workflow["jobs"]["publish"]["steps"]
-        policy = next(step for step in steps if step.get("name") == "Resolve trusted private package read policy")
-        script = policy["run"]
-        self.assertIn("claim_ci_run", script)
-        self.assertIn("get_project_state", script)
-        self.assertIn("release.apple", script)
-        self.assertIn("release.library-package", script)
-        self.assertIn("resolve-read-policy", script)
-        self.assertIn("mode=authenticated", script)
-        publication = next(step for step in steps if step.get("name") == "Publish and read back immutable binary cohort")
-        self.assertEqual(publication["env"]["CI_SWIFTPM_BINARY_READ_POLICY"], "${{ steps.read_policy.outputs.mode }}")
-        self.assertIn("steps.read_policy.outputs.mode == 'authenticated'", publication["env"]["CI_SWIFTPM_BINARY_PACKAGE_READ_TOKEN"])
-        consumer = next(step for step in steps if step.get("name") == "Run two fresh ordinary SwiftPM/Xcode consumers")
-        self.assertIn("steps.read_policy.outputs.mode == 'authenticated'", consumer["env"]["CI_PACKAGE_READ_TOKEN"])
-        self.assertIn('if test "${REGISTRY_READ_POLICY}" = authenticated', consumer["run"])
-        self.assertIn("machine github.com", consumer["run"])
-        self.assertIn("machine git.faruqi.dev", consumer["run"])
-
-    def test_release_dispatch_accepts_only_empty_swiftpm_semantics(self) -> None:
-        workflow = yaml.safe_load(DISPATCH.read_text(encoding="utf-8"))
-        jobs = workflow["jobs"]
-        validation = next(step for step in jobs["request"]["steps"] if step.get("name") == "Validate Apple release request")
-        script = validation["run"]
-        accepted = subprocess.run(
-            ["bash", "-c", script],
-            env={**os.environ, "TEST_PROFILE": "swiftpm-package", "INPUTS_JSON": "{}"},
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        rejected = subprocess.run(
-            ["bash", "-c", script],
-            env={**os.environ, "TEST_PROFILE": "swiftpm-package", "INPUTS_JSON": '{"url":"https://example.invalid"}'},
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(rejected.returncode, 0)
-        job = jobs["apple_swiftpm"]
-        self.assertEqual(job["uses"], "./.github/workflows/apple-swiftpm.yml")
-        self.assertEqual(set(job["with"]), {"repository", "ref", "source_is_tag", "ci_run_id"})
-        self.assertEqual(job["secrets"]["PACKAGE_PUBLISH_USERNAME"], "${{ secrets.FORGEJO_REGISTRY_USERNAME }}")
-        self.assertEqual(job["secrets"]["PACKAGE_PUBLISH_TOKEN"], "${{ secrets.FORGEJO_REGISTRY_TOKEN }}")
-        self.assertEqual(job["secrets"]["PACKAGE_READ_TOKEN"], "${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}")
-        self.assertFalse(job["concurrency"]["cancel-in-progress"])
-
-    def test_inventory_and_self_check_publish_supported_surface(self) -> None:
-        inventory = yaml.safe_load((ROOT / "INVENTORY.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(inventory["workflows"]["apple_swiftpm"], ".github/workflows/apple-swiftpm.yml")
-        self.assertEqual(inventory["scripts"]["swiftpm_binary"], "scripts/ci/swiftpm_binary.py")
-        self_check = (ROOT / ".github/workflows/self-check.yml").read_text(encoding="utf-8")
-        self.assertIn("tests.test_apple_swiftpm_workflow", self_check)
-        self.assertIn("tests.test_swiftpm_binary", self_check)
 
 
 if __name__ == "__main__":

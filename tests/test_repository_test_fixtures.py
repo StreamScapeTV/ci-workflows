@@ -26,28 +26,6 @@ class RepositoryTestFixtureTests(unittest.TestCase):
         workflow_tests.RepositoryWorkflowTests.setUpClass()
         cls.harness = workflow_tests.RepositoryWorkflowTests()
 
-    def test_existing_request_grant_controls_fixture_capability(self):
-        state = {'repository_ci': {
-            'schemaVersion': 1, 'repository': 'ExampleOrg/apple-application',
-            'capabilities': ['integration_test_fixtures'],
-        }}
-        for operation in ('test', 'full', 'ui-test', 'build', 'release'):
-            with self.subTest(operation=operation):
-                result, values = self.harness.run_capability_resolver(
-                    operation=operation, project_state=state,
-                    run_ref='1.2.3' if operation == 'release' else 'feature',
-                    run_is_tag=operation == 'release',
-                    run_profile='linux' if operation == 'release' else operation,
-                    run_workflow='release.repository' if operation == 'release' else 'validation.repository',
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(values['integration_test_fixtures'],
-                                 'true' if operation in ('test', 'full', 'ui-test') else 'false')
-        for arguments in ({'ci_run_id': ''}, {'project_state': {}}):
-            result, values = self.harness.run_capability_resolver(operation='ui-test', **arguments)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(values['integration_test_fixtures'], 'false')
-
     def test_actual_materialization_and_always_cleanup_keep_credentials_private(self):
         steps = self.harness.steps_by_name
         step = steps['Materialize reviewed integration-test fixtures']

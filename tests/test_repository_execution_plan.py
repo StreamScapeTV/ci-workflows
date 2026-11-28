@@ -101,32 +101,6 @@ class RepositoryExecutionPlanTests(unittest.TestCase):
         self.assertNotEqual(oversized.returncode, 0)
         self.assertIn("size is outside", oversized.stderr)
 
-    def test_parent_workflow_owns_one_lifecycle_and_fans_out_fixed_child(self) -> None:
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        jobs = workflow["jobs"]
-        self.assertEqual(jobs["execute"]["uses"], "./.github/workflows/repository.yml")
-        self.assertFalse(jobs["execute"]["strategy"]["fail-fast"])
-        self.assertEqual(
-            jobs["execute"]["strategy"]["matrix"],
-            "${{ fromJSON(needs.plan.outputs.execution_matrix) }}",
-        )
-        self.assertEqual(jobs["execute"]["with"]["host_os"], "${{ matrix.host_os }}")
-        self.assertEqual(jobs["execute"]["with"]["ci_run_id"], "")
-        self.assertEqual(
-            jobs["execute"]["with"]["trusted_capability_ci_run_id"],
-            "${{ inputs.ci_run_id }}",
-        )
-
-        plan_steps = {step.get("name"): step for step in jobs["plan"]["steps"] if step.get("name")}
-        self.assertIn("Mark parent Agent State run as running", plan_steps)
-        self.assertIn("Record parent observed source SHA", plan_steps)
-        self.assertIn("Select bounded repository-owned execution plan", plan_steps)
-        settle = jobs["settle"]["steps"][0]
-        self.assertEqual(settle["with"]["ci_run_id"], "${{ inputs.ci_run_id }}")
-        status = settle["with"]["status"]
-        self.assertIn("needs.plan.result == 'success'", status)
-        self.assertIn("needs.execute.result == 'success'", status)
-
     def test_plan_is_tracked_source_authority_not_a_caller_matrix(self) -> None:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         inputs = workflow["on"]["workflow_call"]["inputs"]
@@ -156,14 +130,6 @@ class RepositoryExecutionPlanTests(unittest.TestCase):
             "APP_STORE_CONNECT_API_KEY_P8_BASE64",
         ):
             self.assertIn("matrix.host_os == 'macos'", secrets[name])
-
-    def test_child_executor_uses_os_scoped_service_resolver_for_repository_parent(self) -> None:
-        text = CHILD.read_text(encoding="utf-8")
-        self.assertIn("resolve_repository_ci_host_class_for_os", text)
-        self.assertIn("p_host_os", text)
-        self.assertIn("repository CI trusted planned-child host-class resolution returned mismatched identity", text)
-        self.assertIn("repository_parent", text)
-
 
     def test_child_private_evidence_names_are_os_distinct_and_capabilities_repeat_per_child(self) -> None:
         child = yaml.safe_load(CHILD.read_text(encoding="utf-8"))

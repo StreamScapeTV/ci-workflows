@@ -1,3 +1,4 @@
+# LEGACY_MIGRATION_RESIDUE: the release route of each consumer repository is the restored pre-20 Nov routing (AS#1225).
 """ci-broker entry workflows hand off to the restored pre-20 Nov workflows (AS#1225).
 
 The request the Agent State ci_runs claim used to return now comes from the broker's inputs

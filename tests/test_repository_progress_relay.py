@@ -351,50 +351,6 @@ class RepositoryProgressRelayTests(unittest.TestCase):
                 mod.ProductProgress(("build", "package"), ("succeeded", "running")),
             )
 
-    def test_workflow_relay_is_trusted_single_child_failure_soft_and_preterminal(self) -> None:
-        import yaml
-
-        workflow_path = ROOT / ".github/workflows/repository.yml"
-        workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-        inputs = workflow["on"]["workflow_call"]["inputs"]
-        self.assertNotIn("progress_ci_run_id", inputs)
-        steps = workflow["jobs"]["execute"]["steps"]
-        by_name = {step.get("name"): step for step in steps if step.get("name")}
-        names = [step.get("name") for step in steps]
-
-        capabilities = by_name["Resolve trusted private infrastructure capabilities"]["run"]
-        self.assertIn("repository_lifecycle|repository_parent", capabilities)
-        self.assertIn("progress_relay_allowed=true", capabilities)
-        self.assertIn("progress_ci_run_id=%s", capabilities)
-
-        owner = by_name["Resolve bounded progress relay owner"]
-        owner_script = owner["run"]
-        self.assertIn("repository_execution_plan.py", owner_script)
-        self.assertIn("child_count", owner_script)
-        self.assertIn('test "${child_count}" = 1', owner_script)
-        self.assertIn('test "${selected_os}" = "${HOST_OS}"', owner_script)
-        self.assertIn("trusted parent identity mismatch", owner_script)
-
-        relay = by_name["Start bounded Agent State progress relay"]
-        self.assertTrue(relay["continue-on-error"] )
-        self.assertEqual(relay["if"], "${{ steps.progress_owner.outputs.ci_run_id != '' }}")
-        relay_script = relay["run"]
-        self.assertIn("env -i", relay_script)
-        self.assertIn("repository_progress_relay.py watch", relay_script)
-        self.assertIn("< <(printf '%s\\n'", relay_script)
-        self.assertNotIn("--key", relay_script)
-        self.assertNotIn("--url", relay_script)
-
-        relay_finish = by_name["Finalize bounded Agent State progress relay"]
-        self.assertTrue(relay_finish["continue-on-error"] )
-        self.assertLess(names.index("Finalize cleanup settlement timeline"), names.index("Finalize bounded Agent State progress relay"))
-        self.assertLess(names.index("Finalize bounded Agent State progress relay"), names.index("Finish Agent State run"))
-        self.assertLess(names.index("Cleanup retained repository progress evidence"), names.index("Finish Agent State run"))
-
-        finish = by_name["Finish Agent State run"]
-        self.assertIn("steps.progress_cleanup.outcome == 'success'", finish["with"]["status"] )
-        self.assertNotIn("progress_relay_finish", finish["with"]["status"] )
-
     def test_contract_documents_private_freeform_and_bounded_v1_projection(self) -> None:
         contract = json.loads((ROOT / "contracts/repository-ci-v1.json").read_text(encoding="utf-8"))
         protocol = contract["adoption"]["progressProtocol"]

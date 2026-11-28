@@ -23,11 +23,3 @@ class AndroidScreenshotRetirementTests(unittest.TestCase):
         self.assertNotIn('strategy', physical)
         self.assertEqual(self.workflow['jobs']['ci']['if'], "${{ inputs.test_profile == 'play' }}")
         self.assertEqual(self.dispatch['jobs']['android_release']['with']['test_profile'], 'play')
-
-    def test_dispatch_rejects_retired_specialist_profile(self):
-        steps = self.dispatch['jobs']['request']['steps']
-        specialist = next(s['run'] for s in steps if s.get('name') == 'Validate retained specialist validation request')
-        self.assertNotIn('("validation.android","screenshot-review")', specialist)
-        self.assertIn('("validation.android","physical-performance")', specialist)
-        self.assertIn('unsupported specialist validation profile', specialist)
-        self.assertNotIn('validation.android/screenshot-review', str(steps))

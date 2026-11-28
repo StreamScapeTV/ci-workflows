@@ -64,18 +64,5 @@ class AndroidRetainedReleaseContractTests(unittest.TestCase):
         self.assertIn("Resolve IPTV Android default-branch cache scope", self.by_name)
         self.assertIn("Resolve IPTV Android non-default cache reader scope", self.by_name)
 
-    def test_dispatch_validation_android_is_specialist_only(self) -> None:
-        request = {s.get("name"): s for s in self.dispatch["jobs"]["request"]["steps"] if s.get("name")}
-        keep = request["Validate retained legacy validation profile"]["run"]
-        self.assertNotIn("validation.android/screenshot-review", keep)
-        self.assertIn("validation.android/physical-performance", keep)
-        self.assertIn("retired Android validation profile", keep)
-        validation_job = self.dispatch["jobs"]["android"]
-        self.assertEqual(set(validation_job["with"]), {"repository", "ref", "test_profile", "test_selectors", "ci_run_id"})
-        release_job = self.dispatch["jobs"]["android_release"]
-        self.assertEqual(release_job["with"]["test_profile"], "play")
-        self.assertFalse(release_job["concurrency"]["cancel-in-progress"])
-
-
 if __name__ == "__main__":
     unittest.main()

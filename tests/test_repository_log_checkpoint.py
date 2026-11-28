@@ -407,7 +407,8 @@ class RepositoryLogCheckpointTests(unittest.TestCase):
             requests.append(request)
             return Response()
 
-        env = {"S3_GITHUB_TRANSPORT_ACCESS_KEY": "ak", "S3_GITHUB_TRANSPORT_SECRET_KEY": "sk"}
+        env = {"S3_GITHUB_TRANSPORT_ACCESS_KEY": "ak", "S3_GITHUB_TRANSPORT_SECRET_KEY": "sk",
+               "S3_ENDPOINT": "https://s3.example.invalid", "S3_BUCKET": "github-transport"}
         updater = mod.S3Updater(s3_put.Client(env, opener=opener, sleep=lambda _s: None))
         updater.replace("logs/repo/uuid-1/1-1.txt", b"data")
         self.assertEqual(requests[-1].get_method(), "PUT")
@@ -424,7 +425,8 @@ class RepositoryLogCheckpointTests(unittest.TestCase):
         def opener(request, timeout):
             raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, None)
 
-        env = {"S3_GITHUB_TRANSPORT_ACCESS_KEY": "ak", "S3_GITHUB_TRANSPORT_SECRET_KEY": "sk"}
+        env = {"S3_GITHUB_TRANSPORT_ACCESS_KEY": "ak", "S3_GITHUB_TRANSPORT_SECRET_KEY": "sk",
+               "S3_ENDPOINT": "https://s3.example.invalid", "S3_BUCKET": "github-transport"}
         updater = mod.S3Updater(s3_put.Client(env, opener=opener, sleep=lambda _s: None))
         with self.assertRaises(mod.CheckpointError) as raised:
             updater.replace("logs/repo/uuid-1/1-1.txt", b"data")

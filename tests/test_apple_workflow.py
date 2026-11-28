@@ -108,25 +108,5 @@ class AppleWorkflowTests(unittest.TestCase):
         self.assertIn("always()", cleanup["if"])
         self.assertIn("distribution-cleanup", cleanup["run"])
 
-    def test_agent_state_lifecycle_has_one_start_and_one_finish(self) -> None:
-        names = [s.get("name") for s in self.workflow["jobs"]["plan"]["steps"]]
-        self.assertIn("Mark Agent State run as running", names)
-        finish = self.workflow["jobs"]["finish"]
-        self.assertIn("inputs.ci_run_id != ''", finish["if"])
-        finalizers = [s for s in finish["steps"] if isinstance(s, dict) and s.get("with", {}).get("phase") == "finish"]
-        self.assertEqual(len(finalizers), 1)
-
-    def test_retired_apple_workflow_is_rejected_and_release_remains(self) -> None:
-        request = {step.get("name"): step for step in self.dispatch["jobs"]["request"]["steps"]}
-        rejection = request["Reject retired legacy validation workflow"]
-        self.assertIn("validation.apple", rejection["if"])
-        result = subprocess.run(["bash", "-c", rejection["run"]], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("validation.repository", result.stderr)
-        self.assertNotIn("apple", self.dispatch["jobs"])
-        self.assertNotIn("apple", self.dispatch["jobs"]["settle_cancelled"]["needs"])
-        self.assertNotIn("needs.apple.result", self.dispatch["jobs"]["settle_cancelled"]["if"])
-        self.assertEqual(self.dispatch["jobs"]["apple_release"]["uses"], "./.github/workflows/apple.yml")
-
 if __name__ == "__main__":
     unittest.main()

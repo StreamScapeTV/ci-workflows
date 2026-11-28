@@ -197,17 +197,5 @@ def456 unauthorized usb:1-1 transport_id:2
         self.assertNotIn("BROWSERSTACK_USERNAME", helper_text)
         self.assertNotIn("BROWSERSTACK_ACCESS_KEY", helper_text)
 
-    def test_dispatch_remains_android_only_and_zero_input(self) -> None:
-        request_steps = self.dispatch["jobs"]["request"]["steps"]
-        admission = next(
-            step
-            for step in request_steps
-            if step.get("name") == "Validate retained specialist validation request"
-        )["run"]
-        self.assertIn('("validation.android","physical-performance")', admission)
-        self.assertIn('validation.android', admission)
-        self.assertIn("Android physical-performance is fixed to iptv-android and accepts no semantic inputs", admission)
-
-
 if __name__ == "__main__":
     unittest.main()

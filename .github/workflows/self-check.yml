@@ -37,22 +37,5 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${RUNNER_TEMP}" actionlint
           "${RUNNER_TEMP}/actionlint" -shellcheck='' .github/workflows/ci-gradle.yml .github/workflows/ci-xcode.yml .github/workflows/ci-node.yml .github/workflows/ci-python.yml .github/workflows/ci-gradle-stage.yml .github/workflows/ci-xcode-stage.yml .github/workflows/ci-node-stage.yml .github/workflows/ci-python-stage.yml .github/workflows/ci-xcode-release-stage.yml .github/workflows/ci-gradle-release-stage.yml .github/workflows/central-ci-dispatch.yml .github/workflows/repository-plan.yml .github/workflows/repository.yml .github/workflows/android.yml .github/workflows/apple.yml .github/workflows/apple-binary.yml .github/workflows/apple-swiftpm.yml .github/workflows/maven.yml .github/workflows/library-package-release.yml
 
-      - name: Run focused helper tests
-        run: >-
-          python3 -m unittest
-          tests.test_apple_credential_preflight
-          tests.test_bash_portability
-          tests.test_ci_gradle_job
-          tests.test_ci_per_purpose_workflows
-          tests.test_ci_release
-          tests.test_ci_run_job
-          tests.test_ci_xcode_job
-          tests.test_dockerhub_pull
-          tests.test_github_issue_dependency_projection
-          tests.test_private_network_readiness
-          tests.test_public_identity_boundary
-          tests.test_repository_apple_physical_device
-          tests.test_repository_macos_netrc
-          tests.test_s3_put
-          tests.test_tailscale_source_isolation
-          -v
+      - name: Run the helper and workflow tests
+        run: python3 -m unittest discover -s tests -t . -v
