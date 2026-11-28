@@ -1,10 +1,9 @@
-# Ecosystem workflow: Gradle (Android and JVM). Dispatched directly by the agent runner, which finds
-# the run by the request id in run-name. No Agent State, no broker. A project that follows the
-# Gradle standard (docs/ci-conventions/gradle.md) needs no .ci directory; a tracked
-# .ci/<stage>.sh is still honoured during the transition. All requested stages run in ONE job
-# ('gradle / stages') and one Gradle invocation; lint never fails a build/test/release request. Operation release
-# adds a 'release' job after it that runs the repository's .ci/release.sh from a tag (ci-gradle-release-stage.yml;
-# Google Play credentials there only).
+# Entry workflow Gradle (ci-broker allow-list: ci-gradle, ci-xcode, ci-python, ci-node). The broker dispatches it
+# with the request of `agent-runner ci run` or of a tag; it hands the request to the restored pre-20 Nov 2026
+# workflows (restore point e50c11e, AS#1225) through central-ci-dispatch.yml, which routes it to repository-plan /
+# repository (lint, test, build, full, ui-test, a repository release), android.yml (iptv-android Play release),
+# apple.yml (iptv-apple TestFlight release) or library-package-release.yml (streamscape-media Swift PM and Maven).
+# The runner finds the run by the request id in run-name.
 name: Central CI Gradle
 
 run-name: CI gradle ${{ inputs.request_id }}
@@ -53,104 +52,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  plan:
-    name: plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      stages: ${{ steps.validate.outputs.stages }}
-      options: ${{ steps.validate.outputs.options }}
-      last_stage: ${{ steps.validate.outputs.last_stage }}
-      job_stages: ${{ steps.validate.outputs.job_stages }}
-      release_options: ${{ steps.validate.outputs.release_options }}
-      release_version: ${{ steps.validate.outputs.release_version }}
-    steps:
-      - name: Check out Central CI contract and helpers
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          path: central-ci
-          fetch-depth: 1
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci
-            contracts
-
-      - name: Validate request
-        id: validate
-        shell: bash
-        env:
-          REQUEST_ID: ${{ inputs.request_id }}
-          REPOSITORY: ${{ inputs.repository }}
-          REF: ${{ inputs.ref }}
-          IS_TAG: ${{ inputs.is_tag }}
-          OPERATION: ${{ inputs.operation }}
-          OPTIONS: ${{ inputs.options }}
-        run: |
-          set -Eeuo pipefail
-          result="$(python3 central-ci/scripts/ci/ci_validate_inputs.py \
-            --contract central-ci/contracts/repository-ci-v1.json --ecosystem gradle)"
-          {
-            printf 'stages=%s\n' "$(jq -c '.stages' <<<"${result}")"
-            printf 'options=%s\n' "$(jq -c '.options' <<<"${result}")"
-            printf 'job_stages=%s\n' "$(jq -c '.stages | map(select(. != "release"))' <<<"${result}")"
-            printf 'release_options=%s\n' "$(jq -c '.release_options // {}' <<<"${result}")"
-            printf 'release_version=%s\n' "$(jq -r '.release_version // ""' <<<"${result}")"
-            # the last stage of the one stage job (release runs in its own job and never saves a cache)
-            printf 'last_stage=%s\n' "$(jq -r '.stages | map(select(. != "release")) | .[-1]' <<<"${result}")"
-          } >> "${GITHUB_OUTPUT}"
-
-  gradle:
-    needs: plan
-    if: ${{ needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
-    uses: ./.github/workflows/ci-gradle-stage.yml
+  dispatch:
+    name: ${{ inputs.operation }}
+    uses: ./.github/workflows/central-ci-dispatch.yml
     with:
-      request_id: ${{ inputs.request_id }}
+      ecosystem: gradle
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
-      stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation }}
-      options: ${{ needs.plan.outputs.options }}
-      last_stage: ${{ needs.plan.outputs.last_stage }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
-      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET }}
-
-  # Release (lint, test, build, then release; lint never gates it): the repository's .ci/release.sh from a tag,
-  # in its own job, the only one that receives the Google Play credentials.
-  release:
-    needs: [plan, gradle]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.gradle.result == 'success' }}
-    uses: ./.github/workflows/ci-gradle-release-stage.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      repository: ${{ inputs.repository }}
-      ref: ${{ inputs.ref }}
-      is_tag: ${{ inputs.is_tag }}
-      options: ${{ needs.plan.outputs.release_options }}
-      release_version: ${{ needs.plan.outputs.release_version }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
-      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET }}
-      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 }}
-      ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
-      ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
-      ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
-      ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+      operation: ${{ inputs.operation }}
+      options: ${{ inputs.options }}
+    secrets: inherit

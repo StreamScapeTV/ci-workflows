@@ -45,6 +45,20 @@ def resolve(repository: str) -> str:
     return REPOSITORY_CLASS.get(name, HOSTED)
 
 
+# Restored repository workflows (repository.yml, maven.yml): host class per repository and OS. Until Agent State
+# serves the per-project runner label again (agent-state-supabase #699, AS#1225), it is the pre-20 Nov default of
+# each OS (linux-hosted, macos-hosted) plus this allow-list for macOS.
+REPOSITORY_HOST_CLASS = {"linux": "linux-hosted", "macos": "macos-hosted"}
+
+
+def repository_host_class(repository: str, host_os: str) -> str:
+    if host_os not in REPOSITORY_HOST_CLASS:
+        raise SystemExit("repository host OS must be linux or macos")
+    if host_os == "macos" and resolve(repository) == HIGH_CAPACITY:
+        return HIGH_CAPACITY
+    return REPOSITORY_HOST_CLASS[host_os]
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -53,7 +67,19 @@ def main(argv=None) -> int:
     check = sub.add_parser("check", help="fail unless the class is the one Central resolves for the repository")
     check.add_argument("--repository", required=True)
     check.add_argument("--execution-class", required=True)
+    host = sub.add_parser("repository-host", help="write host_class for a restored repository workflow job")
+    host.add_argument("--repository", required=True)
+    host.add_argument("--host-os", required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "repository-host":
+        host_class = repository_host_class(args.repository, args.host_os)
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a", encoding="utf-8") as handle:
+                handle.write(f"host_class={host_class}\n")
+        print(f"repository host class {host_class}")
+        return 0
 
     expected = resolve(args.repository)
     if args.command == "plan":
