@@ -135,31 +135,29 @@ class TagDrivenReleaseTests(unittest.TestCase):
         self.assertEqual(legacy["uses"], "./.github/workflows/android.yml")
         self.assertNotIn("release.repository", str(legacy))
 
-        settlement = jobs["settle_cancelled"]
-        self.assertIn("repository", settlement["needs"])
-        self.assertIn("repository_release", settlement["needs"])
-        self.assertIn("needs.repository_release.result == 'cancelled'", settlement["if"])
 
     def test_generic_repository_release_capability_binding_is_exact_and_tag_bound(self) -> None:
+        # AS#1225, owner decision 157: no Agent State grant; the OCI publish credential is admitted only for a
+        # release on Linux outside the library-package aggregate, and the release itself requires a tag.
         repository = yaml.safe_load(
             (ROOT / ".github/workflows/repository.yml").read_text(encoding="utf-8")
         )
         step = next(
             step
             for step in repository["jobs"]["execute"]["steps"]
-            if step.get("name") == "Resolve trusted private infrastructure capabilities"
+            if step.get("id") == "capabilities"
         )
         self.assertEqual(step["env"]["HOST_OS"], "${{ needs.resolve_host.outputs.host_os }}")
         script = step["run"]
-        for marker in (
-            "capability_context=repository_lifecycle",
-            'test "${run_workflow}" = release.repository',
-            'test "${run_profile}" = "${HOST_OS}"',
-            'test "${run_is_tag}" = true',
-            'test "${run_workflow}" = validation.repository',
-            'test "${run_profile}" = "${OPERATION}"',
-        ):
-            self.assertIn(marker, script)
+        self.assertIn('if operation == "release" and host_os == "linux" and parent != "library-package":', script)
+        self.assertIn('enabled.add("registry_oci_publish")', script)
+        host = next(
+            step
+            for step in repository["jobs"]["resolve_host"]["steps"]
+            if step.get("id") == "host"
+        )
+        self.assertIn('if test "${OPERATION}" = release; then', host["run"])
+        self.assertIn('test "${SOURCE_IS_TAG}" = true', host["run"])
 
     def test_android_mobile_tag_normalizes_build_and_version(self) -> None:
         completed, values, normalized = self.run_resolver(

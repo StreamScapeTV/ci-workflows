@@ -9,6 +9,10 @@ name: Central CI dispatch
 "on":
   workflow_call:
     inputs:
+      request_id:
+        description: Request id of the agent runner or ci-broker; the restored workflows key their S3 logs by it
+        type: string
+        required: true
       ecosystem:
         description: gradle or xcode (the entry workflow)
         type: string
@@ -29,6 +33,71 @@ name: Central CI dispatch
         type: string
         required: false
         default: "{}"
+    secrets:
+      APPLE_DEVELOPMENT_P12_BASE64:
+        required: false
+      APPLE_DEVELOPMENT_P12_PASSWORD:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APP_STORE_CONNECT_API_KEY_P8_BASE64:
+        required: false
+      APP_STORE_CONNECT_ISSUER_ID:
+        required: false
+      APP_STORE_CONNECT_KEY_ID:
+        required: false
+      BACKUP_S3_ACCESS_KEY_ID:
+        required: false
+      BACKUP_S3_BUCKET:
+        required: false
+      BACKUP_S3_ENDPOINT:
+        required: false
+      BACKUP_S3_REGION:
+        required: false
+      BACKUP_S3_SECRET_ACCESS_KEY:
+        required: false
+      CIW_MAVEN_PACKAGE_READ_TOKEN:
+        required: false
+      DOCKERHUB_READ_TOKEN:
+        required: false
+      DOCKERHUB_USERNAME:
+        required: false
+      FORGEJO_REGISTRY_TOKEN:
+        required: false
+      FORGEJO_REGISTRY_USERNAME:
+        required: false
+      S3_BUCKET:
+        required: false
+      S3_ENDPOINT:
+        required: false
+      S3_GITHUB_TRANSPORT_ACCESS_KEY:
+        required: false
+      S3_GITHUB_TRANSPORT_SECRET_KEY:
+        required: false
+      SOURCE_APP_ID:
+        required: false
+      SOURCE_APP_PRIVATE_KEY:
+        required: false
+      STREAMSCAPE_API_BASE:
+        required: false
+      STREAMSCAPE_DEMO_EMAIL:
+        required: false
+      STREAMSCAPE_DEMO_PASSWORD:
+        required: false
+      STREAMSCAPE_EMAIL:
+        required: false
+      STREAMSCAPE_PASSWORD:
+        required: false
+      TS_OAUTH_CLIENT_ID:
+        required: false
+      TS_OAUTH_SECRET:
+        required: false
+      XTREAM_PASSWORD:
+        required: false
+      XTREAM_URL:
+        required: false
+      XTREAM_USERNAME:
+        required: false
 
 permissions:
   contents: read
@@ -465,6 +534,7 @@ jobs:
       cancel-in-progress: ${{ needs.request.outputs.validation_cancel_in_progress == 'true' }}
     uses: ./.github/workflows/repository-plan.yml
     with:
+      request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}
@@ -507,6 +577,7 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/repository-plan.yml
     with:
+      request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}
@@ -546,6 +617,7 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/apple.yml
     with:
+      request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}
@@ -562,6 +634,7 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/library-package-release.yml
     with:
+      request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}
@@ -593,6 +666,7 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/android.yml
     with:
+      request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}

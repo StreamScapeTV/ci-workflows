@@ -3,6 +3,16 @@ name: Maven publication
 "on":
   workflow_call:
     inputs:
+      parent:
+        description: Calling aggregate (library-package) or empty for a direct request; selects the macOS host of the aggregate
+        type: string
+        required: false
+        default: ""
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: false
@@ -19,17 +29,9 @@ name: Maven publication
         type: string
         required: false
         default: ""
-      trusted_capability_ci_run_id:
-        type: string
-        required: false
-        default: ""
       build_number:
         type: string
         required: true
-      ci_run_id:
-        type: string
-        required: false
-        default: ""
       upload_private_log:
         type: boolean
         required: false
@@ -38,10 +40,6 @@ name: Maven publication
       SOURCE_APP_ID:
         required: false
       SOURCE_APP_PRIVATE_KEY:
-        required: false
-      AGENT_STATE_SUPABASE_URL:
-        required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
         required: false
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
@@ -86,16 +84,28 @@ jobs:
       host_class: ${{ steps.host.outputs.host_class }}
       runs_on: ${{ steps.host.outputs.runs_on }}
     steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      # Host class: the library-package aggregate publishes on macOS, a direct request on Linux (as before 20 Nov).
+      # The class of the repository comes from ci_execution_class.py until Agent State serves the per-project runner
+      # label again (agent-state-supabase #699, AS#1225).
       - name: Resolve Maven publication host
         id: host
         shell: bash
         env:
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
+          PARENT: ${{ inputs.parent }}
         run: |
           set -Eeuo pipefail
           emit_host() {
@@ -113,51 +123,23 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           }
 
-          if test -z "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-            emit_host linux-hosted
-            exit 0
-          fi
-
-          : "${AGENT_STATE_SUPABASE_URL:?Agent State URL is required for trusted Maven host resolution}"
-          : "${AGENT_STATE_SUPABASE_SECRET_KEY:?Agent State secret is required for trusted Maven host resolution}"
-          test -n "${SOURCE_REPOSITORY}" && test -n "${SOURCE_REF}" && test "${SOURCE_IS_TAG}" = true || {
-            echo "trusted Maven aggregate host resolution requires one immutable repository tag" >&2
-            exit 2
-          }
-
-          headers=(
-            -H "apikey: ${AGENT_STATE_SUPABASE_SECRET_KEY}"
-            -H "Content-Type: application/json"
-            -H "Content-Profile: agent_api"
-            -H "Accept-Profile: agent_api"
-          )
-          rpc() {
-            curl --fail --silent --show-error               "${headers[@]}"               --data "$2"               "${AGENT_STATE_SUPABASE_URL%/}/rest/v1/rpc/$1"
-          }
-
-          claim="$(rpc claim_ci_run "$(jq -cn --arg id "${TRUSTED_CAPABILITY_CI_RUN_ID}" '{p_ci_run_id:$id}')")"
-          test "$(jq -r '.ok' <<<"${claim}")" = true || {
-            echo "Maven publication could not replay the trusted aggregate Agent State claim" >&2
-            exit 1
-          }
-          run="$(jq -c '.run' <<<"${claim}")"
-          project_key="$(jq -r '.project_key // empty' <<<"${run}")"
-          test -n "${project_key}"             && test "$(jq -r '.repository // empty' <<<"${run}")" = "${SOURCE_REPOSITORY}"             && test "$(jq -r '.ref // empty' <<<"${run}")" = "${SOURCE_REF}"             && test "$(jq -r '.is_tag | tostring' <<<"${run}")" = true             && test "$(jq -r '.workflow_key // empty' <<<"${run}")" = release.library-package             && test "$(jq -r '.test_profile // empty' <<<"${run}")" = publish || {
-            echo "Maven publication trusted parent is not the exact release.library-package/publish request" >&2
-            exit 1
-          }
-
-          resolution="$(rpc resolve_repository_ci_host_class_for_os "$(jq -cn             --arg project "${project_key}"             --arg repository "${SOURCE_REPOSITORY}"             --arg id "${TRUSTED_CAPABILITY_CI_RUN_ID}"             '{p_project_key:$project,p_repository:$repository,p_ci_run_id:$id,p_operation:"release",p_host_os:"macos"}')")"
-          test "$(jq -r '.ok' <<<"${resolution}")" = true || {
-            code="$(jq -r '.code // "invalid_response"' <<<"${resolution}" 2>/dev/null || true)"
-            echo "Maven publication trusted host-class resolution failed closed: ${code}" >&2
-            exit 1
-          }
-          test "$(jq -r '.project_key // empty' <<<"${resolution}")" = "${project_key}"             && test "$(jq -r '.repository // empty' <<<"${resolution}")" = "${SOURCE_REPOSITORY}"             && test "$(jq -r '.ci_run_id // empty' <<<"${resolution}")" = "${TRUSTED_CAPABILITY_CI_RUN_ID}"             && test "$(jq -r '.operation // empty' <<<"${resolution}")" = release             && test "$(jq -r '.host_os // empty' <<<"${resolution}")" = macos || {
-            echo "Maven publication trusted host-class resolution returned mismatched identity" >&2
-            exit 1
-          }
-          emit_host "$(jq -r '.host_class // empty' <<<"${resolution}")"
+          case "${PARENT}" in
+            "")
+              emit_host linux-hosted
+              ;;
+            library-package)
+              test -n "${SOURCE_REPOSITORY}" && test -n "${SOURCE_REF}" && test "${SOURCE_IS_TAG}" = true || {
+                echo "Maven publication of the library-package aggregate requires one immutable repository tag" >&2
+                exit 2
+              }
+              emit_host "$(python3 central-ci/scripts/ci/ci_execution_class.py repository-host \
+                --repository "${SOURCE_REPOSITORY}" --host-os macos | sed -n 's/^repository host class //p')"
+              ;;
+            *)
+              echo "Maven publication parent must be empty or library-package" >&2
+              exit 2
+              ;;
+          esac
 
   publish:
     needs: resolve_host
@@ -175,16 +157,6 @@ jobs:
           log="${RUNNER_TEMP}/central-ci.log"
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
-
-      - name: Mark Agent State run as running
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
 
       - name: Prepare source token
         id: source
@@ -229,17 +201,6 @@ jobs:
             }
           fi
           printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
-
-      - name: Record observed source SHA
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
 
       - name: Validate Maven release context
         shell: bash
@@ -466,8 +427,6 @@ jobs:
           CI_SECRET_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           CI_SECRET_GITHUB_TOKEN: ${{ github.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -498,12 +457,12 @@ jobs:
 
       - name: Upload CI log to S3
         id: log_upload
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-ci.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}.txt
           content_type: text/plain
@@ -581,23 +540,3 @@ jobs:
             echo "Maven publication left source residue" >&2
             exit 1
           }
-
-      - name: Finish Agent State run
-        if: ${{ always() && inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: >-
-            ${{ steps.commands.outcome == 'success'
-                && steps.evidence.outcome == 'success'
-                && steps.scrub.outcome == 'success'
-                && steps.log_upload.outcome == 'success'
-                && (steps.archive_upload.outcome == 'success' || steps.archive_upload.outcome == 'skipped')
-                && (steps.manifest_upload.outcome == 'success' || steps.manifest_upload.outcome == 'skipped')
-                && (steps.evidence_folder.outcome == 'success' || steps.evidence_folder.outcome == 'skipped')
-                && steps.cleanup.outcome == 'success'
-                && 'succeeded' || 'failed' }}

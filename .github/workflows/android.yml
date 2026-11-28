@@ -4,6 +4,11 @@ name: Android CI
 "on":
   workflow_call:
     inputs:
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: false
@@ -31,22 +36,18 @@ name: Android CI
         type: string
         required: false
         default: ""
-      ci_run_id:
-        type: string
-        required: false
-        default: ""
       upload_private_log:
         type: boolean
         required: false
         default: false
     secrets:
+      TS_OAUTH_CLIENT_ID:
+        required: false
+      TS_OAUTH_SECRET:
+        required: false
       SOURCE_APP_ID:
         required: false
       SOURCE_APP_PRIVATE_KEY:
-        required: false
-      AGENT_STATE_SUPABASE_URL:
-        required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
         required: false
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
@@ -121,16 +122,6 @@ jobs:
           path: central-physical-performance
           persist-credentials: false
 
-      - name: Mark Agent State run as running
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
-
       - name: Validate fixed owner-attached physical-performance request
         shell: bash
         env:
@@ -180,17 +171,6 @@ jobs:
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           test -z "$(git -C physical-performance-source status --porcelain --untracked-files=all)"
           printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
-
-      - name: Record Android physical-performance source SHA
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
 
       - name: Run bounded owner-attached physical-performance device
         id: physical
@@ -279,12 +259,12 @@ jobs:
 
       - name: Upload Android physical-performance private log
         id: log_upload
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: StreamScapeTV/iptv-android
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-android-physical-performance.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-android-physical-performance.txt
           content_type: text/plain
@@ -297,12 +277,12 @@ jobs:
 
       - name: Upload bounded Android physical-performance evidence
         id: evidence_upload
-        if: ${{ always() && steps.evidence.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.evidence.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: StreamScapeTV/iptv-android
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ steps.evidence.outputs.archive }}
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-android-physical-performance-evidence.zip
           content_type: application/zip
@@ -366,20 +346,6 @@ jobs:
             printf 'diagnostic_status=%s\n' "$diagnostic_status"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Finish Agent State run
-        if: ${{ always() && inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: ${{ steps.terminal.outputs.success == 'true' && 'succeeded' || 'failed' }}
-          error_summary: ${{ steps.terminal.outputs.error_summary }}
-          diagnostic_key: ${{ steps.terminal.outputs.diagnostic_key }}
-          diagnostic_status: ${{ steps.terminal.outputs.diagnostic_status }}
-
       - name: Require Android physical-performance acceptance
         if: ${{ always() }}
         shell: bash
@@ -402,16 +368,6 @@ jobs:
           log="${RUNNER_TEMP}/central-ci.log"
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
-
-      - name: Mark Agent State run as running
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
 
       - name: Connect to private Git service
         uses: StreamScapeTV/ci-workflows/actions/private-git@main
@@ -451,18 +407,6 @@ jobs:
             exit 2
           }
           printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
-
-      - name: Record observed product source SHA
-        id: source_observe
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
 
       - name: Set up Java 25
         uses: actions/setup-java@v5
@@ -1097,8 +1041,6 @@ jobs:
           CI_SECRET_GITHUB_TOKEN: ${{ github.token }}
           CI_SECRET_MOBILE_BUMP_TOKEN: ${{ steps.mobile_bump_token.outputs.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -1130,36 +1072,14 @@ jobs:
           path.write_bytes(data)
           PY_REDACT
 
-      - name: Classify public-safe Android product failure
-        id: product_failure
-        if: ${{ always() && inputs.ci_run_id != '' && steps.scrub.outcome == 'success' && (steps.commands.outcome == 'failure' || steps.commands.outcome == 'cancelled' || steps.commands.outcome == 'skipped') }}
-        shell: bash
-        env:
-          TEST_PROFILE: ${{ inputs.test_profile }}
-          COMMANDS_OUTCOME: ${{ steps.commands.outcome }}
-        run: |
-          set -Eeuo pipefail
-          classification=product_validation_failure
-          remediation="Google Play product-owned release validation failed; inspect the bounded private diagnostic and repair the release wrapper/input contract before retry."
-          if test "${COMMANDS_OUTCOME}" = cancelled || test "${COMMANDS_OUTCOME}" = skipped; then
-            classification=infrastructure_failure
-            remediation="Google Play product execution did not complete; retry after the Central prerequisite or cancellation cause is resolved."
-          fi
-          summary="Android ${TEST_PROFILE} failure [${classification%_failure}]: ${remediation}"
-          test "${#summary}" -le 480
-          {
-            printf 'failure_class=%s\n' "${classification}"
-            printf 'error_summary=%s\n' "${summary}"
-          } >> "${GITHUB_OUTPUT}"
-
       - name: Upload CI log to S3
         id: log_upload
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-ci.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}.txt
           content_type: text/plain
@@ -1169,113 +1089,3 @@ jobs:
           s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
-
-      - name: Classify Android terminal diagnostic
-        id: terminal_diagnostic
-        if: ${{ always() && inputs.ci_run_id != '' }}
-        shell: bash
-        env:
-          TEST_PROFILE: ${{ inputs.test_profile }}
-          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
-          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
-          SOURCE_IDENTITY_OUTCOME: ${{ steps.source_identity.outcome }}
-          SOURCE_OBSERVE_OUTCOME: ${{ steps.source_observe.outcome }}
-          COMMANDS_OUTCOME: ${{ steps.commands.outcome }}
-          PRODUCT_FAILURE_OUTCOME: ${{ steps.product_failure.outcome }}
-          PRODUCT_FAILURE_CLASS: ${{ steps.product_failure.outputs.failure_class }}
-          PRODUCT_ERROR_SUMMARY: ${{ steps.product_failure.outputs.error_summary }}
-          MOBILE_BUMP_CONTRACT_OUTCOME: ${{ steps.mobile_bump_contract.outcome }}
-          MOBILE_BUMP_STAGE_CHECKOUT_OUTCOME: ${{ steps.mobile_bump_stage_checkout.outcome }}
-          MOBILE_BUMP_STAGE_OUTCOME: ${{ steps.mobile_bump_stage.outcome }}
-          MOBILE_BUMP_PRODUCT_OUTCOME: ${{ steps.mobile_bump_product.outcome }}
-          MOBILE_BUMP_CHECKOUT_OUTCOME: ${{ steps.mobile_bump_checkout.outcome }}
-          MOBILE_BUMP_VALIDATE_OUTCOME: ${{ steps.mobile_bump_validate.outcome }}
-          MOBILE_BUMP_TOKEN_OUTCOME: ${{ steps.mobile_bump_token.outcome }}
-          MOBILE_BUMP_OUTCOME: ${{ steps.mobile_bump.outcome }}
-          MOBILE_BUMP_CLEANUP_OUTCOME: ${{ steps.mobile_bump_cleanup.outcome }}
-          PLAY_CLEANUP_OUTCOME: ${{ steps.play_cleanup.outcome }}
-          SCRUB_OUTCOME: ${{ steps.scrub.outcome }}
-          LOG_UPLOAD_OUTCOME: ${{ steps.log_upload.outcome }}
-          LOG_OBJECT_KEY: ${{ steps.log_upload.outputs.object_key }}
-          CACHE_MEASUREMENTS_OUTCOME: ${{ steps.android_cache_measurements.outcome }}
-        run: |
-          set -Eeuo pipefail
-          success=false
-          mobile_release_ok=true
-          if test "${TEST_PROFILE}" = play && test "${SOURCE_IS_TAG}" = true; then
-            mobile_release_ok=false
-            if test "${MOBILE_BUMP_CONTRACT_OUTCOME}" = success \
-              && test "${PLAY_CLEANUP_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_STAGE_CHECKOUT_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_STAGE_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_PRODUCT_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_CHECKOUT_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_VALIDATE_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_TOKEN_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_OUTCOME}" = success \
-              && test "${MOBILE_BUMP_CLEANUP_OUTCOME}" = success; then
-              mobile_release_ok=true
-            fi
-          fi
-          if test "${COMMANDS_OUTCOME}" = success \
-            && test "${mobile_release_ok}" = true \
-            && { test "${PLAY_CLEANUP_OUTCOME}" = success || test "${PLAY_CLEANUP_OUTCOME}" = skipped; } \
-            && test "${SCRUB_OUTCOME}" = success \
-            && test "${LOG_UPLOAD_OUTCOME}" = success \
-            && { test "${CACHE_MEASUREMENTS_OUTCOME}" = success || test "${CACHE_MEASUREMENTS_OUTCOME}" = skipped; }; then
-            success=true
-          fi
-
-          error_summary=""
-          if test "${success}" != true; then
-            if test "${CHECKOUT_OUTCOME}" != success; then
-              error_summary="Android source checkout failed before product source identity could be recorded."
-            elif test "${SOURCE_IDENTITY_OUTCOME}" != success || test "${SOURCE_OBSERVE_OUTCOME}" != success; then
-              error_summary="Android source checkout succeeded, but exact product source observation failed."
-            elif test "${COMMANDS_OUTCOME}" = failure || test "${COMMANDS_OUTCOME}" = cancelled || test "${COMMANDS_OUTCOME}" = skipped; then
-              if test "${PRODUCT_FAILURE_OUTCOME}" = success && test -n "${PRODUCT_FAILURE_CLASS}" && test -n "${PRODUCT_ERROR_SUMMARY}"; then
-                error_summary="${PRODUCT_ERROR_SUMMARY}"
-              elif test "${SCRUB_OUTCOME}" != success; then
-                error_summary="Android ${TEST_PROFILE} failure [infrastructure]: product validation failed and safe diagnostic scrubbing also failed; repair Central evidence handling before product triage."
-              elif test "${COMMANDS_OUTCOME}" = cancelled; then
-                error_summary="Android ${TEST_PROFILE} failure [infrastructure]: product execution was cancelled before a reviewed public-safe failure signature could be emitted; retry unless intentionally superseded."
-              else
-                error_summary="Android ${TEST_PROFILE} failure [product_validation]: product validation failed after exact source observation, but no reviewed public-safe signature matched; route to the product owner with the diagnostic key."
-              fi
-            elif test "${TEST_PROFILE}" = play && test "${SOURCE_IS_TAG}" = true && test "${COMMANDS_OUTCOME}" = success && test "${mobile_release_ok}" != true; then
-              error_summary="Google Play publication succeeded, but the development build-number advance is incomplete. Rerun the same tag after correcting the bump failure; the product wrapper must reconcile the already-accepted version/build without republishing it."
-            elif test "${SCRUB_OUTCOME}" != success; then
-              error_summary="Android validation reached terminal evidence handling, but private log scrubbing failed."
-            elif test "${LOG_UPLOAD_OUTCOME}" != success; then
-              error_summary="Android validation failed or completed, but private CI log upload did not succeed."
-            else
-              error_summary="Android ${TEST_PROFILE} validation failed during bounded Central post-processing; see the private CI log diagnostic when available."
-            fi
-          fi
-
-          diagnostic_key=""
-          diagnostic_status="unavailable"
-          if test "${LOG_UPLOAD_OUTCOME}" = success; then
-            diagnostic_key="${LOG_OBJECT_KEY}"
-            diagnostic_status="available"
-          fi
-          {
-            printf 'success=%s\n' "${success}"
-            printf 'error_summary=%s\n' "${error_summary}"
-            printf 'diagnostic_key=%s\n' "${diagnostic_key}"
-            printf 'diagnostic_status=%s\n' "${diagnostic_status}"
-          } >> "${GITHUB_OUTPUT}"
-
-      - name: Finish Agent State run
-        if: ${{ always() && inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: ${{ steps.terminal_diagnostic.outputs.success == 'true' && 'succeeded' || 'failed' }}
-          error_summary: ${{ steps.terminal_diagnostic.outputs.error_summary }}
-          diagnostic_key: ${{ steps.terminal_diagnostic.outputs.diagnostic_key }}
-          diagnostic_status: ${{ steps.terminal_diagnostic.outputs.diagnostic_status }}

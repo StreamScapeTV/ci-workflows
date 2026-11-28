@@ -89,17 +89,24 @@ class NoCallerSelectionTests(unittest.TestCase):
         entry = workflow("ci-xcode.yml")
         inputs = (entry.get("on") or entry[True])["workflow_dispatch"]["inputs"]
         self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
-        plan = entry["jobs"]["plan"]
-        self.assertEqual(plan["runs-on"], "ubuntu-latest")
-        self.assertEqual(plan["outputs"]["execution_class"], "${{ steps.execution.outputs.execution_class }}")
-        step = next(s for s in plan["steps"] if s.get("id") == "execution")
-        self.assertEqual(step["env"], {"REPOSITORY": "${{ inputs.repository }}"})
-        self.assertEqual(step["run"].strip(), 'python3 central-ci/scripts/ci/ci_execution_class.py plan --repository "${REPOSITORY}"')
-        for job in ("xcode", "release"):
-            self.assertEqual(entry["jobs"][job]["with"]["execution_class"], "${{ needs.plan.outputs.execution_class }}", job)
+        # AS#1225: the entry hands off to the restored dispatch; the restored repository workflows resolve the host
+        # class from the repository and OS only (ci_execution_class.py repository-host).
+        self.assertEqual(list(entry["jobs"]), ["dispatch"])
+        self.assertEqual(entry["jobs"]["dispatch"]["uses"], "./.github/workflows/central-ci-dispatch.yml")
         text = (WORKFLOWS / "ci-xcode.yml").read_text()
         self.assertNotIn("self-hosted", text)
         self.assertNotIn("macos-latest-xl", text)
+        for name in ("repository.yml", "maven.yml"):
+            self.assertIn("central-ci/scripts/ci/ci_execution_class.py repository-host", (WORKFLOWS / name).read_text(), name)
+
+    def test_repository_host_class_keeps_the_os_default_and_the_reviewed_mac_only(self):
+        self.assertEqual(execution.repository_host_class(LISTED_REPOSITORY, "macos"), "macos-high-capacity")
+        self.assertEqual(execution.repository_host_class(LISTED_REPOSITORY, "linux"), "linux-hosted")
+        self.assertEqual(execution.repository_host_class(HOSTED_REPOSITORY, "macos"), "macos-hosted")
+        self.assertEqual(execution.repository_host_class(HOSTED_REPOSITORY, "linux"), "linux-hosted")
+        self.assertEqual(execution.repository_host_class(f"Other/{LISTED_NAME}", "macos"), "macos-hosted")
+        with self.assertRaises(SystemExit):
+            execution.repository_host_class(HOSTED_REPOSITORY, "windows")
 
     def test_request_options_cannot_carry_a_class_or_runner_label(self):
         for key in ("execution_class", "runs_on", "runs-on", "runner", "host_class", "labels"):
@@ -147,10 +154,10 @@ class NoCallerSelectionTests(unittest.TestCase):
 
 class SelfHostedSecretBoundaryTests(unittest.TestCase):
     def test_store_credentials_reach_only_the_hosted_class(self):
-        release = workflow("ci-xcode.yml")["jobs"]["release"]
+        # The restored library-package release (streamscape-media on the persistent Mac) never receives a store credential.
+        dispatch = workflow("central-ci-dispatch.yml")["jobs"]["library_package_release"]["secrets"]
         for name in STORE_SECRETS:
-            self.assertEqual(release["secrets"][name],
-                             f"${{{{ needs.plan.outputs.execution_class == 'macos-hosted' && secrets.{name} || '' }}}}", name)
+            self.assertNotIn(name, dispatch, name)
         text = (WORKFLOWS / "ci-xcode-release-stage.yml").read_text()
         steps = workflow("ci-xcode-release-stage.yml")["jobs"]["release"]["steps"]
         for name in STORE_SECRETS:

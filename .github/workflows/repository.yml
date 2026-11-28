@@ -15,6 +15,16 @@ name: Repository-owned CI
 "on":
   workflow_call:
     inputs:
+      parent:
+        description: Calling workflow (repository-plan or library-package), or empty for a direct call; bounds the operation and capabilities
+        type: string
+        required: false
+        default: ""
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -26,10 +36,6 @@ name: Repository-owned CI
         required: false
         default: false
       expected_source_sha:
-        type: string
-        required: false
-        default: ""
-      trusted_capability_ci_run_id:
         type: string
         required: false
         default: ""
@@ -47,10 +53,6 @@ name: Repository-owned CI
         type: boolean
         required: false
         default: false
-      ci_run_id:
-        type: string
-        required: false
-        default: ""
       upload_private_log:
         type: boolean
         required: false
@@ -80,10 +82,6 @@ name: Repository-owned CI
         required: true
       SOURCE_APP_PRIVATE_KEY:
         required: true
-      AGENT_STATE_SUPABASE_URL:
-        required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
-        required: false
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
       S3_GITHUB_TRANSPORT_SECRET_KEY:
@@ -137,36 +135,30 @@ jobs:
       host_os: ${{ steps.host.outputs.host_os }}
       runs_on: ${{ steps.host.outputs.runs_on }}
     steps:
-      - name: Resolve trusted repository CI host class
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      # Host class of the repository and OS: ci_execution_class.py repository-host until Agent State serves the
+      # per-project runner label again (agent-state-supabase #699, AS#1225). No run-permission proof (owner decision 157).
+      - name: Resolve repository CI host class
         id: host
         shell: bash
         env:
-          LIFECYCLE_CI_RUN_ID: ${{ inputs.ci_run_id }}
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
+          PARENT: ${{ inputs.parent }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
-          SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
           OPERATION: ${{ inputs.operation }}
           LEGACY_HOST_OS: ${{ inputs.host_os }}
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
         run: |
           set -Eeuo pipefail
-          : "${AGENT_STATE_SUPABASE_URL:?Agent State URL is required for repository host resolution}"
-          : "${AGENT_STATE_SUPABASE_SECRET_KEY:?Agent State secret is required for repository host resolution}"
-
-          headers=(
-            -H "apikey: ${AGENT_STATE_SUPABASE_SECRET_KEY}"
-            -H "Content-Type: application/json"
-            -H "Content-Profile: agent_api"
-            -H "Accept-Profile: agent_api"
-          )
-          rpc() {
-            curl --fail --silent --show-error \
-              "${headers[@]}" \
-              --data "$2" \
-              "${AGENT_STATE_SUPABASE_URL%/}/rest/v1/rpc/$1"
-          }
           emit_host() {
             local host_class="$1"
             local host_os runs_on
@@ -199,152 +191,40 @@ jobs:
             } >> "${GITHUB_OUTPUT}"
           }
 
-          capability_run_id="${LIFECYCLE_CI_RUN_ID}"
-          context=repository_lifecycle
-          if test -n "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-            test -z "${LIFECYCLE_CI_RUN_ID}" || {
-              echo "repository trusted parent capability context cannot also own Agent State lifecycle" >&2
-              exit 2
-            }
-            capability_run_id="${TRUSTED_CAPABILITY_CI_RUN_ID}"
-            context=trusted_parent
-          fi
-          test -n "${capability_run_id}" || {
-            echo "repository CI host resolution requires one trusted Agent State CI run" >&2
-            exit 2
-          }
-
-          claim_response="$(rpc claim_ci_run "$(jq -cn --arg id "${capability_run_id}" '{p_ci_run_id:$id}')")"
-          test "$(jq -r '.ok' <<<"${claim_response}")" = true || {
-            echo "repository CI could not replay the trusted Agent State CI claim for host resolution" >&2
-            exit 1
-          }
-          run="$(jq -c '.run' <<<"${claim_response}")"
-          project_key="$(jq -r '.project_key // empty' <<<"${run}")"
-          run_repository="$(jq -r '.repository // empty' <<<"${run}")"
-          run_ref="$(jq -r '.ref // empty' <<<"${run}")"
-          run_is_tag="$(jq -r '.is_tag | tostring' <<<"${run}")"
-          run_workflow="$(jq -r '.workflow_key // empty' <<<"${run}")"
-          run_profile="$(jq -r '.test_profile // empty' <<<"${run}")"
-          run_host_os="$(jq -r '.inputs.host_os // empty' <<<"${run}")"
-          test -n "${project_key}" \
-            && test "${run_repository}" = "${SOURCE_REPOSITORY}" \
-            && test "${run_ref}" = "${SOURCE_REF}" \
-            && test "${run_is_tag}" = "${SOURCE_IS_TAG}" || {
-            echo "repository CI host resolution is not bound to the exact Agent State request" >&2
-            exit 1
-          }
-
-          if test "${context}" = trusted_parent; then
-            case "${run_workflow}" in
-              release.library-package)
-                test "${run_profile}" = publish \
-                  && test "${SOURCE_IS_TAG}" = true || {
-                  echo "repository CI aggregate child is not bound to release.library-package/publish" >&2
-                  exit 1
-                }
-                case "${OPERATION}" in
-                  full|release) ;;
-                  *)
-                    echo "repository CI library-package aggregate supports only full readiness or release preparation" >&2
-                    exit 2
-                    ;;
-                esac
-                ;;
-              validation.repository)
-                test "${OPERATION}" != release \
-                  && test "${run_profile}" = "${OPERATION}" || {
-                  echo "repository CI planned child is not bound to the parent validation operation" >&2
-                  exit 1
-                }
-                ;;
-              release.repository)
-                test "${OPERATION}" = release \
-                  && test "${run_is_tag}" = true || {
-                  echo "repository CI planned release child is not bound to the parent release operation" >&2
-                  exit 1
-                }
-                ;;
-              *)
-                echo "repository CI trusted parent is not an approved repository parent operation" >&2
+          case "${PARENT}" in
+            library-package)
+              test "${SOURCE_IS_TAG}" = true || {
+                echo "repository CI library-package aggregate requires an immutable tag" >&2
                 exit 1
-                ;;
-            esac
+              }
+              case "${OPERATION}" in
+                full|release) ;;
+                *)
+                  echo "repository CI library-package aggregate supports only full readiness or release preparation" >&2
+                  exit 2
+                  ;;
+              esac
+              ;;
+            repository-plan|"")
+              if test "${OPERATION}" = release; then
+                test "${SOURCE_IS_TAG}" = true || {
+                  echo "repository CI release requires an immutable tag" >&2
+                  exit 1
+                }
+              fi
+              ;;
+            *)
+              echo "repository CI parent must be repository-plan, library-package or empty" >&2
+              exit 2
+              ;;
+          esac
 
-            case "${LEGACY_HOST_OS}" in
-              linux|macos) ;;
-              *) echo "repository CI planned child OS must be linux or macos" >&2; exit 2 ;;
-            esac
-            resolution="$(rpc resolve_repository_ci_host_class_for_os "$(jq -cn \
-              --arg project "${project_key}" \
-              --arg repository "${SOURCE_REPOSITORY}" \
-              --arg id "${capability_run_id}" \
-              --arg operation "${OPERATION}" \
-              --arg host_os "${LEGACY_HOST_OS}" \
-              '{p_project_key:$project,p_repository:$repository,p_ci_run_id:$id,p_operation:$operation,p_host_os:$host_os}')")"
-            test "$(jq -r '.ok' <<<"${resolution}")" = true || {
-              code="$(jq -r '.code // "invalid_response"' <<<"${resolution}" 2>/dev/null || true)"
-              echo "repository CI trusted planned-child host-class resolution failed closed: ${code}" >&2
-              exit 1
-            }
-            test "$(jq -r '.project_key // empty' <<<"${resolution}")" = "${project_key}" \
-              && test "$(jq -r '.repository // empty' <<<"${resolution}")" = "${SOURCE_REPOSITORY}" \
-              && test "$(jq -r '.ci_run_id // empty' <<<"${resolution}")" = "${capability_run_id}" \
-              && test "$(jq -r '.operation // empty' <<<"${resolution}")" = "${OPERATION}" \
-              && test "$(jq -r '.host_os // empty' <<<"${resolution}")" = "${LEGACY_HOST_OS}" || {
-              echo "repository CI trusted planned-child host-class resolution returned mismatched identity" >&2
-              exit 1
-            }
-            emit_host "$(jq -r '.host_class // empty' <<<"${resolution}")"
-            exit 0
-          fi
-
-          if test "${OPERATION}" = release; then
-            test "${run_workflow}" = release.repository \
-              && test "${run_profile}" = "${LEGACY_HOST_OS}" \
-              && test "${SOURCE_IS_TAG}" = true || {
-              echo "repository CI release host resolution is not bound to the exact Agent State request" >&2
-              exit 1
-            }
-          else
-            test "${run_workflow}" = validation.repository \
-              && test "${run_profile}" = "${OPERATION}" \
-              && test "${run_host_os}" = "${LEGACY_HOST_OS}" || {
-              echo "repository CI validation host resolution is not bound to the exact Agent State request" >&2
-              exit 1
-            }
-          fi
-
-          resolution="$(rpc resolve_repository_ci_host_class "$(jq -cn \
-            --arg project "${project_key}" \
-            --arg repository "${SOURCE_REPOSITORY}" \
-            --arg id "${capability_run_id}" \
-            --arg operation "${OPERATION}" \
-            '{p_project_key:$project,p_repository:$repository,p_ci_run_id:$id,p_operation:$operation}')")"
-          if test "$(jq -r '.ok' <<<"${resolution}")" = true; then
-            test "$(jq -r '.project_key // empty' <<<"${resolution}")" = "${project_key}" \
-              && test "$(jq -r '.repository // empty' <<<"${resolution}")" = "${SOURCE_REPOSITORY}" \
-              && test "$(jq -r '.ci_run_id // empty' <<<"${resolution}")" = "${capability_run_id}" \
-              && test "$(jq -r '.operation // empty' <<<"${resolution}")" = "${OPERATION}" || {
-              echo "repository CI trusted host-class resolution returned mismatched identity" >&2
-              exit 1
-            }
-            emit_host "$(jq -r '.host_class // empty' <<<"${resolution}")"
-            exit 0
-          fi
-
-          code="$(jq -r '.code // "invalid_response"' <<<"${resolution}" 2>/dev/null || true)"
-          if test "${code}" = repository_ci_not_configured; then
-            case "${LEGACY_HOST_OS}" in
-              linux) emit_host linux-hosted ;;
-              macos) emit_host macos-hosted ;;
-              *) echo "repository CI compatibility host_os must be linux or macos" >&2; exit 2 ;;
-            esac
-            exit 0
-          fi
-
-          echo "repository CI trusted host-class resolution failed closed: ${code}" >&2
-          exit 1
+          case "${LEGACY_HOST_OS}" in
+            linux|macos) ;;
+            *) echo "repository CI host_os must be linux or macos" >&2; exit 2 ;;
+          esac
+          emit_host "$(python3 central-ci/scripts/ci/ci_execution_class.py repository-host \
+            --repository "${SOURCE_REPOSITORY}" --host-os "${LEGACY_HOST_OS}" | sed -n 's/^repository host class //p')"
 
   execute:
     needs: resolve_host
@@ -409,16 +289,6 @@ jobs:
             printf 'CI_PROGRESS_FILE=%s\n' "${progress}"
           } >> "${GITHUB_ENV}"
 
-      - name: Mark Agent State run as running
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
-
       - name: Check out reviewed repository CI contract
         uses: actions/checkout@v4
         with:
@@ -446,8 +316,6 @@ jobs:
           RAW_SEMANTIC_INPUTS: ${{ inputs.semantic_inputs_json }}
           RELEASE_AUTHORIZED: ${{ inputs.release_authorized }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
-          LIFECYCLE_CI_RUN_ID: ${{ inputs.ci_run_id }}
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
           CALLER_REPOSITORY: ${{ github.repository }}
           CALLER_REF: ${{ github.ref }}
           CONTRACT: ${{ github.workspace }}/central-ci/contracts/repository-ci-v1.json
@@ -457,16 +325,6 @@ jobs:
             linux|macos) ;;
             *) echo "repository operation host_os must be linux or macos" >&2; exit 2 ;;
           esac
-          if test -n "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-            test -z "${LIFECYCLE_CI_RUN_ID}" || {
-              echo "repository trusted parent capability context cannot also own Agent State lifecycle" >&2
-              exit 2
-            }
-            test "${CALLER_REPOSITORY}" = StreamScapeTV/ci-workflows && test "${CALLER_REF}" = refs/heads/main || {
-              echo "repository trusted parent capability context requires reviewed Central main" >&2
-              exit 2
-            }
-          fi
           case "${OPERATION}" in
             lint) entrypoint=.ci/lint.sh ;;
             build) entrypoint=.ci/build.sh ;;
@@ -705,17 +563,6 @@ jobs:
           PY_ENTRYPOINT
           printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
 
-      - name: Record observed source SHA
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
-
       - name: Record source-admission completion
         shell: bash
         run: |
@@ -731,342 +578,48 @@ jobs:
             --log-path "${CI_LOG}" \
             --state-path "${timeline}"
 
-      - name: Resolve trusted private infrastructure capabilities
+      # Private infrastructure as before 20 Nov, without Agent State grants (AS#1225, owner decision 157): the
+      # StreamScape source GitHub app reaches the private repositories, Tailscale the private registry (Docker, Helm,
+      # Swift PM, Maven). The capabilities that needed a per-run Agent State descriptor (backup S3 read, protected
+      # deployed conformance, the Apple physical device) stay off.
+      - name: Resolve private infrastructure capabilities
         id: capabilities
         shell: bash
         env:
-          LIFECYCLE_CI_RUN_ID: ${{ inputs.ci_run_id }}
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
+          PARENT: ${{ inputs.parent }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
-          SOURCE_REF: ${{ inputs.ref }}
-          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
           OPERATION: ${{ inputs.operation }}
           HOST_OS: ${{ needs.resolve_host.outputs.host_os }}
-          HOST_CLASS: ${{ needs.resolve_host.outputs.host_class }}
-          OBSERVED_SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
-          NORMALIZED_INPUTS: ${{ steps.request.outputs.semantic_inputs_json }}
-          CONTRACT: ${{ github.workspace }}/central-ci/contracts/repository-ci-v1.json
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
         run: |
           set -Eeuo pipefail
-
-          known_capabilities="$(python3 - "${CONTRACT}" <<'PY_KNOWN_CAPABILITIES'
-          from pathlib import Path
-          import json
-          import sys
-
-          value = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          capability_types = value.get("capabilityTypes")
-          trusted = value.get("trustedCapabilityGrant")
-          if not isinstance(capability_types, dict) or not isinstance(trusted, dict):
-              raise SystemExit("repository CI capability contract is incomplete")
-          expected = {"private_network", "github_git", "registry_netrc", "gradle_maven", "registry_oci_publish", "backup_s3_read", "protected_deployed_conformance", "apple_physical_device", "integration_test_fixtures"}
-          if set(capability_types) != expected:
-              raise SystemExit("repository CI capability type set is not the reviewed v1 set")
-          if trusted.get("source") != "Agent State project configuration":
-              raise SystemExit("repository CI trusted capability authority is invalid")
-          if trusted.get("projectStateKey") != "repository_ci" or trusted.get("acceptedSchemaVersions") != [1, 2, 3]:
-              raise SystemExit("repository CI trusted capability schema is invalid")
-          if trusted.get("defaultCapabilities") != [] or trusted.get("failClosed") is not True:
-              raise SystemExit("repository CI trusted capability default must fail closed")
-          capability_configuration = trusted.get("capabilityConfiguration") or {}
-          backup_config = capability_configuration.get("backup_s3_read")
-          if backup_config != {
-              "projectStateKey": "repository_ci_backup_s3_read_v1",
-              "schemaVersion": 1,
-              "binding": ["project_key", "ci_run_id", "repository", "ref", "source_is_tag", "source_sha", "operation"],
-          }:
-              raise SystemExit("repository CI backup S3 read capability configuration is invalid")
-          physical_config = capability_configuration.get("apple_physical_device")
-          if physical_config != {
-              "projectStateKey": "repository_ci_apple_physical_device_v1",
-              "schemaVersion": 1,
-              "maximumAuthorizationSeconds": 86400,
-              "binding": ["repository", "ref", "source_is_tag", "source_sha", "operation", "platform", "device_class", "semantic_inputs_sha256"],
-          }:
-              raise SystemExit("repository CI Apple physical-device capability configuration is invalid")
-          print(",".join(sorted(expected)))
-          PY_KNOWN_CAPABILITIES
-          )"
-
-          emit_none() {
-            python3 - "${known_capabilities}" "${GITHUB_OUTPUT}" <<'PY_NONE'
-          from pathlib import Path
-          import sys
-
-          known, output_path = sys.argv[1:3]
-          with Path(output_path).open("a", encoding="utf-8") as output:
-              for capability in known.split(","):
-                  output.write(f"{capability}=false\n")
-              output.write("auth_enabled=false\n")
-              output.write("project_key=\n")
-              output.write("progress_relay_allowed=false\n")
-              output.write("progress_ci_run_id=\n")
-          PY_NONE
-          }
-
-          capability_run_id="${LIFECYCLE_CI_RUN_ID}"
-          capability_context=repository_lifecycle
-          if test -n "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-            capability_run_id="${TRUSTED_CAPABILITY_CI_RUN_ID}"
-            capability_context=trusted_parent
-          fi
-          if test -z "${capability_run_id}"; then
-            emit_none
-            exit 0
-          fi
-
-          : "${AGENT_STATE_SUPABASE_URL:?Agent State URL is required for trusted repository capabilities}"
-          : "${AGENT_STATE_SUPABASE_SECRET_KEY:?Agent State secret is required for trusted repository capabilities}"
-
-          headers=(
-            -H "apikey: ${AGENT_STATE_SUPABASE_SECRET_KEY}"
-            -H "Content-Type: application/json"
-            -H "Content-Profile: agent_api"
-            -H "Accept-Profile: agent_api"
-          )
-          rpc() {
-            curl --fail --silent --show-error               "${headers[@]}"               --data "$2"               "${AGENT_STATE_SUPABASE_URL%/}/rest/v1/rpc/$1"
-          }
-
-          claim_response="$(rpc claim_ci_run "$(jq -cn --arg id "${capability_run_id}" '{p_ci_run_id:$id}')")"
-          test "$(jq -r '.ok' <<<"${claim_response}")" = true || {
-            echo "repository CI could not replay the trusted Agent State CI claim" >&2
-            exit 1
-          }
-          run="$(jq -c '.run' <<<"${claim_response}")"
-          project_key="$(jq -r '.project_key // empty' <<<"${run}")"
-          run_repository="$(jq -r '.repository // empty' <<<"${run}")"
-          run_ref="$(jq -r '.ref // empty' <<<"${run}")"
-          run_is_tag="$(jq -r '.is_tag | tostring' <<<"${run}")"
-          run_workflow="$(jq -r '.workflow_key // empty' <<<"${run}")"
-          run_profile="$(jq -r '.test_profile // empty' <<<"${run}")"
-
-          test -n "${project_key}"             && test "${run_repository}" = "${SOURCE_REPOSITORY}"             && test "${run_ref}" = "${SOURCE_REF}"             && test "${run_is_tag}" = "${SOURCE_IS_TAG}" || {
-              echo "repository CI trusted capability grant is not bound to the exact Agent State request" >&2
-              exit 1
-            }
-          case "${capability_context}" in
-            repository_lifecycle)
-              if test "${OPERATION}" = release; then
-                test "${run_workflow}" = release.repository \
-                  && test "${run_profile}" = "${HOST_OS}" \
-                  && test "${run_is_tag}" = true || {
-                    echo "repository CI trusted release capability grant is not bound to the exact Agent State request" >&2
-                    exit 1
-                  }
-              else
-                test "${run_workflow}" = validation.repository \
-                  && test "${run_profile}" = "${OPERATION}" || {
-                    echo "repository CI trusted capability grant is not bound to the exact Agent State request" >&2
-                    exit 1
-                  }
-              fi
-              ;;
-            trusted_parent)
-              case "${run_workflow}" in
-                release.library-package)
-                  capability_context=library_package_parent
-                  test "${run_profile}" = publish || {
-                    echo "repository CI trusted aggregate capability parent is not release.library-package/publish" >&2
-                    exit 1
-                  }
-                  ;;
-                validation.repository)
-                  capability_context=repository_parent
-                  test "${OPERATION}" != release && test "${run_profile}" = "${OPERATION}" || {
-                    echo "repository CI trusted planned capability parent is not the requested validation operation" >&2
-                    exit 1
-                  }
-                  ;;
-                release.repository)
-                  capability_context=repository_parent
-                  test "${OPERATION}" = release && test "${run_is_tag}" = true || {
-                    echo "repository CI trusted planned release capability parent is invalid" >&2
-                    exit 1
-                  }
-                  ;;
-                *) echo "repository CI trusted capability parent is invalid" >&2; exit 1 ;;
-              esac
-              ;;
-            *) echo "repository CI trusted capability context is invalid" >&2; exit 1 ;;
-          esac
-
-          project_response="$(rpc get_project_state "$(jq -cn --arg project "${project_key}" '{p_project_key:$project}')")"
-          project_state="$(jq -c '.state // {}' <<<"${project_response}")"
-          PROJECT_STATE="${project_state}" CAPABILITY_RUN_ID="${capability_run_id}" python3 - "${known_capabilities}" "${SOURCE_REPOSITORY}" "${OPERATION}" "${HOST_OS}" "${capability_context}" "${project_key}" "${GITHUB_OUTPUT}" <<'PY_CAPABILITIES'
-          from pathlib import Path
-          import json
+          python3 - "${GITHUB_OUTPUT}" <<'PY_CAPABILITIES'
           import os
           import sys
 
-          known_raw, expected_repository, operation, host_os, capability_context, project_key, output_path = sys.argv[1:8]
-          known = set(known_raw.split(","))
-          host_class = os.environ.get("HOST_CLASS", "")
-          observed_source_sha = os.environ.get("OBSERVED_SOURCE_SHA", "")
-          capability_run_id = os.environ.get("CAPABILITY_RUN_ID", "")
-          try:
-              normalized_inputs = json.loads(os.environ.get("NORMALIZED_INPUTS", "{}"))
-          except json.JSONDecodeError as exc:
-              raise SystemExit("repository CI normalized inputs are invalid") from exc
-          state = json.loads(os.environ["PROJECT_STATE"])
-          if not isinstance(state, dict):
-              raise SystemExit("Agent State project configuration must be one object")
-          grant = state.get("repository_ci")
-          if grant is None:
-              capabilities = []
-          else:
-              if not isinstance(grant, dict):
-                  raise SystemExit("trusted repository CI capability grant schema is invalid")
-              version = grant.get("schemaVersion")
-              expected_fields = {"schemaVersion", "repository", "capabilities"}
-              if version in {2, 3}:
-                  expected_fields.add("hostPolicy")
-              if set(grant) != expected_fields or version not in {1, 2, 3}:
-                  raise SystemExit("trusted repository CI capability grant version is invalid")
-              if version in {2, 3} and not isinstance(grant.get("hostPolicy"), dict):
-                  raise SystemExit("trusted repository CI host policy is invalid")
-              if grant.get("repository") != expected_repository:
-                  raise SystemExit("trusted repository CI capability grant is bound to a different repository")
-              capabilities = grant.get("capabilities")
-              if not isinstance(capabilities, list) or len(capabilities) != len(set(capabilities)):
-                  raise SystemExit("trusted repository CI capability grant must be one unique list")
-              if any(not isinstance(value, str) or value not in known for value in capabilities):
-                  raise SystemExit("trusted repository CI capability grant contains an unknown capability")
-
-          enabled_capabilities = set(capabilities)
-          if (
-              operation != "release"
-              or host_os != "linux"
-              or capability_context not in {"repository_lifecycle", "repository_parent"}
-          ):
-              enabled_capabilities.discard("registry_oci_publish")
-          if (
-              operation != "release"
-              or capability_context not in {"repository_lifecycle", "repository_parent"}
-          ):
-              enabled_capabilities.discard("backup_s3_read")
-          if (
-              operation != "full"
-              or host_os != "linux"
-              or capability_context not in {"repository_lifecycle", "repository_parent"}
-          ):
-              enabled_capabilities.discard("protected_deployed_conformance")
-          if (
-              operation != "device-test"
-              or host_os != "macos"
-              or capability_context not in {"repository_lifecycle", "repository_parent"}
-          ):
-              enabled_capabilities.discard("apple_physical_device")
-
-          if (
-              operation not in {"test", "full", "ui-test"}
-              or capability_context not in {"repository_lifecycle", "repository_parent"}
-          ):
-              enabled_capabilities.discard("integration_test_fixtures")
-
-          if "backup_s3_read" in enabled_capabilities:
-              descriptor = state.get("repository_ci_backup_s3_read_v1")
-              expected_descriptor_fields = {
-                  "schemaVersion", "projectKey", "ciRunId", "repository", "ref",
-                  "sourceIsTag", "sourceSha", "operation",
-              }
-              if not isinstance(descriptor, dict) or set(descriptor) != expected_descriptor_fields:
-                  raise SystemExit("backup S3 read authorization descriptor is missing or invalid")
-              if (
-                  descriptor.get("schemaVersion") != 1
-                  or descriptor.get("projectKey") != project_key
-                  or descriptor.get("ciRunId") != capability_run_id
-                  or descriptor.get("repository") != expected_repository
-                  or descriptor.get("ref") != os.environ.get("SOURCE_REF", "")
-                  or descriptor.get("sourceIsTag") != (os.environ.get("SOURCE_IS_TAG", "") == "true")
-                  or descriptor.get("sourceSha") != observed_source_sha
-                  or descriptor.get("operation") != "release"
-              ):
-                  raise SystemExit("backup S3 read authorization descriptor does not match this exact release run")
-
-          physical_authorized_at = ""
-          physical_expires_at = ""
-          if "apple_physical_device" in enabled_capabilities:
-              from datetime import datetime, timezone
-              if host_class != "macos-high-capacity":
-                  raise SystemExit("Apple physical-device capability requires the reviewed high-capacity macOS host")
-              if not isinstance(normalized_inputs, dict) or normalized_inputs.get("schemaVersion") != 1:
-                  raise SystemExit("Apple physical-device capability requires normalized repository inputs")
-              device_inputs = normalized_inputs.get("inputs")
-              if not isinstance(device_inputs, dict) or device_inputs.get("device_platform") != "ios":
-                  raise SystemExit("Apple physical-device capability requires device_platform=ios")
-              descriptor = state.get("repository_ci_apple_physical_device_v1")
-              expected_descriptor_fields = {
-                  "schemaVersion", "repository", "ref", "sourceIsTag", "sourceSha",
-                  "operation", "platform", "deviceClass", "semanticInputsSha256", "authorizedAt", "expiresAt",
-              }
-              if not isinstance(descriptor, dict) or set(descriptor) != expected_descriptor_fields:
-                  raise SystemExit("Apple physical-device authorization descriptor is missing or invalid")
-              semantic_inputs_sha256 = __import__("hashlib").sha256(
-                  json.dumps(normalized_inputs, sort_keys=True, separators=(",", ":")).encode("utf-8")
-              ).hexdigest()
-              if (
-                  descriptor.get("schemaVersion") != 1
-                  or descriptor.get("repository") != expected_repository
-                  or descriptor.get("ref") != os.environ.get("SOURCE_REF", "")
-                  or descriptor.get("sourceIsTag") != (os.environ.get("SOURCE_IS_TAG", "") == "true")
-                  or descriptor.get("sourceSha") != observed_source_sha
-                  or descriptor.get("operation") != "device-test"
-                  or descriptor.get("platform") != "ios"
-                  or descriptor.get("deviceClass") != "iphone"
-                  or descriptor.get("semanticInputsSha256") != semantic_inputs_sha256
-              ):
-                  raise SystemExit("Apple physical-device authorization descriptor does not match this exact request")
-              def parse_utc(value, label):
-                  if not isinstance(value, str) or not value.endswith("Z"):
-                      raise SystemExit(f"Apple physical-device {label} must be UTC")
-                  try:
-                      parsed = datetime.fromisoformat(value[:-1] + "+00:00")
-                  except ValueError as exc:
-                      raise SystemExit(f"Apple physical-device {label} must be UTC") from exc
-                  return parsed.astimezone(timezone.utc)
-              authorized = parse_utc(descriptor.get("authorizedAt"), "authorization start")
-              expires = parse_utc(descriptor.get("expiresAt"), "authorization expiry")
-              now = datetime.now(timezone.utc)
-              if expires <= authorized or (expires - authorized).total_seconds() > 86400:
-                  raise SystemExit("Apple physical-device authorization window is outside the reviewed bound")
-              if now < authorized or now >= expires:
-                  raise SystemExit("Apple physical-device authorization is not currently active")
-              physical_authorized_at = descriptor["authorizedAt"]
-              physical_expires_at = descriptor["expiresAt"]
-
-          if "protected_deployed_conformance" in enabled_capabilities and "private_network" not in enabled_capabilities:
-              raise SystemExit("protected deployed conformance requires the reviewed private_network capability")
-
-          with Path(output_path).open("a", encoding="utf-8") as output:
-              for capability in sorted(known):
-                  output.write(f"{capability}={'true' if capability in enabled_capabilities else 'false'}\n")
-              output.write(f"apple_physical_device_authorized_at={physical_authorized_at}\n")
-              output.write(f"apple_physical_device_expires_at={physical_expires_at}\n")
-              auth_enabled = any(
-                  value in enabled_capabilities
-                  for value in ("github_git", "registry_netrc", "gradle_maven")
-              )
-              output.write(f"auth_enabled={'true' if auth_enabled else 'false'}\n")
-              output.write(f"project_key={project_key}\n")
+          parent = os.environ.get("PARENT", "")
+          operation = os.environ.get("OPERATION", "")
+          host_os = os.environ.get("HOST_OS", "")
+          repository = os.environ.get("SOURCE_REPOSITORY", "")
+          enabled = {"private_network", "github_git", "registry_netrc", "gradle_maven"}
+          if operation in {"test", "full", "ui-test"} and parent != "library-package":
+              enabled.add("integration_test_fixtures")
+          if operation == "release" and host_os == "linux" and parent != "library-package":
+              enabled.add("registry_oci_publish")
+          known = (
+              "apple_physical_device", "backup_s3_read", "github_git", "gradle_maven",
+              "integration_test_fixtures", "private_network", "protected_deployed_conformance",
+              "registry_netrc", "registry_oci_publish",
+          )
+          with open(sys.argv[1], "a", encoding="utf-8") as output:
+              for capability in known:
+                  output.write(f"{capability}={'true' if capability in enabled else 'false'}\n")
+              output.write("apple_physical_device_authorized_at=\n")
+              output.write("apple_physical_device_expires_at=\n")
+              output.write("auth_enabled=true\n")
+              output.write(f"project_key={repository.partition('/')[2]}\n")
+              output.write("progress_relay_allowed=false\n")
+              output.write("progress_ci_run_id=\n")
           PY_CAPABILITIES
-          case "${capability_context}" in
-            repository_lifecycle|repository_parent)
-              {
-                printf 'progress_relay_allowed=true\n'
-                printf 'progress_ci_run_id=%s\n' "${capability_run_id}"
-              } >> "${GITHUB_OUTPUT}"
-              ;;
-            *)
-              {
-                printf 'progress_relay_allowed=false\n'
-                printf 'progress_ci_run_id=\n'
-              } >> "${GITHUB_OUTPUT}"
-              ;;
-          esac
-
       - name: Materialize reviewed integration-test fixtures
         if: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' }}
         shell: bash
@@ -1406,58 +959,6 @@ jobs:
             printf 'registry_host=%s\n' 'git.faruqi.dev'
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Resolve bounded progress relay owner
-        id: progress_owner
-        shell: bash
-        env:
-          RELAY_ALLOWED: ${{ steps.capabilities.outputs.progress_relay_allowed }}
-          CAPABILITY_RUN_ID: ${{ steps.capabilities.outputs.progress_ci_run_id }}
-          LIFECYCLE_CI_RUN_ID: ${{ inputs.ci_run_id }}
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
-          OPERATION: ${{ inputs.operation }}
-          HOST_OS: ${{ needs.resolve_host.outputs.host_os }}
-        run: |
-          set -Eeuo pipefail
-          owner_id=
-          if test "${RELAY_ALLOWED:-false}" = true && test -n "${CAPABILITY_RUN_ID:-}"; then
-            if test -n "${LIFECYCLE_CI_RUN_ID}"; then
-              test "${CAPABILITY_RUN_ID}" = "${LIFECYCLE_CI_RUN_ID}" || {
-                echo "repository progress relay lifecycle identity mismatch" >&2
-                exit 2
-              }
-              owner_id="${CAPABILITY_RUN_ID}"
-            elif test -n "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-              test "${CAPABILITY_RUN_ID}" = "${TRUSTED_CAPABILITY_CI_RUN_ID}" || {
-                echo "repository progress relay trusted parent identity mismatch" >&2
-                exit 2
-              }
-              plan_rel=.ci/execution-plan.json
-              plan_path="source/${plan_rel}"
-              args=(--operation "${OPERATION}" --legacy-host-os "${HOST_OS}")
-              if git -C source ls-files --error-unmatch -- "${plan_rel}" >/dev/null 2>&1; then
-                mode="$(git -C source ls-files -s -- "${plan_rel}" | awk 'NR==1 {print $1}')"
-                test "${mode}" = 100644 || { echo "repository progress execution plan must be tracked mode 100644" >&2; exit 2; }
-                test -f "${plan_path}" && test ! -L "${plan_path}" || {
-                  echo "repository progress execution plan must be a regular non-symlink file" >&2
-                  exit 2
-                }
-                args+=(--plan "${plan_path}")
-              else
-                test ! -e "${plan_path}" && test ! -L "${plan_path}" || {
-                  echo "repository progress execution plan must be tracked" >&2
-                  exit 2
-                }
-              fi
-              selection="$(python3 central-ci/scripts/ci/repository_execution_plan.py "${args[@]}")"
-              child_count="$(jq '.operatingSystems | length' <<<"${selection}")"
-              selected_os="$(jq -r '.operatingSystems[0] // empty' <<<"${selection}")"
-              if test "${child_count}" = 1 && test "${selected_os}" = "${HOST_OS}"; then
-                owner_id="${CAPABILITY_RUN_ID}"
-              fi
-            fi
-          fi
-          printf 'ci_run_id=%s\n' "${owner_id}" >> "${GITHUB_OUTPUT}"
-
       - name: Record private-capabilities completion and start repository entrypoint
         shell: bash
         run: |
@@ -1476,56 +977,15 @@ jobs:
           cp -- "${CI_LOG}" "${seed}"
           chmod 600 "${seed}"
 
-      - name: Start bounded Agent State progress relay
-        id: progress_relay_start
-        if: ${{ steps.progress_owner.outputs.ci_run_id != '' }}
-        continue-on-error: true
-        shell: bash
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-          PROGRESS_CI_RUN_ID: ${{ steps.progress_owner.outputs.ci_run_id }}
-        run: |
-          set -Eeuo pipefail
-          credentials="$(jq -cn \
-            --arg url "${AGENT_STATE_SUPABASE_URL}" \
-            --arg key "${AGENT_STATE_SUPABASE_SECRET_KEY}" \
-            '{url:$url,key:$key}')"
-          relay_pid_file="${RUNNER_TEMP}/central-repository-progress-relay.pid"
-          relay_state="${RUNNER_TEMP}/central-repository-progress-relay-state.json"
-          relay_stdout="${RUNNER_TEMP}/central-repository-progress-relay.stdout"
-          relay_stderr="${RUNNER_TEMP}/central-repository-progress-relay.stderr"
-          rm -f -- "${relay_pid_file}" "${relay_state}" "${relay_stdout}" "${relay_stderr}"
-          env -i \
-            PATH="${PATH}" \
-            HOME="${HOME}" \
-            RUNNER_TRACKING_ID="${RUNNER_TRACKING_ID:-}" \
-            python3 central-ci/scripts/ci/repository_progress_relay.py watch \
-              --ci-run-id "${PROGRESS_CI_RUN_ID}" \
-              --progress-path "${CI_PROGRESS_FILE}" \
-              --timeline-state-path "${RUNNER_TEMP}/central-repository-ci-timeline.json" \
-              --log-path "${CI_LOG}" \
-              --state-path "${relay_state}" \
-              --heartbeat-seconds 60 \
-              < <(printf '%s\n' "${credentials}") \
-              >"${relay_stdout}" 2>"${relay_stderr}" &
-          relay_pid=$!
-          printf '%s\n' "${relay_pid}" > "${relay_pid_file}"
-          chmod 600 "${relay_pid_file}"
-          sleep 1
-          if ! kill -0 "${relay_pid}" 2>/dev/null; then
-            echo "::warning::repository CI progress relay did not remain active; product execution will continue" >&2
-          fi
-
       - name: Seed stable private repository CI log object
         id: log_seed
-        if: ${{ inputs.ci_run_id != '' || inputs.upload_private_log }}
+        if: ${{ inputs.request_id != '' || inputs.upload_private_log }}
         continue-on-error: true
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-repository-ci-log-checkpoint-seed.txt
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}.txt
           content_type: text/plain
@@ -1560,10 +1020,8 @@ jobs:
           APPLE_PHYSICAL_DEVICE_AUTHORIZED_AT: ${{ steps.capabilities.outputs.apple_physical_device_authorized_at }}
           APPLE_PHYSICAL_DEVICE_EXPIRES_AT: ${{ steps.capabilities.outputs.apple_physical_device_expires_at }}
           BACKUP_S3_READ_ENABLED: ${{ steps.capabilities.outputs.backup_s3_read }}
-          LIFECYCLE_CI_RUN_ID: ${{ inputs.ci_run_id }}
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
-          CHECKPOINT_ENABLED: ${{ inputs.operation != 'device-test' && steps.capabilities.outputs.backup_s3_read != 'true' && (inputs.ci_run_id != '' || inputs.upload_private_log) && steps.log_seed.outcome == 'success' && 'true' || 'false' }}
+          CHECKPOINT_ENABLED: ${{ inputs.operation != 'device-test' && steps.capabilities.outputs.backup_s3_read != 'true' && (inputs.request_id != '' || inputs.upload_private_log) && steps.log_seed.outcome == 'success' && 'true' || 'false' }}
           CHECKPOINT_OBJECT_KEY: ${{ steps.log_seed.outputs.object_key }}
           CHECKPOINT_SEED_SHA256: ${{ steps.log_seed.outputs.file_sha256 }}
           CHECKPOINT_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
@@ -1572,8 +1030,6 @@ jobs:
           CHECKPOINT_S3_BUCKET: ${{ secrets.S3_BUCKET || vars.S3_BUCKET }}
           CI_SECRET_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -1610,11 +1066,9 @@ jobs:
           CI_SECRET_APP_STORE_CONNECT_API_KEY: ${{ needs.resolve_host.outputs.host_os == 'macos' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
         run: |
           set -Eeuo pipefail
-          protected_agent_state_url="${CI_SECRET_AGENT_STATE_URL:-}"
           if test -n "${CI_SECRET_DOCKERHUB_USERNAME:-}" && test -n "${CI_SECRET_DOCKERHUB_READ_TOKEN:-}"; then
             export CI_SECRET_DOCKERHUB_AUTH_B64="$(printf '%s:%s' "${CI_SECRET_DOCKERHUB_USERNAME}" "${CI_SECRET_DOCKERHUB_READ_TOKEN}" | base64 | tr -d '\r\n')"
           fi
-          protected_agent_state_key="${CI_SECRET_AGENT_STATE_KEY:-}"
           protected_https_target="${CI_SECRET_PROTECTED_DEPLOYED_HTTPS_TARGET:-}"
           protected_wss_target="${CI_SECRET_PROTECTED_DEPLOYED_WSS_TARGET:-}"
           protected_http_scenario="${CI_SECRET_PROTECTED_DEPLOYED_HTTP_SCENARIO:-}"
@@ -1773,8 +1227,6 @@ jobs:
             CHECKPOINT_S3_BUCKET \
             CI_SECRET_SOURCE_TOKEN \
             CI_SECRET_SOURCE_PRIVATE_KEY \
-            CI_SECRET_AGENT_STATE_URL \
-            CI_SECRET_AGENT_STATE_KEY \
             CI_SECRET_S3_ACCESS_KEY \
             CI_SECRET_S3_SECRET_KEY \
             CI_SECRET_S3_ENDPOINT \
@@ -1821,69 +1273,6 @@ jobs:
               "./${ENTRYPOINT}"
             fi
             product_status=$?
-            if test "${product_status}" -eq 0 && test "${PROTECTED_CONFORMANCE_ENABLED}" = true; then
-              capability_run_id="${TRUSTED_CAPABILITY_CI_RUN_ID:-${LIFECYCLE_CI_RUN_ID}}"
-              test -n "${PROTECTED_CONFORMANCE_PROJECT_KEY}" && test -n "${capability_run_id}" || {
-                echo "protected deployed conformance requires one exact Agent State binding" >&2
-                exit 2
-              }
-              test -n "${protected_agent_state_url}" && test -n "${protected_agent_state_key}" || {
-                echo "protected deployed conformance requires Agent State access" >&2
-                exit 2
-              }
-              protected_state_file="${RUNNER_TEMP}/central-protected-deployed-project-state.json"
-              protected_root="${RUNNER_TEMP}/central-protected-deployed-conformance"
-              rm -rf -- "${protected_root}"
-              rm -f -- "${protected_state_file}"
-              project_response="$(curl --fail --silent --show-error \
-                -H "apikey: ${protected_agent_state_key}" \
-                -H "Content-Type: application/json" \
-                -H "Content-Profile: agent_api" \
-                -H "Accept-Profile: agent_api" \
-                --data "$(jq -cn --arg project "${PROTECTED_CONFORMANCE_PROJECT_KEY}" '{p_project_key:$project}')" \
-                "${protected_agent_state_url%/}/rest/v1/rpc/get_project_state")" || exit 1
-              PROJECT_RESPONSE="${project_response}" EXPECTED_PROJECT="${PROTECTED_CONFORMANCE_PROJECT_KEY}" \
-                python3 - "${protected_state_file}" <<'PY_PROTECTED_STATE'
-          from pathlib import Path
-          import json
-          import os
-          import sys
-
-          try:
-              value = json.loads(os.environ["PROJECT_RESPONSE"])
-          except json.JSONDecodeError as exc:
-              raise SystemExit("protected deployed conformance received invalid Agent State JSON") from exc
-          if not isinstance(value, dict) or value.get("project_key") != os.environ["EXPECTED_PROJECT"]:
-              raise SystemExit("protected deployed conformance received mismatched Agent State project configuration")
-          state = value.get("state")
-          if not isinstance(state, dict):
-              raise SystemExit("protected deployed conformance requires object-shaped Agent State project configuration")
-          path = Path(sys.argv[1])
-          path.write_text(json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
-          path.chmod(0o600)
-          PY_PROTECTED_STATE
-              CI_PROTECTED_DEPLOYED_HTTPS_TARGET="${protected_https_target}" \
-              CI_PROTECTED_DEPLOYED_WSS_TARGET="${protected_wss_target}" \
-              CI_PROTECTED_DEPLOYED_HTTP_SCENARIO_GZIP_BASE64="${protected_http_scenario}" \
-              CI_PROTECTED_DEPLOYED_WEBSOCKET_SCENARIO_GZIP_BASE64="${protected_websocket_scenario}" \
-              CI_PROTECTED_DEPLOYED_SETUP_CREDENTIAL="${protected_setup_credential}" \
-                python3 ../central-ci/scripts/ci/protected_deployed_conformance.py materialize \
-                  --project-state "${protected_state_file}" \
-                  --repository "${SOURCE_REPOSITORY}" \
-                  --operation "${OPERATION}" \
-                  --run-id "${capability_run_id}" \
-                  --output-root "${protected_root}" >/dev/null
-              rm -f -- "${protected_state_file}"
-              python3 ../central-ci/scripts/ci/protected_deployed_conformance.py run \
-                --source-root . \
-                --config-root "${protected_root}" \
-                --repository "${SOURCE_REPOSITORY}" \
-                --operation "${OPERATION}" \
-                --run-id "${capability_run_id}" \
-                --log-dir "${CI_LOG_DIR}" \
-                --artifact-dir "${CI_ARTIFACT_DIR}"
-              product_status=$?
-            fi
             exit "${product_status}"
           ) 2>&1 | python3 central-ci/scripts/ci/repository_log_capture.py \
             --log-path "${CI_LOG}" \
@@ -2105,8 +1494,6 @@ jobs:
         env:
           CI_SECRET_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -2593,12 +1980,12 @@ jobs:
 
       - name: Upload private repository CI log to S3
         id: log_upload
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-repository-ci.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}.txt
           content_type: text/plain
@@ -2611,12 +1998,12 @@ jobs:
 
       - name: Upload bounded repository CI evidence to S3
         id: evidence_upload
-        if: ${{ always() && steps.evidence.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.evidence.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ steps.evidence.outputs.archive }}
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}-evidence.zip
           content_type: application/zip
@@ -2636,7 +2023,7 @@ jobs:
           EVIDENCE_OUTCOME: ${{ steps.evidence.outcome }}
           LOG_UPLOAD_OUTCOME: ${{ steps.log_upload.outcome }}
           EVIDENCE_UPLOAD_OUTCOME: ${{ steps.evidence_upload.outcome }}
-          REQUIRES_UPLOAD: ${{ (inputs.ci_run_id != '' || inputs.upload_private_log) && 'true' || 'false' }}
+          REQUIRES_UPLOAD: ${{ (inputs.request_id != '' || inputs.upload_private_log) && 'true' || 'false' }}
         run: |
           set -Eeuo pipefail
           timeline="${RUNNER_TEMP}/central-repository-ci-timeline.json"
@@ -2757,35 +2144,6 @@ jobs:
             echo "::warning::repository CI cleanup-settlement timeline finalization failed" >&2
           fi
 
-      - name: Finalize bounded Agent State progress relay
-        id: progress_relay_finish
-        if: ${{ always() && steps.progress_owner.outputs.ci_run_id != '' }}
-        continue-on-error: true
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          pid_file="${RUNNER_TEMP}/central-repository-progress-relay.pid"
-          stderr_file="${RUNNER_TEMP}/central-repository-progress-relay.stderr"
-          if test -f "${pid_file}" && test ! -L "${pid_file}"; then
-            relay_pid="$(cat "${pid_file}")"
-            if [[ "${relay_pid}" =~ ^[1-9][0-9]*$ ]] && kill -0 "${relay_pid}" 2>/dev/null; then
-              kill -TERM "${relay_pid}" 2>/dev/null || true
-              for _ in $(seq 1 50); do
-                kill -0 "${relay_pid}" 2>/dev/null || break
-                sleep 0.2
-              done
-              if kill -0 "${relay_pid}" 2>/dev/null; then
-                echo "::warning::repository CI progress relay did not stop after final flush window" >&2
-                kill -KILL "${relay_pid}" 2>/dev/null || true
-              fi
-            fi
-          fi
-          if test -f "${stderr_file}" && test ! -L "${stderr_file}"; then
-            while IFS= read -r warning; do
-              test -z "${warning}" || echo "::warning::${warning}" >&2
-            done < "${stderr_file}"
-          fi
-
       - name: Cleanup retained repository progress evidence
         id: progress_cleanup
         if: ${{ always() }}
@@ -2831,28 +2189,3 @@ jobs:
               exit 1
             fi
           done
-
-      - name: Finish Agent State run
-        if: ${{ always() && inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: >-
-            ${{ steps.request.outcome == 'success'
-                && (needs.resolve_host.outputs.host_os != 'linux' || steps.dockerhub_read.outcome == 'success')
-                && (needs.resolve_host.outputs.host_os != 'linux' || steps.dockerhub_read_cleanup.outcome == 'success')
-                && steps.source_identity.outcome == 'success'
-                && steps.execute_contract.outcome == 'success'
-                && steps.scrub.outcome == 'success'
-                && steps.evidence.outcome == 'success'
-                && steps.log_upload.outcome == 'success'
-                && steps.evidence_upload.outcome == 'success'
-                && steps.cleanup.outcome == 'success'
-                && (steps.apple_signing_cleanup.outcome == 'success' || steps.apple_signing_cleanup.outcome == 'skipped')
-                && steps.progress_cleanup.outcome == 'success'
-                && steps.workspace_cleanup.outcome == 'success'
-                && 'succeeded' || 'failed' }}

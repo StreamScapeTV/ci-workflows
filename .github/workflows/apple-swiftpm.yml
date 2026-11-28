@@ -3,6 +3,11 @@ name: Swift binary package publication
 "on":
   workflow_call:
     inputs:
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -16,14 +21,6 @@ name: Swift binary package publication
         type: string
         required: false
         default: ""
-      ci_run_id:
-        type: string
-        required: false
-        default: ""
-      trusted_capability_ci_run_id:
-        type: string
-        required: false
-        default: ""
       upload_private_log:
         type: boolean
         required: false
@@ -32,10 +29,6 @@ name: Swift binary package publication
       SOURCE_APP_ID:
         required: false
       SOURCE_APP_PRIVATE_KEY:
-        required: false
-      AGENT_STATE_SUPABASE_URL:
-        required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
         required: false
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
@@ -88,16 +81,6 @@ jobs:
           log="${RUNNER_TEMP}/central-ci.log"
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
-
-      - name: Mark Agent State run as running
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
 
       - name: Validate GitHub tag request
         id: request
@@ -169,17 +152,6 @@ jobs:
             }
           fi
           printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
-
-      - name: Record observed source SHA
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
 
       - name: Validate VERSION, Package.swift and fixed product wrapper
         id: source_contract
@@ -256,136 +228,16 @@ jobs:
           fi
           printf 'normalized=%s\n' "${normalized}" >> "${GITHUB_OUTPUT}"
 
-      - name: Resolve trusted private package read policy
+      # Before 20 Nov an Agent State project setting could relax this; with no Agent State grant the workflow keeps
+      # its strict default: every Swift binary read authenticates to the private registry (reached over Tailscale with
+      # the registry read token), AS#1225, owner decision 157.
+      - name: Resolve private package read policy
         id: read_policy
         shell: bash
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-          LIFECYCLE_CI_RUN_ID: ${{ inputs.ci_run_id }}
-          TRUSTED_CAPABILITY_CI_RUN_ID: ${{ inputs.trusted_capability_ci_run_id }}
-          SOURCE_REPOSITORY: ${{ inputs.repository }}
-          SOURCE_REF: ${{ inputs.ref }}
-          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
         run: |
           set -Eeuo pipefail
-          if test -n "${LIFECYCLE_CI_RUN_ID}" && test -n "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-            echo "Swift binary read policy accepts only one Agent State authority" >&2
-            exit 2
-          fi
-          capability_run_id="${LIFECYCLE_CI_RUN_ID}"
-          capability_context=release_apple
-          if test -n "${TRUSTED_CAPABILITY_CI_RUN_ID}"; then
-            capability_run_id="${TRUSTED_CAPABILITY_CI_RUN_ID}"
-            capability_context=library_package_parent
-          fi
-          if test -z "${capability_run_id}"; then
-            printf 'mode=authenticated\n' >>"${GITHUB_OUTPUT}"
-            printf 'registry_read_policy=authenticated source=strict-default\n' >>"${CI_LOG}"
-            exit 0
-          fi
-
-          : "${AGENT_STATE_SUPABASE_URL:?Agent State URL is required for trusted Swift binary read policy}"
-          : "${AGENT_STATE_SUPABASE_SECRET_KEY:?Agent State secret is required for trusted Swift binary read policy}"
-          headers=(
-            -H "apikey: ${AGENT_STATE_SUPABASE_SECRET_KEY}"
-            -H "Content-Type: application/json"
-            -H "Content-Profile: agent_api"
-            -H "Accept-Profile: agent_api"
-          )
-          rpc() {
-            curl --fail --silent --show-error \
-              "${headers[@]}" \
-              --data "$2" \
-              "${AGENT_STATE_SUPABASE_URL%/}/rest/v1/rpc/$1"
-          }
-
-          claim_response="$(rpc claim_ci_run "$(jq -cn --arg id "${capability_run_id}" '{p_ci_run_id:$id}')")"
-          test "$(jq -r '.ok' <<<"${claim_response}")" = true || {
-            echo "Swift binary read policy could not replay the trusted Agent State CI claim" >&2
-            exit 1
-          }
-          run="$(jq -c '.run' <<<"${claim_response}")"
-          project_key="$(jq -r '.project_key // empty' <<<"${run}")"
-          run_repository="$(jq -r '.repository // empty' <<<"${run}")"
-          run_ref="$(jq -r '.ref // empty' <<<"${run}")"
-          run_is_tag="$(jq -r '.is_tag | tostring' <<<"${run}")"
-          run_workflow="$(jq -r '.workflow_key // empty' <<<"${run}")"
-          run_profile="$(jq -r '.test_profile // empty' <<<"${run}")"
-          test -n "${project_key}" \
-            && test "${run_repository}" = "${SOURCE_REPOSITORY}" \
-            && test "${run_ref}" = "${SOURCE_REF}" \
-            && test "${run_is_tag}" = "${SOURCE_IS_TAG}" || {
-              echo "Swift binary read policy is not bound to the exact Agent State request" >&2
-              exit 1
-            }
-          case "${capability_context}" in
-            release_apple)
-              test "${run_workflow}" = release.apple && test "${run_profile}" = swiftpm-package || {
-                echo "Swift binary read policy requires the exact release.apple/swiftpm-package lifecycle" >&2
-                exit 1
-              }
-              ;;
-            library_package_parent)
-              test "${run_workflow}" = release.library-package && test "${run_profile}" = publish || {
-                echo "Swift binary read policy requires the exact release.library-package/publish parent" >&2
-                exit 1
-              }
-              ;;
-            *) exit 2 ;;
-          esac
-
-          project_response="$(rpc get_project_state "$(jq -cn --arg project "${project_key}" '{p_project_key:$project}')")"
-          response_file="${RUNNER_TEMP}/swiftpm-read-policy-project-response.json"
-          state_file="${RUNNER_TEMP}/swiftpm-read-policy-project-state.json"
-          policy_file="${RUNNER_TEMP}/swiftpm-read-policy.json"
-          printf '%s\n' "${project_response}" >"${response_file}"
-          if ! python3 - "${response_file}" "${project_key}" "${state_file}" <<'PY_PROJECT_STATE'
-          from pathlib import Path
-          import json
-          import sys
-
-          response_path = Path(sys.argv[1])
-          expected_project_key = sys.argv[2]
-          state_path = Path(sys.argv[3])
-          try:
-              value = json.loads(response_path.read_text(encoding="utf-8"))
-          except (OSError, json.JSONDecodeError) as error:
-              raise SystemExit("trusted project configuration response is not valid JSON") from error
-          if not isinstance(value, dict):
-              raise SystemExit("trusted project configuration response must be one object")
-          if value.get("ok") is False:
-              raise SystemExit("trusted project configuration response reported failure")
-          if value.get("project_key") != expected_project_key:
-              raise SystemExit("trusted project configuration response is bound to a different project")
-          state = value.get("state")
-          if not isinstance(state, dict):
-              raise SystemExit("trusted project configuration response is missing object-shaped state")
-          state_path.write_text(
-              json.dumps(state, sort_keys=True, separators=(",", ":")) + "\n",
-              encoding="utf-8",
-          )
-          PY_PROJECT_STATE
-          then
-            echo "Swift binary read policy could not resolve trusted project configuration" >&2
-            exit 1
-          fi
-          if ! python3 central-ci/scripts/ci/swiftpm_binary.py resolve-read-policy \
-            --project-state "${state_file}" \
-            --repository "${SOURCE_REPOSITORY}" \
-            --output "${policy_file}" \
-            >>"${CI_LOG}" 2>&1; then
-            echo "Trusted Swift binary read policy is invalid; inspect the private CI log" >&2
-            exit 1
-          fi
-          mode="$(jq -r '.registryReadPolicy // empty' "${policy_file}")"
-          case "${mode}" in
-            authenticated|credential-free) ;;
-            *) echo "Trusted Swift binary read policy returned an invalid mode" >&2; exit 2 ;;
-          esac
-          printf 'mode=%s\n' "${mode}" >>"${GITHUB_OUTPUT}"
-          printf 'registry_read_policy=%s source=trusted-agent-state\n' "${mode}" >>"${CI_LOG}"
-
+          printf 'mode=authenticated\n' >>"${GITHUB_OUTPUT}"
+          printf 'registry_read_policy=authenticated source=strict-default\n' >>"${CI_LOG}"
       - name: Validate fixed private package publication credentials
         shell: bash
         env:
@@ -766,8 +618,6 @@ jobs:
           CI_SECRET_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           CI_SECRET_GITHUB_TOKEN: ${{ github.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -797,12 +647,12 @@ jobs:
 
       - name: Upload CI log to S3
         id: log_upload
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-ci.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-apple-swiftpm.txt
           content_type: text/plain
@@ -840,25 +690,3 @@ jobs:
             "${RUNNER_TEMP}/swiftpm-consumer-result-2.json" \
             "${RUNNER_TEMP}/github-swiftpm-askpass.sh" \
             "${CI_LOG}"
-
-      - name: Finish Agent State run
-        if: ${{ always() && inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: >-
-            ${{ steps.source_contract.outcome == 'success'
-                && steps.prepare.outcome == 'success'
-                && steps.plan.outcome == 'success'
-                && steps.publication.outcome == 'success'
-                && steps.controls.outcome == 'success'
-                && steps.consumer.outcome == 'success'
-                && steps.evidence.outcome == 'success'
-                && steps.scrub.outcome == 'success'
-                && steps.log_upload.outcome == 'success'
-                && steps.cleanup.outcome == 'success'
-                && 'succeeded' || 'failed' }}

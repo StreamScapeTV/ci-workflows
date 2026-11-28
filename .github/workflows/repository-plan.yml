@@ -7,6 +7,11 @@ name: Repository-owned CI execution plan
 "on":
   workflow_call:
     inputs:
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -36,9 +41,6 @@ name: Repository-owned CI execution plan
         type: boolean
         required: false
         default: false
-      ci_run_id:
-        type: string
-        required: true
       upload_private_log:
         type: boolean
         required: false
@@ -67,10 +69,6 @@ name: Repository-owned CI execution plan
       SOURCE_APP_ID:
         required: true
       SOURCE_APP_PRIVATE_KEY:
-        required: true
-      AGENT_STATE_SUPABASE_URL:
-        required: true
-      AGENT_STATE_SUPABASE_SECRET_KEY:
         required: true
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
@@ -125,15 +123,6 @@ jobs:
       execution_matrix: ${{ steps.plan.outputs.execution_matrix }}
       plan_source: ${{ steps.plan.outputs.plan_source }}
     steps:
-      - name: Mark parent Agent State run as running
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
-
       - name: Check out reviewed Central execution-plan parser
         uses: actions/checkout@v4
         with:
@@ -224,16 +213,6 @@ jobs:
             printf 'plan_source=%s\n' "$(jq -r '.source' <<<"${selection}")"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Record parent observed source SHA
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
-
   execute:
     needs: plan
     if: ${{ needs.plan.result == 'success' }}
@@ -246,13 +225,13 @@ jobs:
       ref: ${{ inputs.ref }}
       source_is_tag: ${{ inputs.source_is_tag }}
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
-      trusted_capability_ci_run_id: ${{ inputs.ci_run_id }}
       operation: ${{ inputs.operation }}
       host_os: ${{ matrix.host_os }}
       semantic_inputs_json: ${{ inputs.semantic_inputs_json }}
       release_authorized: ${{ inputs.release_authorized }}
-      ci_run_id: ""
-      upload_private_log: ${{ inputs.ci_run_id != '' || inputs.upload_private_log }}
+      request_id: ${{ inputs.request_id }}
+      parent: repository-plan
+      upload_private_log: ${{ inputs.request_id != '' || inputs.upload_private_log }}
     secrets:
       STREAMSCAPE_API_BASE: ${{ secrets.STREAMSCAPE_API_BASE }}
       STREAMSCAPE_EMAIL: ${{ secrets.STREAMSCAPE_EMAIL }}
@@ -266,8 +245,6 @@ jobs:
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
       DOCKERHUB_USERNAME: ${{ matrix.host_os == 'linux' && secrets.DOCKERHUB_USERNAME || '' }}
       DOCKERHUB_READ_TOKEN: ${{ matrix.host_os == 'linux' && secrets.DOCKERHUB_READ_TOKEN || '' }}
-      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
       S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -288,19 +265,3 @@ jobs:
       APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ matrix.host_os == 'macos' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_BASE64: ${{ inputs.operation == 'device-test' && matrix.host_os == 'macos' && secrets.APPLE_DEVELOPMENT_P12_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_PASSWORD: ${{ inputs.operation == 'device-test' && matrix.host_os == 'macos' && secrets.APPLE_DEVELOPMENT_P12_PASSWORD || '' }}
-
-  settle:
-    if: ${{ always() }}
-    needs: [plan, execute]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Settle one parent Agent State operation after all children
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: ${{ needs.plan.result == 'success' && needs.execute.result == 'success' && 'succeeded' || 'failed' }}

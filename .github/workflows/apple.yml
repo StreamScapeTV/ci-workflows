@@ -4,6 +4,11 @@ name: Apple TestFlight
 "on":
   workflow_call:
     inputs:
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: false
@@ -27,10 +32,6 @@ name: Apple TestFlight
         type: string
         required: false
         default: ""
-      ci_run_id:
-        type: string
-        required: false
-        default: ""
       upload_private_log:
         type: boolean
         required: false
@@ -39,10 +40,6 @@ name: Apple TestFlight
       SOURCE_APP_ID:
         required: false
       SOURCE_APP_PRIVATE_KEY:
-        required: false
-      AGENT_STATE_SUPABASE_URL:
-        required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
         required: false
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
@@ -83,16 +80,6 @@ jobs:
     outputs:
       matrix: ${{ steps.profile.outputs.matrix }}
     steps:
-      - name: Mark Agent State run as running
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
-
       - name: Resolve fixed Apple execution lanes
         id: profile
         shell: bash
@@ -171,19 +158,8 @@ jobs:
           [[ "${source_sha}" =~ ^[0-9A-Fa-f]{40}$ ]] || exit 2
           printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
 
-      - name: Record observed source SHA
-        if: ${{ inputs.ci_run_id != '' }}
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
-
       - name: Check out Central Apple helpers
-        if: ${{ inputs.test_profile == 'testflight' || inputs.ci_run_id != '' || inputs.upload_private_log }}
+        if: ${{ inputs.test_profile == 'testflight' || inputs.request_id != '' || inputs.upload_private_log }}
         uses: actions/checkout@v4
         with:
           repository: StreamScapeTV/ci-workflows
@@ -192,7 +168,7 @@ jobs:
           persist-credentials: false
 
       - name: Isolate Central Apple helpers from product source
-        if: ${{ inputs.test_profile == 'testflight' || inputs.ci_run_id != '' || inputs.upload_private_log }}
+        if: ${{ inputs.test_profile == 'testflight' || inputs.request_id != '' || inputs.upload_private_log }}
         shell: bash
         run: |
           helper_root="$(mktemp -d "${RUNNER_TEMP}/central-apple-helpers.XXXXXX")"
@@ -391,7 +367,7 @@ jobs:
           printf 'default_branch=%s\n' "${default_branch}" >> "${GITHUB_OUTPUT}"
 
       - name: Prepare private Apple log checkpoint seed
-        if: ${{ inputs.ci_run_id != '' || inputs.upload_private_log }}
+        if: ${{ inputs.request_id != '' || inputs.upload_private_log }}
         shell: bash
         env:
           SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
@@ -405,13 +381,13 @@ jobs:
 
       - name: Seed stable private Apple CI log object
         id: log_seed
-        if: ${{ inputs.ci_run_id != '' || inputs.upload_private_log }}
+        if: ${{ inputs.request_id != '' || inputs.upload_private_log }}
         continue-on-error: true
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-apple-log-seed.txt
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt
           content_type: text/plain
@@ -426,7 +402,7 @@ jobs:
         id: commands
         shell: bash
         env:
-          CHECKPOINT_ENABLED: ${{ (inputs.ci_run_id != '' || inputs.upload_private_log) && steps.log_seed.outcome == 'success' && 'true' || 'false' }}
+          CHECKPOINT_ENABLED: ${{ (inputs.request_id != '' || inputs.upload_private_log) && steps.log_seed.outcome == 'success' && 'true' || 'false' }}
           CHECKPOINT_OBJECT_KEY: ${{ steps.log_seed.outputs.object_key }}
           CHECKPOINT_SEED_SHA256: ${{ steps.log_seed.outputs.file_sha256 }}
           CHECKPOINT_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
@@ -436,8 +412,6 @@ jobs:
           CI_SECRET_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           CI_SECRET_GITHUB_TOKEN: ${{ github.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -855,8 +829,6 @@ jobs:
           CI_SECRET_GITHUB_TOKEN: ${{ github.token }}
           CI_SECRET_MOBILE_BUMP_TOKEN: ${{ steps.mobile_bump_token.outputs.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_AGENT_STATE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          CI_SECRET_AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
           CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -890,12 +862,12 @@ jobs:
 
       - name: Upload CI log to S3
         id: log_upload
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.ci_run_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
-          id: ${{ inputs.ci_run_id || github.run_id }}
+          id: ${{ inputs.request_id || github.run_id }}
           file_path: ${{ runner.temp }}/central-ci-${{ matrix.lane }}.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt
           content_type: text/plain
@@ -905,21 +877,3 @@ jobs:
           s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
-
-  finish:
-    needs:
-      - plan
-      - execute
-    if: ${{ always() && inputs.ci_run_id != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Finish Agent State run
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: ${{ (needs.plan.result == 'cancelled' || needs.execute.result == 'cancelled') && 'cancelled' || (needs.plan.result == 'success' && needs.execute.result == 'success') && 'succeeded' || 'failed' }}

@@ -34,7 +34,10 @@ stage = load("ci_stage")
 run_stage = load("ci_run_stage")
 CONTRACT = json.loads((ROOT / "contracts/repository-ci-v1.json").read_text())
 ECOSYSTEMS = ("gradle", "xcode", "python", "node")
-ONE_JOB = ECOSYSTEMS  # every ecosystem runs all its stages in one job (ci_run_gradle_job.py, ci_run_job.py, ci_run_xcode_job.py)
+# ci-gradle and ci-xcode hand every request to the restored pre-20 Nov workflows (central-ci-dispatch.yml, AS#1225);
+# their stage workflows stay until each operation is proven there, then go (issue plan step 5).
+HANDED_OFF = ("gradle", "xcode")
+ONE_JOB = ("python", "node")  # every ecosystem runs all its stages in one job (ci_run_gradle_job.py, ci_run_job.py, ci_run_xcode_job.py)
 CACHED = ("gradle", "xcode")  # python has no cache by owner decision
 NATIVE_RELEASE = ("gradle", "xcode")  # their release stage runs the repository's .ci/release.sh (AS ci-workflows#1220)
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}( #.*)?$")
@@ -450,7 +453,7 @@ class ActionsLogCarriesStatusOnlyTests(unittest.TestCase):
             text = path.read_text()
             for part in text.split("- name: Stop live log stream")[1:]:
                 self.assertNotIn("continue-on-error", part.split("- name:")[0], name)
-            if name in ONE_JOB:
+            if name in ECOSYSTEMS:
                 self.assertIn('--s3-base "logs/${REPOSITORY##*/}/${REQUEST_ID}/"', text)
             elif name.endswith("-release") and name != "oci-release":
                 self.assertIn('--s3-prefix "logs/${REPOSITORY##*/}/${REQUEST_ID}/release/"', text, name)
@@ -478,7 +481,7 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertEqual(document["permissions"], {"contents": "read"})
             # safety net only: one pipeline per repository + ref, never cancels another request
             self.assertEqual(document["concurrency"], {"group": "ci-${{ inputs.repository }}-${{ inputs.ref }}", "cancel-in-progress": False})
-            expected = ["plan", name, "release"]
+            expected = ["dispatch"] if name in HANDED_OFF else ["plan", name, "release"]
             self.assertEqual(list(document["jobs"]), expected)
 
     def test_no_automatic_triggers(self):
@@ -493,6 +496,8 @@ class WorkflowShapeTests(unittest.TestCase):
             text = path.read_text()
             for forbidden in ("agent-state", "AGENT_STATE", "MIRROR", "CF_ACCESS", "ci_run_id", "claim_ci_",
                               "google-drive", "GOOGLE_DRIVE", "CI_PROGRESS", "CI_LOG_UPLOADER", "secrets: inherit", "max-parallel"):
+                if forbidden == "secrets: inherit" and path.name in ("ci-gradle.yml", "ci-xcode.yml"):
+                    continue  # the hand-off forwards the secrets to the restored dispatch, as before 20 Nov
                 self.assertNotIn(forbidden, text, f"{path.name}: {forbidden}")
 
     def test_third_party_actions_are_pinned_by_full_sha_and_local_actions_exist(self):
@@ -516,18 +521,17 @@ class WorkflowShapeTests(unittest.TestCase):
                      "PROTECTED_DEPLOYED", "CLUSTER_INSPECTOR"]
         for name in ECOSYSTEMS:
             for suffix in ("", "-stage"):
+                if suffix == "" and name in HANDED_OFF:
+                    continue
                 text = (ROOT / f".github/workflows/ci-{name}{suffix}.yml").read_text()
                 if suffix == "":  # the release job (and only it) carries the publication secrets
                     text = text.split("\n  release:\n")[0]
                 used = set(re.findall(r"secrets\.([A-Z0-9_]+)", text))
                 for token in forbidden:
                     self.assertFalse([item for item in used if token in item], (name, token))
-        gradle = (ROOT / ".github/workflows/ci-gradle.yml").read_text() + (ROOT / ".github/workflows/ci-gradle-stage.yml").read_text()
+        gradle = (ROOT / ".github/workflows/ci-gradle-stage.yml").read_text()
         self.assertNotIn("STREAMSCAPE_", gradle)
         self.assertNotIn("XTREAM_", gradle)
-        xcode = self.entry("xcode")
-        self.assertIn("STREAMSCAPE_EMAIL", xcode["jobs"]["xcode"]["secrets"])  # one job: passed once, used only when the test stage runs
-        self.assertNotIn("inherit", str(xcode["jobs"]["xcode"]["secrets"]))
         stage = yaml.safe_load((ROOT / ".github/workflows/ci-xcode-stage.yml").read_text())["jobs"]["stages"]["steps"]
         materialize = next(s for s in stage if s.get("name", "").startswith("Materialize integration-test fixtures"))
         self.assertEqual(materialize["if"], "${{ contains(fromJSON(inputs.stages), 'test') }}")
@@ -561,19 +565,7 @@ class WorkflowShapeTests(unittest.TestCase):
         common = {"SOURCE_APP_ID", "SOURCE_APP_PRIVATE_KEY", "TS_OAUTH_CLIENT_ID", "TS_OAUTH_SECRET", "FORGEJO_REGISTRY_USERNAME",
                   "CIW_MAVEN_PACKAGE_READ_TOKEN", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY",
                   "S3_ENDPOINT", "S3_BUCKET"}
-        for ecosystem in NATIVE_RELEASE:
-            entry = self.entry(ecosystem)
-            release = entry["jobs"]["release"]
-            self.assertEqual(release["needs"], ["plan", ecosystem])
-            self.assertTrue(release["if"].endswith(f"&& needs.{ecosystem}.result == 'success' }}}}"))
-            self.assertIn("contains(fromJSON(needs.plan.outputs.stages), 'release')", release["if"])
-            self.assertEqual(release["uses"], f"./.github/workflows/ci-{ecosystem}-release-stage.yml")
-            self.assertEqual(release["with"]["options"], "${{ needs.plan.outputs.release_options }}")
-            if ecosystem == "gradle":  # a tag release checks the tag's version against versionName
-                self.assertEqual(release["with"]["release_version"], "${{ needs.plan.outputs.release_version }}")
-            self.assertEqual(set(release["secrets"]), common | credentials[ecosystem])
-            for other in credentials.values():  # the stage job never gets a store credential
-                self.assertFalse(other & set(entry["jobs"][ecosystem]["secrets"]))
+        for ecosystem in NATIVE_RELEASE:  # the entry workflows hand off (AS#1225); the stage workflows keep their boundary
             stage_text = (ROOT / f".github/workflows/ci-{ecosystem}-stage.yml").read_text()
             for name in credentials[ecosystem]:
                 self.assertNotIn(name, stage_text)
@@ -659,7 +651,7 @@ class WorkflowShapeTests(unittest.TestCase):
             text = path.read_text()
             document = yaml.safe_load(text)
             on = document.get("on") or document[True]
-            if path.name.startswith(("ci-gradle", "ci-xcode", "ci-python", "ci-node", "ci-oci")):
+            if path.name.startswith(("ci-gradle", "ci-xcode", "ci-python", "ci-node", "ci-oci")) and path.name not in ("ci-gradle.yml", "ci-xcode.yml"):
                 self.assertNotIn("secrets: inherit", text, path.name)
             self.assertEqual(text.count("s3_secret_key:"), text.count("s3_endpoint: ${{ secrets.S3_ENDPOINT }}"), path.name)
             self.assertEqual(text.count("s3_secret_key:"), text.count("s3_bucket: ${{ secrets.S3_BUCKET }}"), path.name)
@@ -668,7 +660,7 @@ class WorkflowShapeTests(unittest.TestCase):
                 for name in ("S3_ENDPOINT", "S3_BUCKET"):
                     self.assertIn(name, declared, path.name)
                     self.assertFalse(declared[name].get("required"), path.name)
-        for name in ECOSYSTEMS:  # entry workflows map them to the stage jobs
+        for name in ONE_JOB:  # entry workflows map them to the stage jobs
             text = (ROOT / f".github/workflows/ci-{name}.yml").read_text()
             self.assertEqual(text.count("S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}"), text.count("uses: ./.github/workflows/ci-"))
 
@@ -751,11 +743,7 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertNotIn("ci-cache", (ROOT / ".github/workflows/ci-python-stage.yml").read_text())
 
     def test_a_build_request_warms_a_build_cache_only_its_last_stage_saves(self):
-        for name in CACHED:
-            entry = (ROOT / f".github/workflows/ci-{name}.yml").read_text()
-            self.assertIn("last_stage: ${{ steps.validate.outputs.last_stage }}", entry)
-            self.assertIn("""jq -r '.stages | map(select(. != "release")) | .[-1]'""", entry)
-            self.assertEqual(entry.count("last_stage: ${{ needs.plan.outputs.last_stage }}"), 1, name)
+        for name in CACHED:  # the entry workflows hand off (AS#1225); the stage workflows keep the cache contract
             text = (ROOT / f".github/workflows/ci-{name}-stage.yml").read_text()
             steps = yaml.safe_load(text)["jobs"]["stages"]["steps"]
             names = [step.get("name", "") for step in steps]

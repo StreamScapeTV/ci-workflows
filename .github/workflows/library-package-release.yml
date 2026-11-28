@@ -3,6 +3,11 @@ name: Library/package release transaction
 "on":
   workflow_call:
     inputs:
+      request_id:
+        description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -12,9 +17,6 @@ name: Library/package release transaction
       source_is_tag:
         type: boolean
         required: true
-      ci_run_id:
-        type: string
-        required: true
     secrets:
       DOCKERHUB_USERNAME:
         required: false
@@ -23,10 +25,6 @@ name: Library/package release transaction
       SOURCE_APP_ID:
         required: true
       SOURCE_APP_PRIVATE_KEY:
-        required: true
-      AGENT_STATE_SUPABASE_URL:
-        required: true
-      AGENT_STATE_SUPABASE_SECRET_KEY:
         required: true
       S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
@@ -69,15 +67,6 @@ jobs:
       readiness_matrix: ${{ steps.readiness_plan.outputs.readiness_matrix }}
       readiness_plan_source: ${{ steps.readiness_plan.outputs.plan_source }}
     steps:
-      - name: Mark Agent State run as running
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: start
-          ci_run_id: ${{ inputs.ci_run_id }}
-
       - name: Validate aggregate package release request
         shell: bash
         env:
@@ -165,16 +154,6 @@ jobs:
             printf 'plan_source=%s\n' "$(jq -r '.source' <<<"${selection}")"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Record observed source SHA
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: observe-source
-          ci_run_id: ${{ inputs.ci_run_id }}
-          observed_source_sha: ${{ steps.source_identity.outputs.source_sha }}
-
   readiness:
     needs: plan
     strategy:
@@ -189,16 +168,14 @@ jobs:
       host_os: ${{ matrix.host_os }}
       semantic_inputs_json: '{}'
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
-      trusted_capability_ci_run_id: ${{ inputs.ci_run_id }}
-      ci_run_id: ''
+      request_id: ${{ inputs.request_id }}
+      parent: library-package
       upload_private_log: true
     secrets:
       DOCKERHUB_USERNAME: ${{ matrix.host_os == 'linux' && secrets.DOCKERHUB_USERNAME || '' }}
       DOCKERHUB_READ_TOKEN: ${{ matrix.host_os == 'linux' && secrets.DOCKERHUB_READ_TOKEN || '' }}
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
       S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -220,14 +197,12 @@ jobs:
       semantic_inputs_json: ${{ format('{{"build_identity":"{0}","release_kind":"prepare"}}', inputs.ref) }}
       release_authorized: true
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
-      trusted_capability_ci_run_id: ${{ inputs.ci_run_id }}
-      ci_run_id: ''
+      request_id: ${{ inputs.request_id }}
+      parent: library-package
       upload_private_log: true
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
       S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -245,14 +220,11 @@ jobs:
       ref: ${{ inputs.ref }}
       source_is_tag: true
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
-      trusted_capability_ci_run_id: ${{ inputs.ci_run_id }}
-      ci_run_id: ''
+      request_id: ${{ inputs.request_id }}
       upload_private_log: true
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
       S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -272,14 +244,12 @@ jobs:
       source_is_tag: true
       build_number: ${{ inputs.ref }}
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
-      trusted_capability_ci_run_id: ${{ inputs.ci_run_id }}
-      ci_run_id: ''
+      request_id: ${{ inputs.request_id }}
+      parent: library-package
       upload_private_log: true
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
       S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
@@ -289,25 +259,3 @@ jobs:
       MAVEN_PUBLISH_USERNAME: ${{ secrets.MAVEN_PUBLISH_USERNAME }}
       MAVEN_PUBLISH_TOKEN: ${{ secrets.MAVEN_PUBLISH_TOKEN }}
       MAVEN_READ_TOKEN: ${{ secrets.MAVEN_READ_TOKEN }}
-
-  finish:
-    needs: [plan, readiness, release_prepare, apple_swiftpm, maven]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Finish Agent State run
-        uses: StreamScapeTV/ci-workflows/actions/agent-state@main
-        env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
-        with:
-          phase: finish
-          ci_run_id: ${{ inputs.ci_run_id }}
-          status: >-
-            ${{ needs.plan.result == 'success'
-                && needs.readiness.result == 'success'
-                && needs.release_prepare.result == 'success'
-                && needs.apple_swiftpm.result == 'success'
-                && needs.maven.result == 'success'
-                && 'succeeded' || 'failed' }}

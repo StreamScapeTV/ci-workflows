@@ -1,0 +1,5 @@
+# Runner labels of the owner's self-hosted runners (named and tagged like the hosted classes, owner decision 157).
+self-hosted-runner:
+  labels:
+    - macos-latest-xl
+    - ubuntu-latest-xl
