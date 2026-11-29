@@ -45,15 +45,17 @@ class CiHelperTests(unittest.TestCase):
             self.assertIn("S3_GITHUB_TRANSPORT_ACCESS_KEY", text)
             self.assertIn("actions/s3-upload@", text)
             self.assertNotIn("GOOGLE_DRIVE", text)
+            # the text log lands at logs/<project>/<request_id>/<stage>/final.log, where agent-runner ci logs
+            # --stage and its --follow reader find it (AS ci-workflows#1228)
+            self.assertIn("stage: ${{ inputs.log_stage }}", text)
+            self.assertNotIn("${{ github.run_id }}-${{ github.run_attempt }}.txt", text)
             if name in plain_text_logs:
-                self.assertIn("${{ github.run_id }}-${{ github.run_attempt }}.txt", text)
+                self.assertIn("file_name: final.log", text)
                 self.assertIn("content_type: text/plain", text)
                 self.assertNotIn("gzip: 'true'", text)
             elif name == "apple":
-                self.assertIn(
-                    "${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt",
-                    text,
-                )
+                self.assertEqual(text.count("file_name: final.log"), 2)
+                self.assertNotIn("${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt", text)
                 self.assertIn("content_type: text/plain", text)
                 self.assertNotIn("gzip: 'true'", text)
             else:

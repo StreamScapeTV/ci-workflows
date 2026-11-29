@@ -9,6 +9,11 @@ name: Apple TestFlight
         type: string
         required: false
         default: ""
+      log_stage:
+        description: Stage folder of the CI log in the Agent State log store, logs/<project>/<request_id>/<log_stage>/ (the broker operation the entry workflow's dispatch job is named after; agent-runner ci logs --stage reads it)
+        type: string
+        required: false
+        default: release
       repository:
         type: string
         required: false
@@ -388,8 +393,9 @@ jobs:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
           id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage }}
           file_path: ${{ runner.temp }}/central-apple-log-seed.txt
-          file_name: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt
+          file_name: final.log
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
@@ -868,8 +874,9 @@ jobs:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
           id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage }}
           file_path: ${{ runner.temp }}/central-ci-${{ matrix.lane }}.log
-          file_name: ${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt
+          file_name: final.log
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}

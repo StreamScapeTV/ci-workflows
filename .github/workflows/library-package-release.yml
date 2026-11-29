@@ -169,6 +169,7 @@ jobs:
       semantic_inputs_json: '{}'
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
       request_id: ${{ inputs.request_id }}
+      log_stage: release
       parent: library-package
       upload_private_log: true
     secrets:
@@ -198,6 +199,7 @@ jobs:
       release_authorized: true
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
       request_id: ${{ inputs.request_id }}
+      log_stage: release
       parent: library-package
       upload_private_log: true
     secrets:
@@ -245,6 +247,7 @@ jobs:
       build_number: ${{ inputs.ref }}
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
       request_id: ${{ inputs.request_id }}
+      log_stage: release
       parent: library-package
       upload_private_log: true
     secrets:

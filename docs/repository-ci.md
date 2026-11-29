@@ -535,7 +535,13 @@ The credentials are the GitHub secrets `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
 these key layouts:
 
 - `logs/<project>/<request_id>/<stage>/<seq>.log` live chunks plus `final.log` per stage (`actions/s3-log-stream`)
-- `logs/<project>/<request_id>/<file>` one-object logs of the older workflows
+- `logs/<project>/<request_id>/<stage>/<file>` one-object logs of the restored workflows behind ci-xcode and
+  ci-gradle (`repository.yml`, `android.yml`, `apple.yml`, `apple-binary.yml`, `apple-swiftpm.yml`, `maven.yml`).
+  `<stage>` is the broker operation the entry workflow's `dispatch` job is named after (`lint`, `test`, `build`,
+  `full`, `ui-test`, `release`), so `agent-runner ci logs <id> --stage <operation>` finds it. The text log is
+  `final.log` when its job is the only log producer of the stage (a single-OS repository plan, the Android Play and
+  Apple TestFlight release); otherwise each job keeps an OS- or workflow-distinct `.txt` name in the same folder.
+  The seed, the live checkpoint and the final upload of one job share that one key.
 - `screenshots/<project>/<id>/<file>`
 - `releases/<project>/<release version>/<file>` (plain version, no hashes)
 
