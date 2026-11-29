@@ -7,6 +7,15 @@ workflows:
   ci_xcode: .github/workflows/ci-xcode.yml
   ci_xcode_stage: .github/workflows/ci-xcode-stage.yml
   ci_xcode_release_stage: .github/workflows/ci-xcode-release-stage.yml
+  central_ci_dispatch: .github/workflows/central-ci-dispatch.yml
+  repository_plan: .github/workflows/repository-plan.yml
+  repository: .github/workflows/repository.yml
+  android: .github/workflows/android.yml
+  apple: .github/workflows/apple.yml
+  apple_binary: .github/workflows/apple-binary.yml
+  apple_swiftpm: .github/workflows/apple-swiftpm.yml
+  maven: .github/workflows/maven.yml
+  library_package_release: .github/workflows/library-package-release.yml
   ci_node: .github/workflows/ci-node.yml
   ci_node_stage: .github/workflows/ci-node-stage.yml
   ci_python: .github/workflows/ci-python.yml
@@ -44,5 +53,16 @@ scripts:
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py
   repository_macos_netrc: scripts/ci/repository_macos_netrc.py
   apple_credential_preflight: scripts/ci/apple_credential_preflight.py
+  central_ci_request: scripts/ci/central_ci_request.py
+  android_physical_attached: scripts/ci/android_physical_attached.py
+  apple_dependency_cache: scripts/ci/apple_dependency_cache.py
+  protected_deployed_conformance: scripts/ci/protected_deployed_conformance.py
+  repository_execution_plan: scripts/ci/repository_execution_plan.py
+  repository_log_capture: scripts/ci/repository_log_capture.py
+  repository_log_checkpoint: scripts/ci/repository_log_checkpoint.py
+  repository_log_timeline: scripts/ci/repository_log_timeline.py
+  repository_progress_relay: scripts/ci/repository_progress_relay.py
+  repository_runtime_probe: scripts/ci/repository_runtime_probe.py
+  swiftpm_binary: scripts/ci/swiftpm_binary.py
 contracts:
   repository_ci_v1: contracts/repository-ci-v1.json

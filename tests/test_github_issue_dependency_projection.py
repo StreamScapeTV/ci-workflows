@@ -246,7 +246,7 @@ class ProjectionSourceContractTests(unittest.TestCase):
             inventory,
         )
         self_check = (ROOT / ".github/workflows/self-check.yml").read_text(encoding="utf-8")
-        self.assertIn("tests.test_github_issue_dependency_projection", self_check)
+        self.assertIn("python3 -m unittest discover -s tests -t .", self_check)  # runs every test module
 
 
 if __name__ == "__main__":
