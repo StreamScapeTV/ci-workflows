@@ -169,7 +169,7 @@ class HandOffWiringTests(unittest.TestCase):
         step = next(s for s in repository["jobs"]["execute"]["steps"] if s.get("id") == "capabilities")
         script = step["run"]
         self.assertIn('enabled = {"private_network", "github_git", "registry_netrc", "gradle_maven"}', script)
-        self.assertIn('if operation in {"test", "full", "ui-test"} and parent != "library-package":', script)
+        self.assertIn('if stages & {"test", "full", "ui-test"} and parent != "library-package":', script)
         for off in ("backup_s3_read", "protected_deployed_conformance", "apple_physical_device"):
             self.assertNotIn(f'enabled.add("{off}")', script)
 

@@ -1,0 +1,290 @@
+"""Hosted Gradle stage ladder and develop-only cache warm-up (AS#1229, owner decision 429)."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/repository.yml"
+WARMUP = ROOT / ".github/workflows/gradle-develop-warmup.yml"
+CONTRACT = ROOT / "contracts/repository-ci-v1.json"
+
+
+def _outputs(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name, _, value = line.partition("=")
+        values[name] = value
+    return values
+
+
+class StageLadderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.steps = {s.get("name"): s for s in workflow["jobs"]["execute"]["steps"] if s.get("name")}
+
+    def request(self, operation: str, *, parent: str = "repository-plan", host_os: str = "linux",
+                semantic: dict | None = None) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "out"
+            output.write_text("", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-c", self.steps["Validate bounded repository operation"]["run"]],
+                cwd=ROOT,
+                env={**os.environ, "OPERATION": operation, "HOST_OS": host_os,
+                     "RAW_SEMANTIC_INPUTS": json.dumps(semantic or {}), "RELEASE_AUTHORIZED": "false",
+                     "SOURCE_IS_TAG": "false", "PARENT": parent,
+                     "CALLER_REPOSITORY": "StreamScapeTV/ci-workflows", "CALLER_REF": "refs/heads/main",
+                     "CONTRACT": str(CONTRACT), "GITHUB_OUTPUT": str(output)},
+                text=True, capture_output=True, check=False,
+            )
+            result.outputs = _outputs(output)  # type: ignore[attr-defined]
+            return result
+
+    def test_ladder_follows_the_runner_order_for_hosted_gradle(self) -> None:
+        expected = {
+            "lint": "lint=.ci/lint.sh",
+            "test": "lint=.ci/lint.sh test=.ci/test.sh",
+            "build": "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh",
+            "full": "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh full=.ci/test-full.sh",
+            "ui-test": "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh ui-test=.ci/test-ui.sh",
+        }
+        for operation, ladder in expected.items():
+            with self.subTest(operation=operation):
+                result = self.request(operation)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.outputs["stage_ladder"], ladder)
+
+    def test_ladder_is_single_stage_outside_hosted_gradle_repository_plan(self) -> None:
+        for operation, parent, host_os in (
+            ("build", "repository-plan", "macos"),
+            ("full", "library-package", "linux"),
+            ("build", "", "linux"),
+        ):
+            with self.subTest(operation=operation, parent=parent, host_os=host_os):
+                result = self.request(operation, parent=parent, host_os=host_os)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                entry = json.loads(CONTRACT.read_text())["adoption"]["fixedEntrypoints"][operation]
+                self.assertEqual(result.outputs["stage_ladder"], f"{operation}={entry}")
+
+    def test_only_the_requested_stage_gets_the_request_inputs(self) -> None:
+        result = self.request("ui-test", semantic={"ui_mode": "smoke"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.outputs["semantic_inputs_json"])["inputs"], {"ui_mode": "smoke"})
+        script = self.steps["Execute fixed repository-owned entrypoint"]["run"]
+        self.assertIn('export CI_INPUTS_JSON=\'{"inputs":{},"schemaVersion":1}\'', script)
+
+    def source_identity(self, root: Path, ladder: str, entrypoint: str) -> subprocess.CompletedProcess[str]:
+        output = root / "out"
+        output.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            ["bash", "-c", self.steps["Verify exact source and fixed tracked entrypoint"]["run"]],
+            cwd=root,
+            env={**os.environ, "ENTRYPOINT": entrypoint, "STAGE_LADDER": ladder,
+                 "EXPECTED_SOURCE_SHA": "", "GITHUB_WORKSPACE": str(root), "GITHUB_OUTPUT": str(output)},
+            text=True, capture_output=True, check=False,
+        )
+        result.outputs = _outputs(output)  # type: ignore[attr-defined]
+        return result
+
+    def make_source(self, root: Path, scripts: dict[str, str], *, mode: int = 0o755) -> None:
+        source = root / "source"
+        (source / ".ci").mkdir(parents=True)
+        for name, body in scripts.items():
+            path = source / ".ci" / name
+            path.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+            path.chmod(mode)
+        git = ["git", "-C", str(source), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "fixture"], check=True)
+
+    def test_lower_stage_without_tracked_entrypoint_is_skipped_and_named(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.make_source(root, {"test.sh": "exit 0", "build.sh": "exit 0"})
+            result = self.source_identity(
+                root, "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh", ".ci/build.sh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.outputs["stage_ladder"], "test=.ci/test.sh build=.ci/build.sh")
+            self.assertEqual(result.outputs["skipped_stages"], "lint")
+
+    def test_lower_stage_that_is_not_executable_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.make_source(root, {"build.sh": "exit 0"})
+            lint = root / "source/.ci/lint.sh"
+            lint.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+            lint.chmod(0o644)
+            subprocess.run(["git", "-C", str(root / "source"), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root / "source"), "-c", "user.email=t@example.invalid",
+                            "-c", "user.name=t", "commit", "-q", "-m", "lint"], check=True)
+            result = self.source_identity(root, "lint=.ci/lint.sh build=.ci/build.sh", ".ci/build.sh")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("stage lint entrypoint must be a tracked regular executable file", result.stderr)
+
+    def execute(self, root: Path, operation: str, ladder: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        step = self.steps["Execute fixed repository-owned entrypoint"]
+        (root / "central-ci").symlink_to(ROOT, target_is_directory=True)
+        log = root / "private.log"
+        log.write_text("", encoding="utf-8")
+        (root / "logs").mkdir()
+        (root / "artifacts").mkdir()
+        entrypoint = ladder.split()[-1].partition("=")[2]
+        env = {**os.environ, **{key: "" for key in step["env"]},
+               "OPERATION": operation, "HOST_OS": "linux", "HOST_CLASS": "hosted",
+               "ENTRYPOINT": entrypoint, "STAGE_LADDER": ladder, "SKIPPED_STAGES": "",
+               "NORMALIZED_INPUTS": '{"inputs":{"ui_mode":"smoke"},"schemaVersion":1}',
+               "AUTH_ENABLED": "false", "CHECKPOINT_ENABLED": "false",
+               "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
+               "CI_LOG": str(log), "CI_LOG_DIR": str(root / "logs"),
+               "CI_ARTIFACT_DIR": str(root / "artifacts"), "CI_PROGRESS_FILE": str(root / "progress"),
+               "GITHUB_OUTPUT": str(root / "outputs"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+        result = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=30)
+        return result, log.read_text(encoding="utf-8")
+
+    def test_stages_run_in_order_with_their_own_operation_and_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            body = 'echo "ran ${CI_OPERATION} ${CI_INPUTS_JSON}"'
+            self.make_source(root, {"lint.sh": body, "test.sh": body, "build.sh": body, "test-ui.sh": body})
+            result, log = self.execute(
+                root, "ui-test",
+                "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh ui-test=.ci/test-ui.sh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            empty = '{"inputs":{},"schemaVersion":1}'
+            ran = [line for line in log.splitlines() if line.startswith("ran ")]
+            self.assertEqual(ran, [f"ran lint {empty}", f"ran test {empty}", f"ran build {empty}",
+                                   'ran ui-test {"inputs":{"ui_mode":"smoke"},"schemaVersion":1}'])
+            self.assertLess(log.index("## stage lint"), log.index("## stage ui-test"))
+            self.assertIn("===== stage-results =====", log)
+            for stage in ("lint", "test", "build", "ui-test"):
+                self.assertRegex(log, rf"\n{stage} exit=0 seconds=\d+\n")
+            self.assertIn("ui-test exit=0", (root / "summary").read_text())
+            self.assertIn("stage_results=lint exit=0", (root / "outputs").read_text())
+
+    def test_lint_below_the_request_does_not_block(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.make_source(root, {"lint.sh": "exit 3", "test.sh": "echo test-ran", "build.sh": "echo build-ran"})
+            result, log = self.execute(root, "build", "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("# lint exited 3 (not blocking: the request does not depend on lint)", log)
+            self.assertIn("build-ran", log)
+            self.assertIn("lint exit=3", log)
+
+    def test_requested_lint_failure_fails_the_request(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.make_source(root, {"lint.sh": "exit 3"})
+            result, _ = self.execute(root, "lint", "lint=.ci/lint.sh")
+            self.assertEqual(result.returncode, 3)
+
+    def test_first_red_stage_above_lint_stops_the_ladder(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.make_source(root, {"lint.sh": "exit 0", "test.sh": "exit 5", "build.sh": "echo build-ran"})
+            result, log = self.execute(root, "build", "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh")
+            self.assertEqual(result.returncode, 5)
+            self.assertNotIn("build-ran", log)
+            self.assertIn("test exit=5", log)
+            self.assertNotIn("build exit=", log)
+
+    def test_fixtures_are_granted_when_the_ladder_reaches_a_test_stage(self) -> None:
+        script = self.steps["Resolve private infrastructure capabilities"]["run"]
+        for operation, ladder, expected in (
+            ("build", "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh", "true"),
+            ("build", "build=.ci/build.sh", "false"),
+            ("lint", "lint=.ci/lint.sh", "false"),
+        ):
+            with self.subTest(ladder=ladder), tempfile.TemporaryDirectory() as td:
+                output = Path(td) / "out"
+                output.write_text("", encoding="utf-8")
+                subprocess.run(["bash", "-c", script], cwd=ROOT, check=True,
+                               env={**os.environ, "PARENT": "repository-plan", "OPERATION": operation,
+                                    "STAGE_LADDER": ladder, "HOST_OS": "linux",
+                                    "SOURCE_REPOSITORY": "ExampleOrg/app", "GITHUB_OUTPUT": str(output)})
+                self.assertEqual(_outputs(output)["integration_test_fixtures"], expected)
+
+
+class DevelopCacheTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.steps = {s.get("name"): s for s in workflow["jobs"]["execute"]["steps"] if s.get("name")}
+
+    def test_android_sdk_cache_is_restored_for_ui_test_and_saved_only_by_develop(self) -> None:
+        identity = self.steps["Resolve Android SDK cache identity"]
+        self.assertIn("contains(steps.source_identity.outputs.stage_ladder, 'ui-test=')", identity["if"])
+        self.assertEqual(identity["env"]["SAVE_REF"], "${{ steps.gradle_cache_identity.outputs.save_ref }}")
+        restore = self.steps["Restore Android SDK packages"]
+        save = self.steps["Save Android SDK packages"]
+        self.assertTrue(restore["uses"].startswith("actions/cache/restore@"))
+        self.assertTrue(save["uses"].startswith("actions/cache/save@"))
+        self.assertEqual(restore["with"]["path"], save["with"]["path"])
+        self.assertIn("steps.android_sdk_cache_identity.outputs.save_ref == 'true'", save["if"])
+        for directory in ("cmdline-tools", "emulator", "system-images"):
+            self.assertIn(f"/{directory}", restore["with"]["path"])
+
+    def test_android_sdk_identity_names_the_develop_namespace(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "sdk").mkdir()
+            (root / "source/.ci").mkdir(parents=True)
+            (root / "source/.ci/lib.sh").write_text("image=api-37\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root / "source"), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(root / "source"), "add", "."], check=True)
+            output = root / "out"
+            output.write_text("", encoding="utf-8")
+            subprocess.run(["bash", "-c", self.steps["Resolve Android SDK cache identity"]["run"]], cwd=root,
+                           check=True, env={**os.environ, "ANDROID_SDK_ROOT": str(root / "sdk"),
+                                            "SOURCE_REPOSITORY": "ExampleOrg/app", "SAVE_REF": "false",
+                                            "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
+                                            "GITHUB_OUTPUT": str(output)})
+            values = _outputs(output)
+            namespace = "repository-android-sdk-v1-Linux-X64-ExampleOrg-app-develop-"
+            self.assertEqual(values["restore_key"], namespace)
+            self.assertRegex(values["cache_key"], rf"^{namespace}[0-9a-f]{{32}}$")
+            self.assertEqual(values["save_ref"], "false")
+            self.assertEqual(values["sdk_root"], str(root / "sdk"))
+
+
+class WarmupWorkflowTests(unittest.TestCase):
+    def test_warmup_requests_one_build_of_develop_through_ci_gradle(self) -> None:
+        workflow = yaml.safe_load(WARMUP.read_text(encoding="utf-8"))
+        triggers = workflow["on"]
+        self.assertIn("schedule", triggers)
+        self.assertEqual(set(triggers["workflow_dispatch"]["inputs"]), {"repository"})
+        self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "write"})
+        script = workflow["jobs"]["warmup"]["steps"][-1]["run"]
+        for token in (
+            "gh workflow run ci-gradle.yml",
+            "-f ref=develop",
+            "-f is_tag=false",
+            "-f operation=build",
+            "-f options='{}'",
+            'request_id="warmup-${name}-${sha:0:12}"',
+            'grep -Fxq "CI gradle ${request_id}"',
+            'repository-gradle-v3-Linux-X64-${OWNER}-',
+        ):
+            self.assertIn(token, script)
+        for forbidden in ("command", "script_path", "-f target"):
+            self.assertNotIn(forbidden, script)
+
+    def test_warmup_namespace_matches_the_repository_cache_namespace(self) -> None:
+        repository = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('f"repository-gradle-v3-{environ[\'RUNNER_OS\']}-{environ[\'RUNNER_ARCH\']}-"', repository)
+        self.assertIn("f\"{source_repository.replace('/', '-')}-develop-\"", repository)
+
+
+if __name__ == "__main__":
+    unittest.main()

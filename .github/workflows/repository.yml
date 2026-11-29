@@ -326,6 +326,7 @@ jobs:
           RAW_SEMANTIC_INPUTS: ${{ inputs.semantic_inputs_json }}
           RELEASE_AUTHORIZED: ${{ inputs.release_authorized }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
+          PARENT: ${{ inputs.parent }}
           CALLER_REPOSITORY: ${{ github.repository }}
           CALLER_REF: ${{ github.ref }}
           CONTRACT: ${{ github.workspace }}/central-ci/contracts/repository-ci-v1.json
@@ -475,9 +476,31 @@ jobs:
               sort_keys=True,
               separators=(",", ":"),
           )
+
+          # Stage ladder (AS#1229): a hosted Gradle (Linux) validation request of repository-plan runs the
+          # stages below its operation first, in the agent runner's order (lint < test < build < full, ui-test),
+          # one fixed .ci entrypoint per stage. Lower stages get no semantic inputs: like a local run of the
+          # runner, only the requested operation carries the request's options.
+          below = {
+              "lint": [],
+              "test": ["lint"],
+              "build": ["lint", "test"],
+              "full": ["lint", "test", "build"],
+              "ui-test": ["lint", "test", "build"],
+          }
+          ladder = [operation]
+          if os.environ.get("PARENT") == "repository-plan" and host_os == "linux" and operation in below:
+              ladder = below[operation] + [operation]
+          pairs = []
+          for stage in ladder:
+              stage_entrypoint = entrypoints.get(stage)
+              if not isinstance(stage_entrypoint, str) or re.fullmatch(r"\.ci/[a-z][a-z-]{0,31}\.sh", stage_entrypoint) is None:
+                  raise SystemExit("repository CI stage ladder entrypoint disagrees with the reviewed contract")
+              pairs.append(f"{stage}={stage_entrypoint}")
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
               output.write(f"entrypoint={entrypoint}\n")
               output.write(f"semantic_inputs_json={normalized}\n")
+              output.write(f"stage_ladder={' '.join(pairs)}\n")
           PY_REPOSITORY_INPUTS
 
       - name: Prepare source token
@@ -529,6 +552,7 @@ jobs:
         shell: bash
         env:
           ENTRYPOINT: ${{ steps.request.outputs.entrypoint }}
+          STAGE_LADDER: ${{ steps.request.outputs.stage_ladder }}
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
           set -Eeuo pipefail
@@ -571,7 +595,46 @@ jobs:
           if os.path.commonpath((str(path), str(root))) != str(root):
               raise SystemExit("fixed repository entrypoint escapes the exact checkout")
           PY_ENTRYPOINT
-          printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
+          # Lower stages of the ladder (AS#1229): each must pass the same tracked-executable checks as the
+          # requested entrypoint; a lower stage the repository does not track is skipped and named, as the
+          # agent runner skips a lower operation without a command.
+          verified_ladder=""
+          skipped_stages=""
+          for stage_entry in ${STAGE_LADDER}; do
+            stage="${stage_entry%%=*}"
+            stage_entrypoint="${stage_entry#*=}"
+            if test "${stage_entrypoint}" != "${ENTRYPOINT}"; then
+              if ! git -C source ls-files --error-unmatch -- "${stage_entrypoint}" >/dev/null 2>&1; then
+                skipped_stages="${skipped_stages:+${skipped_stages} }${stage}"
+                continue
+              fi
+              stage_mode="$(git -C source ls-files -s -- "${stage_entrypoint}" | awk 'NR==1 {print $1}')"
+              test "${stage_mode}" = 100755 && test -f "source/${stage_entrypoint}" \
+                && test ! -L "source/${stage_entrypoint}" && test -x "source/${stage_entrypoint}" || {
+                echo "stage ${stage} entrypoint must be a tracked regular executable file (mode 100755)" >&2
+                exit 2
+              }
+              python3 - "source/${stage_entrypoint}" "${GITHUB_WORKSPACE}/source" <<'PY_STAGE_ENTRYPOINT'
+          from pathlib import Path
+          import os
+          import sys
+          path = Path(sys.argv[1]).resolve(strict=True)
+          root = Path(sys.argv[2]).resolve(strict=True)
+          if os.path.commonpath((str(path), str(root))) != str(root):
+              raise SystemExit("stage repository entrypoint escapes the exact checkout")
+          PY_STAGE_ENTRYPOINT
+            fi
+            verified_ladder="${verified_ladder:+${verified_ladder} }${stage_entry}"
+          done
+          test -n "${verified_ladder}" || {
+            echo "repository CI stage ladder is empty" >&2
+            exit 2
+          }
+          {
+            printf 'source_sha=%s\n' "${source_sha}"
+            printf 'stage_ladder=%s\n' "${verified_ladder}"
+            printf 'skipped_stages=%s\n' "${skipped_stages}"
+          } >> "${GITHUB_OUTPUT}"
 
       - name: Record source-admission completion
         shell: bash
@@ -599,6 +662,7 @@ jobs:
           PARENT: ${{ inputs.parent }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           OPERATION: ${{ inputs.operation }}
+          STAGE_LADDER: ${{ steps.source_identity.outputs.stage_ladder }}
           HOST_OS: ${{ needs.resolve_host.outputs.host_os }}
         run: |
           set -Eeuo pipefail
@@ -610,8 +674,9 @@ jobs:
           operation = os.environ.get("OPERATION", "")
           host_os = os.environ.get("HOST_OS", "")
           repository = os.environ.get("SOURCE_REPOSITORY", "")
+          stages = {entry.partition("=")[0] for entry in os.environ.get("STAGE_LADDER", "").split()} | {operation}
           enabled = {"private_network", "github_git", "registry_netrc", "gradle_maven"}
-          if operation in {"test", "full", "ui-test"} and parent != "library-package":
+          if stages & {"test", "full", "ui-test"} and parent != "library-package":
               enabled.add("integration_test_fixtures")
           if operation == "release" and host_os == "linux" and parent != "library-package":
               enabled.add("registry_oci_publish")
@@ -794,7 +859,7 @@ jobs:
       - name: Resolve bounded Gradle cache identity
         id: gradle_cache_identity
         if: >-
-          ${{ contains(fromJSON('["build","test","full","ui-test"]'), inputs.operation)
+          ${{ contains(fromJSON('["lint","build","test","full","ui-test"]'), inputs.operation)
               && needs.resolve_host.outputs.host_os == 'linux'
               && steps.capabilities.outputs.gradle_maven == 'true' }}
         shell: bash
@@ -802,6 +867,8 @@ jobs:
           AUTH_HOME: ${{ steps.registry_auth.outputs.auth_home }}
           OBSERVED_SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
+          SOURCE_REF: ${{ inputs.ref }}
+          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
         run: |
           set -Eeuo pipefail
           test -n "${AUTH_HOME}" && test -d "${AUTH_HOME}/.gradle" \
@@ -848,7 +915,7 @@ jobs:
           if not 1 <= len(selected) <= 512:
               raise SystemExit("bounded Gradle cache identity exceeds the reviewed 512-file limit")
 
-          digest = hashlib.sha256(b"repository-gradle-dependencies-v2\0")
+          digest = hashlib.sha256(b"repository-gradle-v3\0")
           total = 0
           for relative in selected:
               path = root / relative
@@ -865,27 +932,36 @@ jobs:
               digest.update(data)
               digest.update(b"\0")
 
-          fingerprint = digest.hexdigest()
-          source_repository = __import__("os").environ.get("SOURCE_REPOSITORY", "")
+          fingerprint = digest.hexdigest()[:32]
+          environ = __import__("os").environ
+          source_repository = environ.get("SOURCE_REPOSITORY", "")
           if (
               not 3 <= len(source_repository) <= 200
               or source_repository.count("/") != 1
               or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-/" for ch in source_repository)
           ):
               raise SystemExit("bounded Gradle cache requires one valid trusted source repository")
-          repository_digest = hashlib.sha256(source_repository.encode("utf-8")).hexdigest()
-          prefix = (
-              f"repository-gradle-dependencies-v2-{__import__('os').environ['RUNNER_OS']}-"
-              f"{__import__('os').environ['RUNNER_ARCH']}-{repository_digest}-{fingerprint}"
+          # Develop-only cache (AS#1229, owner decision 429): one key namespace per repository, written only by
+          # the repository's develop branch and restored by every ref. The exact key names the develop commit, so
+          # each develop run (the warm-up build after a merge) saves a current cache; restores fall back to the
+          # newest develop cache of the same Gradle inputs, then to the newest develop cache of the repository.
+          namespace = (
+              f"repository-gradle-v3-{environ['RUNNER_OS']}-{environ['RUNNER_ARCH']}-"
+              f"{source_repository.replace('/', '-')}-develop-"
           )
+          save_allowed = environ.get("SOURCE_IS_TAG") == "false" and environ.get("SOURCE_REF") == "develop"
           with output_path.open("a", encoding="utf-8") as output:
               output.write(f"fingerprint={fingerprint}\n")
               output.write(f"input_count={len(selected)}\n")
               output.write(f"input_bytes={total}\n")
-              output.write(f"restore_key={prefix}\n")
-              output.write(f"cache_key={prefix}\n")
+              output.write("restore_keys<<EOF_RESTORE_KEYS\n")
+              output.write(f"{namespace}{fingerprint}-\n{namespace}\n")
+              output.write("EOF_RESTORE_KEYS\n")
+              output.write(f"cache_key={namespace}{fingerprint}-{source_sha}\n")
+              output.write(f"save_ref={'true' if save_allowed else 'false'}\n")
           PY_GRADLE_CACHE_IDENTITY
 
+      # Every ref restores the develop cache; only a develop run saves it (Save bounded Gradle user-home cache).
       - name: Restore bounded Gradle user-home cache
         id: gradle_cache_restore
         if: ${{ steps.gradle_cache_identity.outcome == 'success' }}
@@ -893,9 +969,13 @@ jobs:
         with:
           path: |
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/modules-2
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/build-cache-1
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/transforms-*
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/jars-*
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/[0-9]*
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/wrapper/dists
           key: ${{ steps.gradle_cache_identity.outputs.cache_key }}
-          restore-keys: |
-            ${{ steps.gradle_cache_identity.outputs.restore_key }}
+          restore-keys: ${{ steps.gradle_cache_identity.outputs.restore_keys }}
 
       - name: Record bounded Gradle cache restoration
         if: ${{ steps.gradle_cache_identity.outcome == 'success' }}
@@ -906,6 +986,7 @@ jobs:
           GRADLE_CACHE_FINGERPRINT: ${{ steps.gradle_cache_identity.outputs.fingerprint }}
           GRADLE_CACHE_INPUT_COUNT: ${{ steps.gradle_cache_identity.outputs.input_count }}
           GRADLE_CACHE_INPUT_BYTES: ${{ steps.gradle_cache_identity.outputs.input_bytes }}
+          GRADLE_CACHE_SAVE_REF: ${{ steps.gradle_cache_identity.outputs.save_ref }}
         run: |
           set -Eeuo pipefail
           {
@@ -915,7 +996,64 @@ jobs:
             printf 'fingerprint=%s\n' "${GRADLE_CACHE_FINGERPRINT}"
             printf 'identity_files=%s\n' "${GRADLE_CACHE_INPUT_COUNT}"
             printf 'identity_bytes=%s\n' "${GRADLE_CACHE_INPUT_BYTES}"
+            printf 'saves_cache=%s\n' "${GRADLE_CACHE_SAVE_REF}"
           } >> "${CI_LOG}"
+
+      # JDK 25 for the repository's .ci (ci_prepare_java25 reads JAVA_HOME_25_X64); setup-java keeps it in the
+      # runner tool cache.
+      - name: Set up JDK 25 for Gradle
+        if: ${{ steps.gradle_cache_identity.outcome == 'success' }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      # Android SDK packages and system images the repository's .ci installs for ui-test (AS#1229): same
+      # develop-only policy as the Gradle cache.
+      - name: Resolve Android SDK cache identity
+        id: android_sdk_cache_identity
+        if: >-
+          ${{ steps.gradle_cache_identity.outcome == 'success'
+              && contains(steps.source_identity.outputs.stage_ladder, 'ui-test=') }}
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          SAVE_REF: ${{ steps.gradle_cache_identity.outputs.save_ref }}
+        run: |
+          set -Eeuo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          test -n "${sdk_root}" && test -d "${sdk_root}" && test ! -L "${sdk_root}" || {
+            echo "Android SDK cache requires the runner's ANDROID_SDK_ROOT" >&2
+            exit 1
+          }
+          fingerprint="$(git -C source ls-files -s -- .ci | sha256sum | cut -c1-32)"
+          namespace="repository-android-sdk-v1-${RUNNER_OS}-${RUNNER_ARCH}-${SOURCE_REPOSITORY/\//-}-develop-"
+          {
+            printf 'sdk_root=%s\n' "${sdk_root}"
+            printf 'cache_key=%s%s\n' "${namespace}" "${fingerprint}"
+            printf 'restore_key=%s\n' "${namespace}"
+            printf 'save_ref=%s\n' "${SAVE_REF}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Restore Android SDK packages
+        id: android_sdk_cache_restore
+        if: ${{ steps.android_sdk_cache_identity.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/cmdline-tools
+            ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/emulator
+            ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/system-images
+          key: ${{ steps.android_sdk_cache_identity.outputs.cache_key }}
+          restore-keys: ${{ steps.android_sdk_cache_identity.outputs.restore_key }}
+
+      - name: Record Android SDK cache restoration
+        if: ${{ steps.android_sdk_cache_identity.outcome == 'success' }}
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.android_sdk_cache_restore.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.android_sdk_cache_restore.outputs.cache-matched-key }}
+        run: printf '\n===== android-sdk-cache =====\ncache_hit=%s\nmatched_key=%s\n' "${CACHE_HIT:-false}" "${MATCHED_KEY:-none}" >> "${CI_LOG}"
 
       - name: Configure ephemeral OCI publication authentication
         id: oci_publish_auth
@@ -1012,6 +1150,8 @@ jobs:
         shell: bash
         env:
           ENTRYPOINT: ${{ steps.request.outputs.entrypoint }}
+          STAGE_LADDER: ${{ steps.source_identity.outputs.stage_ladder }}
+          SKIPPED_STAGES: ${{ steps.source_identity.outputs.skipped_stages }}
           OPERATION: ${{ inputs.operation }}
           HOST_OS: ${{ needs.resolve_host.outputs.host_os }}
           HOST_CLASS: ${{ needs.resolve_host.outputs.host_class }}
@@ -1268,23 +1408,49 @@ jobs:
             CI_SECRET_APP_STORE_CONNECT_ISSUER_ID \
             CI_SECRET_APP_STORE_CONNECT_API_KEY
 
+          # Stage ladder (AS#1229): every stage of STAGE_LADDER runs its fixed entrypoint in order with its own
+          # CI_OPERATION and CI_INPUTS_JSON; the first red stage ends the request with its status, except lint
+          # below the requested operation, which is reported and does not block (as in the agent runner).
+          stage_results="${RUNNER_TEMP}/central-stage-results.txt"
+          : > "${stage_results}"
+          STAGE_LADDER="${STAGE_LADDER:-${OPERATION}=${ENTRYPOINT}}"
           set +e
           (
             cd source
-            if test "${OPERATION}" = device-test; then
-              python3 ../central-ci/scripts/ci/repository_apple_physical_device.py execute
-            elif test "${BACKUP_S3_READ_ENABLED}" = true; then
-              CI_BACKUP_S3_ENDPOINT="${backup_s3_endpoint}" \
-              CI_BACKUP_S3_BUCKET="${backup_s3_bucket}" \
-              CI_BACKUP_S3_REGION="${backup_s3_region}" \
-              CI_BACKUP_S3_ACCESS_KEY_ID="${backup_s3_access_key_id}" \
-              CI_BACKUP_S3_SECRET_ACCESS_KEY="${backup_s3_secret_access_key}" \
+            for stage_entry in ${STAGE_LADDER}; do
+              stage="${stage_entry%%=*}"
+              ENTRYPOINT="${stage_entry#*=}"
+              export CI_OPERATION="${stage}"
+              if test "${stage}" = "${OPERATION}"; then
+                export CI_INPUTS_JSON="${NORMALIZED_INPUTS}"
+              else
+                export CI_INPUTS_JSON='{"inputs":{},"schemaVersion":1}'
+              fi
+              printf '## stage %s\n' "${stage}"
+              stage_started="$(date +%s)"
+              if test "${OPERATION}" = device-test; then
+                python3 ../central-ci/scripts/ci/repository_apple_physical_device.py execute
+              elif test "${BACKUP_S3_READ_ENABLED}" = true; then
+                CI_BACKUP_S3_ENDPOINT="${backup_s3_endpoint}" \
+                CI_BACKUP_S3_BUCKET="${backup_s3_bucket}" \
+                CI_BACKUP_S3_REGION="${backup_s3_region}" \
+                CI_BACKUP_S3_ACCESS_KEY_ID="${backup_s3_access_key_id}" \
+                CI_BACKUP_S3_SECRET_ACCESS_KEY="${backup_s3_secret_access_key}" \
+                  "./${ENTRYPOINT}"
+              else
                 "./${ENTRYPOINT}"
-            else
-              "./${ENTRYPOINT}"
-            fi
-            product_status=$?
-            exit "${product_status}"
+              fi
+              product_status=$?
+              printf '%s exit=%s seconds=%s\n' "${stage}" "${product_status}" "$(( $(date +%s) - stage_started ))" >> "${stage_results}"
+              if test "${product_status}" -ne 0; then
+                if test "${stage}" = lint && test "${stage}" != "${OPERATION}"; then
+                  printf '# lint exited %s (not blocking: the request does not depend on lint)\n' "${product_status}"
+                  continue
+                fi
+                exit "${product_status}"
+              fi
+            done
+            exit 0
           ) 2>&1 | python3 central-ci/scripts/ci/repository_log_capture.py \
             --log-path "${CI_LOG}" \
             --overlap-bytes "${capture_overlap_bytes}"
@@ -1309,8 +1475,16 @@ jobs:
           stop_checkpoint
           trap - TERM INT EXIT
           {
+            printf '\n===== stage-results =====\n'
+            cat "${stage_results}"
+            if test -n "${SKIPPED_STAGES}"; then
+              printf 'skipped (no tracked entrypoint): %s\n' "${SKIPPED_STAGES}"
+            fi
+          } | tee -a "${CI_LOG}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
+          {
             printf 'exit_code=%s\n' "${status}"
             printf 'capture_exit_code=%s\n' "${capture_status}"
+            printf 'stage_results=%s\n' "$(tr '\n' ';' < "${stage_results}")"
           } >> "${GITHUB_OUTPUT}"
           if test "${status}" -ne 0; then
             echo "repository-owned ${OPERATION} operation failed; inspect the private CI log" >&2
@@ -1346,7 +1520,8 @@ jobs:
         if: >-
           ${{ always()
               && steps.gradle_cache_identity.outcome == 'success'
-              && steps.execute_contract.outcome == 'success'
+              && steps.gradle_cache_identity.outputs.save_ref == 'true'
+              && (steps.execute_contract.outcome == 'success' || steps.execute_contract.outcome == 'failure')
               && steps.gradle_cache_restore.outputs.cache-hit != 'true' }}
         shell: bash
         env:
@@ -1364,6 +1539,11 @@ jobs:
           output_path = Path(sys.argv[2])
           patterns = (
               "caches/modules-2",
+              "caches/build-cache-1",
+              "caches/transforms-*",
+              "caches/jars-*",
+              "caches/[0-9]*",
+              "wrapper/dists",
           )
           if root.is_symlink() or not root.is_dir():
               raise SystemExit("bounded Gradle cache root must remain one real directory")
@@ -1424,11 +1604,11 @@ jobs:
                           continue
                       size = path.stat().st_size
                       total += size
-                      if len(seen) > 100000:
-                          unsafe_reason = "cache exceeds the reviewed 100000-file limit"
+                      if len(seen) > 400000:
+                          unsafe_reason = "cache exceeds the reviewed 400000-file limit"
                           break
-                      if total > 2 * 1024 * 1024 * 1024:
-                          unsafe_reason = "cache exceeds the reviewed 2 GiB limit"
+                      if total > 4 * 1024 * 1024 * 1024:
+                          unsafe_reason = "cache exceeds the reviewed 4 GiB limit"
                           break
                       if contains_secret(path):
                           unsafe_reason = "cache contains a configured credential value"
@@ -1453,12 +1633,32 @@ jobs:
           PY_GRADLE_CACHE_SAVE
 
       - name: Save bounded Gradle user-home cache
-        if: ${{ steps.gradle_cache_save_prepare.outputs.save_allowed == 'true' }}
+        if: ${{ always() && steps.gradle_cache_save_prepare.outputs.save_allowed == 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/modules-2
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/build-cache-1
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/transforms-*
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/jars-*
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/[0-9]*
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/wrapper/dists
           key: ${{ steps.gradle_cache_identity.outputs.cache_key }}
+
+      - name: Save Android SDK packages
+        if: >-
+          ${{ always()
+              && steps.android_sdk_cache_identity.outcome == 'success'
+              && steps.android_sdk_cache_identity.outputs.save_ref == 'true'
+              && steps.android_sdk_cache_restore.outputs.cache-hit != 'true'
+              && (steps.execute_contract.outcome == 'success' || steps.execute_contract.outcome == 'failure') }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/cmdline-tools
+            ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/emulator
+            ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/system-images
+          key: ${{ steps.android_sdk_cache_identity.outputs.cache_key }}
 
       - name: Reconcile bounded Central timeline after early exit
         if: ${{ always() }}

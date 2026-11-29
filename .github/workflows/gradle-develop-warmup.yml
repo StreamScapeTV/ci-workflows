@@ -1,0 +1,94 @@
+# Develop cache warm-up for hosted Gradle CI (AS#1229, owner decision 429).
+# Only the develop branch writes the Gradle cache of repository.yml; every other branch restores it. After a merge
+# to a repository's develop branch this workflow requests one hosted `build` of that develop commit through the
+# ordinary Central request path (ci-gradle.yml -> central-ci-dispatch.yml -> repository-plan.yml -> repository.yml),
+# which rewrites the develop cache. Caches belong to the repository whose workflow saves them, so the warm-up runs
+# here, in ci-workflows, and notices a new develop head by checking it every 15 minutes.
+# Which repositories: every repository that already has a develop Gradle cache (its first develop run creates one),
+# plus the repository a manual dispatch names. One request per develop commit: a commit that already has a develop
+# cache, or a ci-gradle run with its request id warmup-<repo>-<sha12>, is skipped.
+# No caller-supplied commands: the request carries only repository, ref develop and operation build.
+name: Gradle develop cache warm-up
+
+"on":
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Optional <owner>/<name> to warm although it has no develop cache yet
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: gradle-develop-warmup
+  cancel-in-progress: false
+
+jobs:
+  warmup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Prepare source token
+        id: source
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+          permission-metadata: read
+
+      - name: Request one build of each new develop commit
+        shell: bash
+        env:
+          REQUESTED_REPOSITORY: ${{ inputs.repository || '' }}
+          OWNER: ${{ github.repository_owner }}
+          SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
+          CENTRAL_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          prefix="repository-gradle-v3-Linux-X64-${OWNER}-"
+          names="$(gh cache list -R "${CENTRAL_REPOSITORY}" --key "${prefix}" --limit 100 --json key --jq '.[].key' \
+            | sed -n "s/^${prefix}\(.*\)-develop-.*\$/\1/p" | sort -u)"
+          if test -n "${REQUESTED_REPOSITORY}"; then
+            [[ "${REQUESTED_REPOSITORY}" =~ ^${OWNER}/[A-Za-z0-9_.-]{1,100}$ ]] || {
+              echo "requested repository must be ${OWNER}/<name>" >&2
+              exit 2
+            }
+            names="$(printf '%s\n%s\n' "${names}" "${REQUESTED_REPOSITORY#*/}" | sed '/^$/d' | sort -u)"
+          fi
+          test -n "${names}" || { echo "no repository has a develop Gradle cache yet"; exit 0; }
+          status=0
+          while IFS= read -r name; do
+            [[ "${name}" =~ ^[A-Za-z0-9_.-]{1,100}$ ]] || { echo "skipping unexpected name ${name}" >&2; continue; }
+            repository="${OWNER}/${name}"
+            sha="$(GH_TOKEN="${SOURCE_TOKEN}" gh api "repos/${repository}/commits/develop" --jq .sha 2>/dev/null || true)"
+            [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "::warning::${repository} has no readable develop head"; status=1; continue; }
+            request_id="warmup-${name}-${sha:0:12}"
+            if gh cache list -R "${CENTRAL_REPOSITORY}" --key "${prefix}${name}-develop-" --limit 100 \
+              --json key --jq '.[].key' | grep -q -- "-${sha}\$"; then
+              echo "${repository} develop ${sha} already has a develop cache"
+              continue
+            fi
+            if gh run list -R "${CENTRAL_REPOSITORY}" --workflow ci-gradle.yml --limit 200 \
+              --json displayTitle --jq '.[].displayTitle' | grep -Fxq "CI gradle ${request_id}"; then
+              echo "${repository} develop ${sha} already has warm-up request ${request_id}"
+              continue
+            fi
+            gh workflow run ci-gradle.yml -R "${CENTRAL_REPOSITORY}" --ref main \
+              -f request_id="${request_id}" \
+              -f repository="${repository}" \
+              -f ref=develop \
+              -f is_tag=false \
+              -f operation=build \
+              -f options='{}'
+            echo "requested warm-up build ${request_id} of ${repository} develop ${sha}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          done <<< "${names}"
+          exit "${status}"
