@@ -123,6 +123,7 @@ jobs:
       source_sha: ${{ steps.source_identity.outputs.source_sha }}
       execution_matrix: ${{ steps.plan.outputs.execution_matrix }}
       plan_source: ${{ steps.plan.outputs.plan_source }}
+      single_os: ${{ steps.plan.outputs.single_os }}
     steps:
       - name: Check out reviewed Central execution-plan parser
         uses: actions/checkout@v4
@@ -212,6 +213,7 @@ jobs:
           {
             printf 'execution_matrix=%s\n' "${matrix}"
             printf 'plan_source=%s\n' "$(jq -r '.source' <<<"${selection}")"
+            printf 'single_os=%s\n' "$(jq -r 'length == 1' <<<"${os_json}")"
           } >> "${GITHUB_OUTPUT}"
 
   execute:
@@ -231,6 +233,8 @@ jobs:
       semantic_inputs_json: ${{ inputs.semantic_inputs_json }}
       release_authorized: ${{ inputs.release_authorized }}
       request_id: ${{ inputs.request_id }}
+      log_stage: ${{ inputs.operation }}
+      log_final_name: ${{ needs.plan.outputs.single_os == 'true' }}
       parent: repository-plan
       upload_private_log: ${{ inputs.request_id != '' || inputs.upload_private_log }}
     secrets:

@@ -25,6 +25,16 @@ name: Repository-owned CI
         type: string
         required: false
         default: ""
+      log_stage:
+        description: Stage folder of the CI log in the Agent State log store, logs/<project>/<request_id>/<log_stage>/ (the broker operation the entry workflow's dispatch job is named after; agent-runner ci logs --stage reads it)
+        type: string
+        required: false
+        default: ""
+      log_final_name:
+        description: True when this child is the only log producer of its stage; its text log is then final.log (the name the agent-runner --follow reader reads), otherwise an OS-distinct name
+        type: boolean
+        required: false
+        default: false
       repository:
         type: string
         required: true
@@ -986,8 +996,9 @@ jobs:
           kind: logs
           repository: ${{ inputs.repository }}
           id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage || inputs.operation }}
           file_path: ${{ runner.temp }}/central-repository-ci-log-checkpoint-seed.txt
-          file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}.txt
+          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.operation, needs.resolve_host.outputs.host_os) }}
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
@@ -1986,8 +1997,9 @@ jobs:
           kind: logs
           repository: ${{ inputs.repository }}
           id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage || inputs.operation }}
           file_path: ${{ runner.temp }}/central-repository-ci.log
-          file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}.txt
+          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.operation, needs.resolve_host.outputs.host_os) }}
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
@@ -2004,6 +2016,7 @@ jobs:
           kind: logs
           repository: ${{ inputs.repository }}
           id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage || inputs.operation }}
           file_path: ${{ steps.evidence.outputs.archive }}
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}-evidence.zip
           content_type: application/zip

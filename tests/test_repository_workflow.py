@@ -1286,9 +1286,20 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
             seed["uses"],
             "StreamScapeTV/ci-workflows/actions/s3-upload@main",
         )
-        stable_name = "${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}.txt"
+        # One stable key per child under the stage folder agent-runner ci logs --stage reads (AS ci-workflows#1228):
+        # final.log when the child is the stage's only log producer, an OS-distinct name otherwise.
+        stable_name = (
+            "${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', "
+            "github.run_id, github.run_attempt, inputs.operation, needs.resolve_host.outputs.host_os) }}"
+        )
         self.assertEqual(seed["with"]["file_name"], stable_name)
         self.assertEqual(final_upload["with"]["file_name"], stable_name)
+        evidence_upload = by_name["Upload bounded repository CI evidence to S3"]
+        for step in (seed, final_upload, evidence_upload):
+            self.assertEqual(step["with"]["stage"], "${{ inputs.log_stage || inputs.operation }}")
+        inputs = self.workflow["on"]["workflow_call"]["inputs"]
+        self.assertEqual(inputs["log_stage"]["default"], "")
+        self.assertEqual(inputs["log_final_name"], {**inputs["log_final_name"], "type": "boolean", "default": False})
         self.assertEqual(
             seed["with"]["file_path"],
             "${{ runner.temp }}/central-repository-ci-log-checkpoint-seed.txt",

@@ -13,6 +13,11 @@ name: Maven publication
         type: string
         required: false
         default: ""
+      log_stage:
+        description: Stage folder of the CI log in the Agent State log store, logs/<project>/<request_id>/<log_stage>/ (the broker operation the entry workflow's dispatch job is named after; agent-runner ci logs --stage reads it)
+        type: string
+        required: false
+        default: release
       repository:
         type: string
         required: false
@@ -463,6 +468,7 @@ jobs:
           kind: logs
           repository: ${{ inputs.repository || github.repository }}
           id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage }}
           file_path: ${{ runner.temp }}/central-ci.log
           file_name: ${{ github.run_id }}-${{ github.run_attempt }}.txt
           content_type: text/plain
