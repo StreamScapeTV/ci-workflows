@@ -16,6 +16,7 @@ workflows:
   apple_swiftpm: .github/workflows/apple-swiftpm.yml
   maven: .github/workflows/maven.yml
   library_package_release: .github/workflows/library-package-release.yml
+  gradle_develop_warmup: .github/workflows/gradle-develop-warmup.yml
   ci_node: .github/workflows/ci-node.yml
   ci_node_stage: .github/workflows/ci-node-stage.yml
   ci_python: .github/workflows/ci-python.yml
