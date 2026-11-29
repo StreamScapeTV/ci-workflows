@@ -155,6 +155,15 @@ class HandOffWiringTests(unittest.TestCase):
                 declared = set((callee.get("on") or callee[True])["workflow_call"].get("inputs") or {})
                 self.assertFalse(set(job.get("with") or {}) - declared, f"{name}:{job_name}")
 
+    def test_inventory_lists_every_workflow_and_helper(self):
+        inventory = yaml.safe_load((ROOT / "INVENTORY.yaml").read_text(encoding="utf-8"))
+        listed = {path for section in ("workflows", "actions", "scripts", "contracts")
+                  for path in inventory[section].values()}
+        for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted((ROOT / "scripts/ci").glob("*.py"))]:
+            self.assertIn(path.relative_to(ROOT).as_posix(), listed)
+        for path in listed:
+            self.assertTrue((ROOT / path).is_file(), path)
+
     def test_private_infrastructure_is_granted_as_before_without_agent_state(self):
         repository = workflow("repository.yml")
         step = next(s for s in repository["jobs"]["execute"]["steps"] if s.get("id") == "capabilities")

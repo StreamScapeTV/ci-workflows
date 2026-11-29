@@ -28,7 +28,7 @@ run-name: CI xcode ${{ inputs.request_id }}
         type: string
         required: true
       operation:
-        description: Top operation lint, test, build or release; every operation below it runs first as a stage (lint < test < build < release)
+        description: Operation lint, test, build, full, ui-test or release (release from a tag only); central-ci-dispatch.yml routes it to the restored workflow of the repository (AS#1225), which runs that operation's .ci script
         type: string
         required: true
       target:

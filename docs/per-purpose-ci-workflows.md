@@ -1,9 +1,17 @@
 # Per-ecosystem Central CI workflows (OpenProject 7160)
 
-Status: Gradle, Xcode/Swift, Node and Python ecosystem workflows plus the shared composites,
-**added next to the legacy route** (each runs all its requested stages in one job, see below). No legacy workflow is changed. Design v3 (owner, 20 Nov 2026):
-no ci-broker, no Agent State CI lifecycle, no `ci_run_id`; the agent runner dispatches a workflow
-directly and finds the run by the request id in `run-name`.
+Status: Node and Python run as described here. **Gradle and Xcode are superseded (AS#1225, owner decisions 149
+and 157):** `ci-gradle.yml` and `ci-xcode.yml` keep their names and inputs (ci-broker's allow-list is unchanged) but
+have one job, `dispatch`, which calls the restored pre-20 Nov `central-ci-dispatch.yml` (`workflow_call`,
+`secrets: inherit`). There, `scripts/ci/central_ci_request.py` derives the request: lint, test, build, full and
+ui-test go to `validation.repository` (`repository-plan.yml` -> `repository.yml`, the repository's `.ci` script, host OS
+Linux for Gradle and macOS for Xcode). A tag release goes to the repository's release route: `android.yml` (Play),
+`apple.yml` (TestFlight), `library-package-release.yml` (streamscape-media Swift PM and Maven) or `repository.yml`.
+The host class comes from `ci_execution_class.py repository-host`, and logs go to `logs/<project>/<request_id>/`.
+No Agent State lifecycle. The Gradle and Xcode stage, release-stage and execution-class sections below describe
+`ci-gradle-stage.yml`, `ci-xcode-stage.yml`, `ci-gradle-release-stage.yml` and `ci-xcode-release-stage.yml`, which
+nothing calls any more; they stay until AS#1227 proves the restored routes and removes them. The agent runner
+dispatches through ci-broker and finds the run by the request id in `run-name`.
 
 ## Contract for the agent runner (`ci` module, backend `github-actions`)
 
@@ -38,12 +46,17 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
    `ci-python-stage.yml` (`workflow_call`, explicit secrets only, never `secrets: inherit`); each holds ONE
    job named `stages`. Release stages: `ci-oci-release-stage.yml` (Node, Python), `ci-xcode-release-stage.yml`
    and `ci-gradle-release-stage.yml` (one job named `release` each).
-3. **Entry workflows**: `ci-gradle.yml`, `ci-xcode.yml`, `ci-node.yml`, `ci-python.yml` (`workflow_dispatch`): job `plan`
+3. **Entry workflows**: `ci-node.yml`, `ci-python.yml` (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
+   `central-ci-dispatch.yml` instead, see Status): job `plan`
    (validate), then ONE job named after the ecosystem (`gradle`, `xcode`, `node`, `python`; GitHub shows `<ecosystem> / stages`) that runs every requested stage; every ecosystem adds a `release` job after it (operation `release` only). There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/full/ui-test/release.
    Concurrency: a safety-net group per repository + ref with `cancel-in-progress: false` (one pipeline per project and branch; the agent runner enforces this and cancels by request id, workflows never cancel another request). All ecosystems: all requested stages run in ONE job (`<ecosystem> / stages`): Gradle in one Gradle invocation (compilation, daemon and build cache shared), Xcode with `build-for-testing` once, `test-without-building` and SwiftLint alongside on one macOS runner, Node and Python with one install and then parallel processes (Node starts lint after the build when both are requested); each stage has its own S3 log stream and the job carries the stage states as static steps (`stage <op> requested`, `stage <op> passed|failed`, plus `skipped` for Xcode, Node and Python) that ci-broker reads. A failed lint is a warning and never fails a build/test request; it fails the request only when lint is the requested top operation.
    There is **no global macOS or device cap**.
 
 ## Execution class (macOS runner), Central only
+
+Superseded for requests (AS#1225): it describes `ci-xcode-stage.yml`, which nothing calls until AS#1227 removes it. The
+restored workflows take the class from `ci_execution_class.py repository-host` (OS default; streamscape-media on macOS ->
+`macos-latest-xl`) until they read the per-project runner label from Agent State (ci-workflows #1226).
 
 The Xcode `plan` job resolves the **Central execution class** from the repository being built
 (`scripts/ci/ci_execution_class.py`, a reviewed allow-list) and passes it as `execution_class` to
@@ -78,6 +91,8 @@ Mac they only probe reachability, so there is no login, route, DNS change or dae
 toolchain caches in the native home (SwiftPM, the compilation cache) stay, as the owner rule requires;
 DerivedData stays under the per-run `RUNNER_TEMP/ci-work`.
 
+(Superseded with the stage workflows, AS#1225: in the restored route the App Store Connect credentials reach only
+`apple.yml` (iptv-apple TestFlight); `library-package-release.yml`, which runs on the persistent Mac, receives none.)
 The App Store Connect credentials (`APPLE_TEAM_ID`, `APP_STORE_CONNECT_*`) reach the Xcode release job only
 for `macos-hosted`: `ci-xcode.yml` passes them only when the plan resolved `macos-hosted`, and the release
 stage hands them to `.ci/release.sh` only on that class. A `macos-high-capacity` release (streamscape-media,
@@ -202,6 +217,10 @@ No new secret is invented by these workflows; they use names that already exist 
 
 ## Input contract with the runner and stage identifiers
 
+The inputs below hold for all four entry workflows. The stage identifiers and the hierarchy hold for `ci-node` and
+`ci-python`; for `ci-gradle` and `ci-xcode` the caller job is `dispatch` (named after the operation) and the restored
+workflows run that operation's `.ci` script (AS#1225).
+
 Every entry workflow (`ci-gradle.yml`, `ci-xcode.yml`, `ci-node.yml`, `ci-python.yml`) is dispatched with exactly these
 inputs: `request_id`, `repository`, `ref`, `is_tag`, `operation` (required: the top requested operation),
 `target` (optional, accepted and ignored) and `options` (JSON, default `{}`). Any other input makes GitHub
@@ -229,6 +248,10 @@ per stage (`lint / lint`) are still read by the broker.
 version authority (tag equal to the root `VERSION`, or `main`), the immutable publication and read-back.
 
 ## Native release (Xcode and Gradle, AS ci-workflows#1220)
+
+Superseded (AS#1225): a Gradle or Xcode tag release now takes the restored release route of its repository
+(`android.yml`, `apple.yml`, `library-package-release.yml` or `repository.yml`) with the restored tag-identity checks.
+The release-stage workflows described here stay until AS#1227 removes them.
 
 `ci-xcode.yml` and `ci-gradle.yml` accept operation `release` as well: lint, test and build run in the
 `<ecosystem> / stages` job as for `build`, then (only when that job succeeded; a failed lint never gates it) the

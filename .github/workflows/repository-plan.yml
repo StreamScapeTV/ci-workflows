@@ -1,6 +1,7 @@
 name: Repository-owned CI execution plan
 
-# One semantic Agent State operation owns this parent lifecycle. A tracked bounded
+# One semantic operation of the restored Central dispatch (central-ci-dispatch.yml, AS#1225) owns this parent
+# run; there is no Agent State lifecycle. A tracked bounded
 # .ci/execution-plan.json may select concurrent reviewed OS children; repositories
 # never supply commands, runner labels, raw matrices, environment maps, or secrets.
 
