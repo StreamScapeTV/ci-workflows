@@ -91,8 +91,11 @@ Mac they only probe reachability, so there is no login, route, DNS change or dae
 toolchain caches in the native home (SwiftPM, the compilation cache) stay, as the owner rule requires;
 DerivedData stays under the per-run `RUNNER_TEMP/ci-work`.
 
-(Superseded with the stage workflows, AS#1225: in the restored route the App Store Connect credentials reach only
-`apple.yml` (iptv-apple TestFlight); `library-package-release.yml`, which runs on the persistent Mac, receives none.)
+(Superseded with the stage workflows, AS#1225: the restored route keeps the pre-20 Nov boundary. The App Store Connect
+credentials reach `apple.yml` (iptv-apple TestFlight) and every macOS `repository.yml` child, through
+`central-ci-dispatch.yml` jobs `repository` and `repository_release` and `repository-plan.yml`: that is every Xcode
+validation and every macOS repository release, including streamscape-media validation on the persistent
+`macos-latest-xl` Mac. Only `library-package-release.yml` receives none. Narrowing this is not part of AS#1225.)
 The App Store Connect credentials (`APPLE_TEAM_ID`, `APP_STORE_CONNECT_*`) reach the Xcode release job only
 for `macos-hosted`: `ci-xcode.yml` passes them only when the plan resolved `macos-hosted`, and the release
 stage hands them to `.ci/release.sh` only on that class. A `macos-high-capacity` release (streamscape-media,
