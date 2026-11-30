@@ -45,11 +45,9 @@ run-name: CI xcode ${{ inputs.request_id }}
 permissions:
   contents: read
 
-# Safety net only: one pipeline per project and branch at a time (the runner enforces this and
-# cancels by request id; it never relies on concurrency to cancel). Never cancels another request.
-concurrency:
-  group: ci-${{ inputs.repository }}-${{ inputs.ref }}
-  cancel-in-progress: false
+# No workflow-level concurrency (ci-workflows #1231): the agent runner decides what runs per project and
+# branch and cancels by request id; no workflow cancels another request. A GitHub concurrency group keeps only one pending run, so a second queued
+# request on the same branch would cancel the first before any job starts.
 
 jobs:
   dispatch:

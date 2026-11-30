@@ -18,21 +18,19 @@ Each supported entrypoint must be tracked, executable, and regular. Unsupported 
 
 ## Ordinary branch validation concurrency
 
-Ordinary validation of one moving repository branch shares one GitHub job-level
-concurrency lane across the generic `build`/`test`/`full`/`ui-test` profiles and
-still-live bounded Apple candidate/screenshot, Android screenshot and Python
-PostgreSQL validation. The later job reaching that lane supersedes its older
-running or pending ordinary validation; unrelated branches and repositories have
-independent lanes. A multi-OS execution plan remains one parent request, so its
-Linux and macOS children can execute concurrently.
+Ordinary validation of a repository branch (`lint`, `build`, `test`, `full`, `ui-test`) gets one
+job-level concurrency lane per request (ci-workflows #1231) and never cancels another request: the
+agent runner decides what runs per project and branch and cancels by request id. A shared lane would
+cancel a running `test` when a `full` arrives, and GitHub keeps only one pending job per group, so a
+third request would be cancelled before it starts. A multi-OS execution plan remains one parent
+request, so its Linux and macOS children can execute concurrently.
 
-Immutable tags, releases, physical-device work, cluster inspections and source
-maintenance never join this cancelling lane. Same-ref physical-device requests
-retain non-cancelling serialization. GitHub concurrency itself does not guarantee
-strict ordering by original Agent State request creation time; Agent State and
-Central retain admission and terminal-settlement authority; the dispatch
-workflow only claims and runs requests. A cancelled job is not a successful product test. The current issue's real-consumer
-cancellation proof is distinct from static source validation.
+Immutable tags, releases, physical-device work, cluster inspections and source maintenance keep
+non-cancelling serialization per repository, ref, workflow and profile; two physical runs on one
+branch must not overlap on one device. GitHub concurrency itself does not guarantee strict ordering
+by original Agent State request creation time; Agent State and Central retain admission and
+terminal-settlement authority; the dispatch workflow only claims and runs requests. A cancelled job
+is not a successful product test.
 
 
 ## Tracked multi-OS execution plan

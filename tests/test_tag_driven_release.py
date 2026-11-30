@@ -104,7 +104,8 @@ class TagDrivenReleaseTests(unittest.TestCase):
             validation["if"],
             "${{ needs.request.outputs.workflow_key == 'validation.repository' }}",
         )
-        self.assertTrue(validation["concurrency"]["cancel-in-progress"])
+        # ci-workflows #1231: a workflow never cancels another request
+        self.assertFalse(validation["concurrency"]["cancel-in-progress"])
         self.assertNotIn("release_authorized", validation["with"])
 
         release = jobs["repository_release"]
