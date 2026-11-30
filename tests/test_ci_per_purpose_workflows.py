@@ -479,8 +479,9 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
             self.assertIn("inputs.request_id", document["run-name"])
             self.assertEqual(document["permissions"], {"contents": "read"})
-            # safety net only: one pipeline per repository + ref, never cancels another request
-            self.assertEqual(document["concurrency"], {"group": "ci-${{ inputs.repository }}-${{ inputs.ref }}", "cancel-in-progress": False})
+            # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
+            # request on the same branch would cancel the first (the runner serializes and cancels by request id)
+            self.assertNotIn("concurrency", document)
             expected = ["dispatch"] if name in HANDED_OFF else ["plan", name, "release"]
             self.assertEqual(list(document["jobs"]), expected)
 
