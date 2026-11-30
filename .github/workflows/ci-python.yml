@@ -44,8 +44,8 @@ run-name: CI python ${{ inputs.request_id }}
 permissions:
   contents: read
 
-# No workflow-level concurrency (ci-workflows #1231): the agent runner decides one pipeline per project and
-# branch and cancels by request id. A GitHub concurrency group keeps only one pending run, so a second queued
+# No workflow-level concurrency (ci-workflows #1231): the agent runner decides what runs per project and
+# branch and cancels by request id; no workflow cancels another request. A GitHub concurrency group keeps only one pending run, so a second queued
 # request on the same branch would cancel the first before any job starts.
 
 jobs:

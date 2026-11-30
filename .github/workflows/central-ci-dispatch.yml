@@ -115,7 +115,6 @@ jobs:
       inputs_json: ${{ steps.tag_release.outputs.inputs_json || steps.claim.outputs.inputs_json }}
       release_version: ${{ steps.tag_release.outputs.release_version }}
       validation_concurrency_key: ${{ steps.validation_lane.outputs.concurrency_key }}
-      validation_cancel_in_progress: ${{ steps.validation_lane.outputs.cancel_in_progress }}
     steps:
       - name: Check out Central CI helpers
         uses: actions/checkout@v4
@@ -148,6 +147,7 @@ jobs:
           SOURCE_IS_TAG: ${{ steps.claim.outputs.is_tag }}
           WORKFLOW_KEY: ${{ steps.claim.outputs.workflow_key }}
           TEST_PROFILE: ${{ steps.claim.outputs.test_profile }}
+          REQUEST_ID: ${{ inputs.request_id }}
         run: |
           set -Eeuo pipefail
           case "${SOURCE_IS_TAG}" in
@@ -170,6 +170,7 @@ jobs:
           is_tag = os.environ.get("SOURCE_IS_TAG", "")
           workflow = os.environ.get("WORKFLOW_KEY", "")
           profile = os.environ.get("TEST_PROFILE", "")
+          request_id = os.environ.get("REQUEST_ID", "")
 
           repository_pattern = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
           lane_pattern = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -182,18 +183,17 @@ jobs:
           if is_tag not in {"true", "false"}:
               raise SystemExit("Central validation concurrency source kind is invalid")
 
-          # Keep cheap lint/cache builds outside the required acceptance lane.
-          # A moving branch still supersedes obsolete runs within its own lane.
+          # Ordinary branch validation gets one lane per request (ci-workflows #1231): the agent runner
+          # decides what runs per project and branch and cancels by request id; a workflow never cancels
+          # another request. A shared lane would cancel a running test when a full arrives, and GitHub
+          # keeps only one pending job per group, so a third request would be cancelled before it starts.
           ordinary_profiles = {
               "validation.repository": frozenset(("lint", "build", "test", "full", "ui-test")),
           }
-          cancel_in_progress = (
-              is_tag == "false" and profile in ordinary_profiles.get(workflow, ())
-          )
-          if cancel_in_progress and profile in {"lint", "build"}:
-              material = ("central-lightweight-branch-v1", repository, ref, profile)
-          elif cancel_in_progress:
-              material = ("central-ordinary-branch-validation-v2", repository, ref)
+          if is_tag == "false" and profile in ordinary_profiles.get(workflow, ()):
+              if lane_pattern.fullmatch(request_id) is None:
+                  raise SystemExit("Central validation concurrency request id is outside the reviewed bound")
+              material = ("central-request-validation-v1", repository, ref, request_id)
           else:
               # Preserve per-profile, non-cancelling serialization for physical
               # devices, tag operations, inspection and infrastructure. Two
@@ -206,9 +206,6 @@ jobs:
           output_path = Path(os.environ["GITHUB_OUTPUT"])
           with output_path.open("a", encoding="utf-8") as output:
               output.write(f"concurrency_key={concurrency_key}\n")
-              output.write(
-                  f"cancel_in_progress={'true' if cancel_in_progress else 'false'}\n"
-              )
           PY_VALIDATION_CONCURRENCY
 
       - name: Resolve tag-driven release identity
@@ -531,7 +528,7 @@ jobs:
     if: ${{ needs.request.outputs.workflow_key == 'validation.repository' }}
     concurrency:
       group: central-ci-${{ needs.request.outputs.validation_concurrency_key }}
-      cancel-in-progress: ${{ needs.request.outputs.validation_cancel_in_progress == 'true' }}
+      cancel-in-progress: false
     uses: ./.github/workflows/repository-plan.yml
     with:
       request_id: ${{ inputs.request_id }}
