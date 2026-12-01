@@ -70,9 +70,10 @@ class AppleDependencyCacheTests(unittest.TestCase):
                 self.assertEqual(restore['with'], save['with'])
                 self.assertIn(f'steps.{command_step}.outcome', save['if'])
                 if name == 'repository.yml':
-                    # ci-workflows #1234: the source's integration branch saves (every dispatch runs on ci-workflows main)
-                    self.assertIn("(inputs.ref == 'develop' || inputs.ref == 'main')", save['if'])
-                    self.assertIn('!inputs.source_is_tag', save['if'])
+                    # ci-workflows #1219: the source's cache target branch (its default branch) saves; every
+                    # dispatch runs on ci-workflows main
+                    self.assertIn("steps.cache_target.outputs.save_ref == 'true'", save['if'])
+                    self.assertNotIn("inputs.ref == 'develop'", save['if'])
                     self.assertNotIn('github.event.repository.default_branch', save['if'])
                 else:
                     self.assertIn('github.event.repository.default_branch', save['if'])

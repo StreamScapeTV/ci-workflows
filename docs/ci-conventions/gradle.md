@@ -35,13 +35,18 @@ Failure messages name what is missing (for example "commit an executable gradlew
 tracked executable `.ci/lint.sh`, `.ci/build.sh` or `.ci/test.sh` is used instead of the command
 above until the project follows the standard; then delete the script.
 
-Cache save runs with `always()`: after a failed stage, a watchdog kill, cancellation and the job timeout too. Only a fully successful request saves the exact key; anything else saves `<key>-partial` (one per day and slot, never an exact hit, only a restore-key fallback). Untrusted refs and tags never save.
+Caches (ci-workflows #1219; `repository.yml`, see [`../repository-ci.md`](../repository-ci.md#shared-capability-catalog)):
+only the cache target branch saves, which is the source repository's default branch (`develop` for
+iptv-android); every other branch, pull request and tag only restores. No key carries a date. Two groups:
 
-Caches (integration branch writes only): Gradle `caches/modules-2`, `caches/build-cache-1`, `wrapper/dists`.
-Only the last stage of a request saves, under a key that ends with that stage (`...-<day>-build`), so a
-`build` request leaves a cache holding everything its build downloaded. The stage log starts with
-`== <kind>-cache: exact_hit=... ==`, then `== <kind>-cache-restore: seconds=N ==`; the saving stage
-ends with `== <kind>-cache-save: seconds=N saved=<true|false> ==` (kind `gradle` or `swiftpm`).
+- dependencies (`caches/modules-2`, `caches/transforms-*`, `caches/jars-*`, `caches/<version>/`, `wrapper/dists`):
+  key `...-<target>-deps-<fingerprint of the Gradle inputs>`, saved once per fingerprint by a successful run;
+- build outputs (`caches/build-cache-1`): key `...-<target>-outputs-<fingerprint>-<commit>`, saved after each successful
+  target-branch run, restored by prefix so the newest entry wins.
+
+A lint request or the lint lane never saves. The CI log shows `===== gradle-cache =====` with
+`deps_cache_hit`, `outputs_cache_hit` and the matched keys, and on a saving run `===== gradle-cache-save =====`
+with each group's `*_save_allowed`, `*_files` and `*_bytes`.
 
 **Release** (operation `release`, from a tag only): after lint, test and build, a separate `release` job runs the
 tracked executable `.ci/release.sh` (no convention) on Linux with JDK 25 and `CI_INPUTS_JSON` = `release_kind`

@@ -157,7 +157,7 @@ reported there and never fails the request); lane `main` runs `build < test < ui
 in one job. A `full` request is one job, `build` then `full`: `.ci/test-full.sh` runs
 the tests and lint itself, so a separate test stage or lint job would repeat them. A
 `lint` request and every non-Linux child run all their stages in one job (lane `all`).
-Only lane `main` (or `all`) saves the develop Gradle cache; the lint job gets no test
+Only lane `main` (or `all`, not for a `lint` request) saves the target-branch Gradle caches; the lint job gets no test
 fixtures.
 Each stage runs its own fixed `.ci` entrypoint with `CI_OPERATION` set to that stage;
 only the requested operation receives the request's semantic inputs. The first red
@@ -184,21 +184,30 @@ jars) and `wrapper/dists`, plus JDK 25 from `actions/setup-java`. A request whos
 stage ladder reaches `ui-test` also restores the Android SDK `cmdline-tools`, `emulator`
 and `system-images` the repository's `.ci` installs.
 
-- **Develop writes, every ref restores.** The native Apple binary-dependency cache follows the same rule: only a
-  `develop` or `main` source saves it (ci-workflows #1234; every dispatch runs on ci-workflows `main`, so
-  the workflow's own ref says nothing about the source).
-- **Develop writes, every ref restores (Gradle).** The key namespace is
-  `repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-`; the exact key adds a
-  fingerprint of the tracked Gradle inputs and the develop commit. Restores fall back
-  to the newest develop cache with the same fingerprint, then to the newest develop
-  cache of the repository. Only a run of the repository's `develop` branch saves
-  (also when a stage failed, so a red develop keeps the cache current); feature
-  branches, tags and lint only restore. Credentials stay outside the cached paths and
-  the save is refused when a cached file holds a configured credential value.
+- **The target branch writes, every ref restores** (ci-workflows #1219, owner decision 131). The cache target
+  branch is the source repository's default branch, read in step `Resolve the cache target branch`: `develop`
+  for iptv-apple and iptv-android, `main` for streamscape-media. Only a non-tag run of that branch saves; feature
+  branches, pull requests, tags, a lint request and the lint lane only restore. Every dispatch runs on
+  ci-workflows `main`, so the workflow's own ref says nothing about the source. An unreadable default branch
+  saves nothing. No cache key carries a date.
+- **Dependency caches** are keyed by a fingerprint of the dependency files alone and saved only when that key
+  does not exist yet: Gradle `repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-<target>-deps-<fingerprint>`
+  (modules, transforms, jars, the Gradle-version directories and `wrapper/dists`; saved by a successful run;
+  restore falls back to the newest dependency cache of the repository), the Android SDK packages (fingerprint of
+  `.ci`) and the native Apple binary artifacts (SwiftPM fingerprint).
+- **Build-output caches** grow with every commit, so they are keyed by the target-branch commit, saved after
+  each successful target-branch run and restored by prefix so the newest entry wins: the Gradle build
+  cache `...-<target>-outputs-<fingerprint>-<commit>` (falls back to the newest entry of the same fingerprint,
+  then of the repository) and, on GitHub-hosted macOS, the Xcode compilation cache
+  `apple-compilation-v1-<OS>-<arch>-<owner>-<repo>-<target>-<commit>`, passed to the repository's `.ci` as
+  `CI_COMPILATION_CACHE_DIR` (not saved above 4 GiB).
+  Credentials stay outside the cached paths and a Gradle save is refused when a
+  cached file holds a configured credential value. The CI log records each restore (hit, matched key) and each
+  save's file count and size (`gradle-cache-save`, `apple-compilation-cache-save`).
 - **Warm-up after a merge.** `gradle-develop-warmup.yml` checks, every 15 minutes, the
   develop head of each repository that has a develop Gradle cache (or the repository a
   manual dispatch names) and requests one hosted `build` of a new develop commit through
-  `ci-gradle.yml` (request id `warmup-<repo>-<sha12>`), which rewrites the develop cache.
+  `ci-gradle.yml` (request id `warmup-<repo>-<sha12>`), which saves that commit's build-output cache.
   Caches belong to the repository whose workflow saves them, so the warm-up runs in
   ci-workflows. A repository's first develop run creates its first develop cache.
 

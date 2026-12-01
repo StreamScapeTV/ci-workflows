@@ -832,20 +832,23 @@ class RepositoryWorkflowTests(unittest.TestCase):
             script,
         )
 
-    def test_linux_gradle_cache_is_develop_only_complete_and_secret_safe(self) -> None:
+    def test_linux_gradle_cache_is_target_branch_only_split_and_secret_safe(self) -> None:
         steps = self.workflow["jobs"]["execute"]["steps"]
         by_name = {step.get("name"): step for step in steps if step.get("name")}
         names = [step.get("name") for step in steps]
 
         expected_order = (
             "Configure ephemeral generic package-manager authentication",
+            "Resolve the cache target branch",
             "Resolve bounded Gradle cache identity",
-            "Restore bounded Gradle user-home cache",
+            "Restore Gradle dependency cache",
+            "Restore Gradle build-output cache",
             "Record bounded Gradle cache restoration",
             "Set up JDK 25 for Gradle",
             "Execute fixed repository-owned entrypoint",
             "Prepare bounded Gradle cache save",
-            "Save bounded Gradle user-home cache",
+            "Save Gradle dependency cache",
+            "Save Gradle build-output cache",
             "Cleanup ephemeral registry and repository evidence",
         )
         positions = [names.index(name) for name in expected_order]
@@ -870,43 +873,53 @@ class RepositoryWorkflowTests(unittest.TestCase):
             "exceeds 1 MiB",
             "reviewed 8 MiB total",
             'hashlib.sha256(b"repository-gradle-v3\\0")',
-            'output.write(f"cache_key={namespace}{fingerprint}-{source_sha}\\n")',
-            'environ.get("SOURCE_REF") == "develop"',
+            'output.write(f"deps_key={namespace}deps-{fingerprint}\\n")',
+            'output.write(f"outputs_key={namespace}outputs-{fingerprint}-{source_sha}\\n")',
+            'environ.get("TARGET_SAVE_REF") == "true"',
         ):
             self.assertIn(token, identity_script)
-        self.assertEqual(identity["env"]["SOURCE_REF"], "${{ inputs.ref }}")
-        self.assertEqual(identity["env"]["SOURCE_IS_TAG"], "${{ inputs.source_is_tag }}")
+        self.assertEqual(identity["env"]["TARGET_BRANCH"], "${{ steps.cache_target.outputs.target_branch }}")
+        self.assertEqual(identity["env"]["TARGET_SAVE_REF"], "${{ steps.cache_target.outputs.save_ref }}")
+        self.assertNotIn("SOURCE_REF", identity["env"])
         for forbidden in ("semantic_inputs_json", "NORMALIZED_INPUTS"):
             self.assertNotIn(forbidden, identity_script)
 
-        restore = by_name["Restore bounded Gradle user-home cache"]
-        self.assertEqual(restore["uses"], "actions/cache/restore@v4")
-        self.assertEqual(restore["with"]["key"], "${{ steps.gradle_cache_identity.outputs.cache_key }}")
-        self.assertEqual(restore["with"]["restore-keys"], "${{ steps.gradle_cache_identity.outputs.restore_keys }}")
+        # ci-workflows #1219: a dependency group keyed by the fingerprint and a build-output group keyed by commit.
         home = "${{ steps.registry_auth.outputs.auth_home }}/.gradle/"
-        self.assertEqual(restore["with"]["path"].strip().splitlines(), [
+        deps = by_name["Restore Gradle dependency cache"]
+        outputs = by_name["Restore Gradle build-output cache"]
+        for restore in (deps, outputs):
+            self.assertEqual(restore["uses"], "actions/cache/restore@v4")
+            self.assertIn("steps.gradle_cache_identity.outputs.enabled == 'true'", restore["if"])
+            for forbidden in ("gradle.properties", ".netrc", "source/build", "REGISTRY_READ_TOKEN"):
+                self.assertNotIn(forbidden, restore["with"]["path"])
+        self.assertEqual(deps["with"]["key"], "${{ steps.gradle_cache_identity.outputs.deps_key }}")
+        self.assertEqual(deps["with"]["restore-keys"], "${{ steps.gradle_cache_identity.outputs.deps_restore_key }}")
+        self.assertEqual(deps["with"]["path"].strip().splitlines(), [
             home + "caches/modules-2",
-            home + "caches/build-cache-1",
             home + "caches/transforms-*",
             home + "caches/jars-*",
             home + "caches/[0-9]*",
             home + "wrapper/dists",
         ])
-        for forbidden in ("gradle.properties", ".netrc", "source/build", "REGISTRY_READ_TOKEN"):
-            self.assertNotIn(forbidden, restore["with"]["path"])
+        self.assertEqual(outputs["with"]["key"], "${{ steps.gradle_cache_identity.outputs.outputs_key }}")
+        self.assertEqual(outputs["with"]["restore-keys"], "${{ steps.gradle_cache_identity.outputs.outputs_restore_keys }}")
+        self.assertEqual(outputs["with"]["path"].strip().splitlines(), [home + "caches/build-cache-1"])
 
         record = by_name["Record bounded Gradle cache restoration"]
-        self.assertEqual(record["env"]["GRADLE_CACHE_HIT"], "${{ steps.gradle_cache_restore.outputs.cache-hit }}")
-        self.assertIn("cache_hit=%s", record["run"])
+        self.assertEqual(record["env"]["GRADLE_DEPS_HIT"], "${{ steps.gradle_deps_restore.outputs.cache-hit }}")
+        self.assertEqual(record["env"]["GRADLE_OUTPUTS_HIT"], "${{ steps.gradle_outputs_restore.outputs.cache-hit }}")
+        self.assertIn("deps_cache_hit=%s", record["run"])
+        self.assertIn("outputs_matched_key=%s", record["run"])
         self.assertIn("fingerprint=%s", record["run"])
 
         prepare = by_name["Prepare bounded Gradle cache save"]
         self.assertIn("steps.gradle_cache_identity.outputs.save_ref == 'true'", prepare["if"])
-        self.assertIn(
-            "(steps.execute_contract.outcome == 'success' || steps.execute_contract.outcome == 'failure')",
-            prepare["if"],
-        )
-        self.assertIn("steps.gradle_cache_restore.outputs.cache-hit != 'true'", prepare["if"])
+        # ci-workflows #1219: both groups save only after a successful target-branch run; the dependency key once.
+        self.assertIn("steps.execute_contract.outcome == 'success'", prepare["if"])
+        self.assertNotIn("failure", prepare["if"])
+        self.assertEqual(prepare["env"]["SAVE_DEPS"], "${{ steps.gradle_deps_restore.outputs.cache-hit != 'true' }}")
+        self.assertEqual(prepare["env"]["SAVE_OUTPUTS"], "${{ steps.gradle_outputs_restore.outputs.cache-hit != 'true' }}")
         self.assertEqual(prepare["env"]["CACHE_SECRET_REGISTRY_READ_TOKEN"], "${{ secrets.REGISTRY_READ_TOKEN }}")
         prepare_script = prepare["run"]
         for token in (
@@ -917,16 +930,17 @@ class RepositoryWorkflowTests(unittest.TestCase):
             '"cache contains a configured credential value"',
             'path.name.endswith(".lock")',
             'path.name == "gc.properties"',
-            "save_allowed=",
+            'values[f"{group}_save_allowed"]',
         ):
             self.assertIn(token, prepare_script)
 
-        save = by_name["Save bounded Gradle user-home cache"]
-        self.assertEqual(save["uses"], "actions/cache/save@v4")
-        self.assertEqual(save["with"]["key"], "${{ steps.gradle_cache_identity.outputs.cache_key }}")
-        self.assertEqual(save["with"]["path"], restore["with"]["path"])
-        self.assertIn("steps.gradle_cache_save_prepare.outputs.save_allowed == 'true'", save["if"])
-        self.assertIn("always()", save["if"])
+        for group, restore in (("deps", deps), ("outputs", outputs)):
+            save = by_name["Save Gradle dependency cache" if group == "deps" else "Save Gradle build-output cache"]
+            self.assertEqual(save["uses"], "actions/cache/save@v4")
+            self.assertEqual(save["with"]["key"], restore["with"]["key"])
+            self.assertEqual(save["with"]["path"], restore["with"]["path"])
+            self.assertIn(f"steps.gradle_cache_save_prepare.outputs.{group}_save_allowed == 'true'", save["if"])
+            self.assertIn("always()", save["if"])
 
         java = by_name["Set up JDK 25 for Gradle"]
         self.assertTrue(java["uses"].startswith("actions/setup-java@"))
@@ -968,8 +982,10 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 source_sha: str,
                 *,
                 repository: str = "ExampleOrg/android-application",
-                ref: str = "develop",
-                is_tag: str = "false",
+                target: str = "develop",
+                target_save_ref: str = "true",
+                lane: str = "all",
+                operation: str = "build",
             ) -> dict[str, str]:
                 output = workspace / "github-output"
                 output.write_text("", encoding="utf-8")
@@ -981,8 +997,10 @@ class RepositoryWorkflowTests(unittest.TestCase):
                         "AUTH_HOME": str(auth_home),
                         "OBSERVED_SOURCE_SHA": source_sha,
                         "SOURCE_REPOSITORY": repository,
-                        "SOURCE_REF": ref,
-                        "SOURCE_IS_TAG": is_tag,
+                        "TARGET_BRANCH": target,
+                        "TARGET_SAVE_REF": target_save_ref,
+                        "LANE": lane,
+                        "OPERATION": operation,
                         "GITHUB_WORKSPACE": str(workspace),
                         "GITHUB_OUTPUT": str(output),
                         "RUNNER_OS": "Linux",
@@ -1011,29 +1029,42 @@ class RepositoryWorkflowTests(unittest.TestCase):
 
             baseline = invoke("a" * 40)
             namespace = "repository-gradle-v3-Linux-X64-ExampleOrg-android-application-develop-"
-            self.assertEqual(baseline["cache_key"], f"{namespace}{baseline['fingerprint']}-{'a' * 40}")
+            fingerprint = baseline["fingerprint"]
+            self.assertEqual(baseline["enabled"], "true")
+            # ci-workflows #1219: no date in any key; dependencies by fingerprint, outputs by target commit.
+            self.assertEqual(baseline["deps_key"], f"{namespace}deps-{fingerprint}")
+            self.assertEqual(baseline["deps_restore_key"], f"{namespace}deps-")
+            self.assertEqual(baseline["outputs_key"], f"{namespace}outputs-{fingerprint}-{'a' * 40}")
             self.assertEqual(
-                baseline["restore_keys"].split("\n"),
-                [f"{namespace}{baseline['fingerprint']}-", namespace],
+                baseline["outputs_restore_keys"].split("\n"),
+                [f"{namespace}outputs-{fingerprint}-", f"{namespace}outputs-"],
             )
             self.assertEqual(baseline["save_ref"], "true")
             (source / "src/Main.kt").write_text('fun main() = println("changed")\n', encoding="utf-8")
             source_only = invoke("b" * 40)
-            self.assertEqual(source_only["fingerprint"], baseline["fingerprint"])
-            self.assertEqual(source_only["restore_keys"], baseline["restore_keys"])
-            self.assertNotEqual(source_only["cache_key"], baseline["cache_key"])
+            # A second target-branch commit with the same dependency files: same dependency key (saved once),
+            # a new output key.
+            self.assertEqual(source_only["fingerprint"], fingerprint)
+            self.assertEqual(source_only["deps_key"], baseline["deps_key"])
+            self.assertEqual(source_only["outputs_restore_keys"], baseline["outputs_restore_keys"])
+            self.assertNotEqual(source_only["outputs_key"], baseline["outputs_key"])
 
-            # Only the develop branch saves; feature branches and tags restore the same develop namespace.
-            feature = invoke("b" * 40, ref="issue-1-feature")
+            # Only a target-branch run saves (step cache_target); other refs restore the same namespace.
+            feature = invoke("b" * 40, target_save_ref="false")
             self.assertEqual(feature["save_ref"], "false")
-            self.assertEqual(feature["restore_keys"], baseline["restore_keys"])
-            self.assertEqual(invoke("b" * 40, ref="develop", is_tag="true")["save_ref"], "false")
+            self.assertEqual(feature["deps_key"], baseline["deps_key"])
+            self.assertEqual(feature["outputs_restore_keys"], baseline["outputs_restore_keys"])
+            self.assertEqual(invoke("b" * 40, lane="lint")["save_ref"], "false")
+            self.assertEqual(invoke("b" * 40, operation="lint")["save_ref"], "false")
+            # The target branch comes from the repository (its default branch), not a fixed name.
+            main = invoke("b" * 40, target="main")
+            self.assertEqual(main["deps_key"], f"repository-gradle-v3-Linux-X64-ExampleOrg-android-application-main-deps-{fingerprint}")
+            self.assertEqual(main["save_ref"], "true")
+            unknown = invoke("b" * 40, target="")
+            self.assertEqual((unknown["enabled"], unknown["save_ref"]), ("false", "false"))
 
             different_repository_values = invoke("b" * 40, repository="ExampleOrg/other-android-application")
-            self.assertNotEqual(
-                different_repository_values["restore_keys"],
-                baseline["restore_keys"],
-            )
+            self.assertNotEqual(different_repository_values["deps_key"], baseline["deps_key"])
 
             for relative, replacement in (
                 ("build.gradle.kts", 'plugins { id("java") }\n'),
@@ -1089,6 +1120,9 @@ class RepositoryWorkflowTests(unittest.TestCase):
                         "AUTH_HOME": str(root),
                         "CACHE_SECRET_SOURCE_TOKEN": secret,
                         "CACHE_SECRET_REGISTRY_READ_TOKEN": "",
+                        "SAVE_DEPS": "true",
+                        "SAVE_OUTPUTS": "true",
+                        "CI_LOG": str(root / "ci.log"),
                         "GITHUB_OUTPUT": str(output),
                     },
                     text=True,
@@ -1103,12 +1137,14 @@ class RepositoryWorkflowTests(unittest.TestCase):
 
         unsafe, unsafe_values, _ = invoke(b"prefix-secret-value-suffix", secret="secret-value")
         self.assertEqual(unsafe.returncode, 0, unsafe.stderr)
-        self.assertEqual(unsafe_values["save_allowed"], "false")
+        self.assertEqual(unsafe_values["deps_save_allowed"], "false")
         self.assertIn("configured credential value", unsafe.stdout)
 
         safe, safe_values, lock_exists = invoke(b"safe-gradle-cache-bytes", secret="secret-value")
         self.assertEqual(safe.returncode, 0, safe.stderr)
-        self.assertEqual(safe_values["save_allowed"], "true")
+        self.assertEqual(safe_values["deps_save_allowed"], "true")
+        # No build-cache-1 entries were produced: the output group has nothing to save.
+        self.assertEqual(safe_values["outputs_save_allowed"], "false")
         self.assertFalse(lock_exists)
 
         # Every cached Gradle path is scanned, the warm-build paths included (AS#1229).
@@ -1119,18 +1155,19 @@ class RepositoryWorkflowTests(unittest.TestCase):
             "caches/9.1.0/kotlin-dsl",
             "wrapper/dists/gradle-9.1-bin/xyz",
         ):
+            group = "outputs" if cached_relative == "caches/build-cache-1" else "deps"
             leaked, leaked_values, _ = invoke(
                 b"prefix-secret-value-suffix", secret="secret-value", cached_relative=cached_relative
             )
             self.assertEqual(leaked.returncode, 0, leaked.stderr)
-            self.assertEqual(leaked_values["save_allowed"], "false", cached_relative)
+            self.assertEqual(leaked_values[f"{group}_save_allowed"], "false", cached_relative)
             clean, clean_values, _ = invoke(b"safe", secret="secret-value", cached_relative=cached_relative)
-            self.assertEqual(clean_values["save_allowed"], "true", cached_relative)
+            self.assertEqual(clean_values[f"{group}_save_allowed"], "true", cached_relative)
 
         split_secret = b"x" * (1024 * 1024 - 4) + b"secr" + b"et-value"
         split, split_values, _ = invoke(split_secret, secret="secret-value")
         self.assertEqual(split.returncode, 0, split.stderr)
-        self.assertEqual(split_values["save_allowed"], "false")
+        self.assertEqual(split_values["deps_save_allowed"], "false")
         self.assertIn("configured credential value", split.stdout)
 
     def test_backup_s3_secret_is_scrubbed_and_secret_artifact_is_quarantined(self) -> None:
