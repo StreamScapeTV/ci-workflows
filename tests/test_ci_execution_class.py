@@ -222,6 +222,23 @@ class RunnerLabelTests(unittest.TestCase):
                     self.assertEqual(execution.runner_label(repository, host_os, options), (label, host_class, "fallback"))
                     self.assertEqual(execution.repository_host_class(repository, host_os), host_class)
 
+    def test_a_route_fallback_label_replaces_the_mapping_when_no_label_applies(self):
+        for options in ("{}", '{"runner_label": "ubuntu-latest"}'):
+            self.assertEqual(execution.runner_label(HOSTED_REPOSITORY, "macos", options, "macos-latest-xl")[:2],
+                             ("macos-latest-xl", "macos-high-capacity"))
+        self.assertEqual(execution.runner_label(HOSTED_REPOSITORY, "macos", '{"runner_label": "macos-latest"}',
+                                                "macos-latest-xl"), ("macos-latest", "macos-hosted", "options"))
+        with self.assertRaises(execution.RunnerLabelError):
+            execution.runner_label(HOSTED_REPOSITORY, "macos", '{"runner_label": "bogus"}', "macos-latest-xl")
+        for bad in ("ubuntu-latest", "bogus"):
+            with self.assertRaises(execution.RunnerLabelError):
+                execution.runner_label(HOSTED_REPOSITORY, "macos", "{}", bad)
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = execution.main(["runner-label", "--repository", HOSTED_REPOSITORY, "--host-os", "macos",
+                                   "--fallback-label", "macos-latest-xl"])
+        self.assertEqual((code, out.getvalue()), (0, "runner_label=macos-latest-xl\nhost_class=macos-high-capacity\n"))
+
     def test_the_command_prints_the_label_or_exits_non_zero(self):
         def run(*extra):
             out, err = io.StringIO(), io.StringIO()

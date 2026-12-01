@@ -83,10 +83,23 @@ class RunnerLabelError(Exception):
     pass
 
 
-def runner_label(repository: str, host_os: str, options_raw: str) -> tuple[str, str, str]:
-    """Return (label, host_class, source); source is "options", "fallback" (absent) or "other-os" (label of the other OS)."""
+def runner_label(repository: str, host_os: str, options_raw: str, fallback_label: str = "") -> tuple[str, str, str]:
+    """Return (label, host_class, source); source is "options", "fallback" (absent) or "other-os" (label of the other OS).
+
+    fallback_label (a route's fixed runner, e.g. the Apple release jobs' macos-latest-xl) replaces the repository mapping
+    wherever the fallback applies (absent label, or a known label of the other OS); it must be a known label of host_os.
+    """
     if host_os not in REPOSITORY_HOST_CLASS:
         raise RunnerLabelError("runner OS must be linux or macos")
+    if fallback_label and (fallback_label not in LABEL_HOST or LABEL_HOST[fallback_label][0] != host_os):
+        raise RunnerLabelError(f"--fallback-label {fallback_label!r} is not a known {host_os} runner label")
+
+    def fallback() -> tuple[str, str]:
+        if fallback_label:
+            return fallback_label, LABEL_HOST[fallback_label][1]
+        host_class = repository_host_class(repository, host_os)
+        return CLASS_LABEL[host_class], host_class
+
     try:
         options = json.loads(options_raw or "{}")
     except json.JSONDecodeError:
@@ -94,16 +107,14 @@ def runner_label(repository: str, host_os: str, options_raw: str) -> tuple[str, 
     if not isinstance(options, dict):
         raise RunnerLabelError("options must be one JSON object")
     if RUNNER_LABEL_OPTION not in options:
-        host_class = repository_host_class(repository, host_os)
-        return CLASS_LABEL[host_class], host_class, "fallback"
+        return (*fallback(), "fallback")
     label = options[RUNNER_LABEL_OPTION]
     if not isinstance(label, str) or label not in LABEL_HOST:
         raise RunnerLabelError(f"options.runner_label {label!r} is not a known runner label "
                                f"(known: {', '.join(LABEL_HOST)})")
     label_os, host_class = LABEL_HOST[label]
     if label_os != host_os:
-        host_class = repository_host_class(repository, host_os)
-        return CLASS_LABEL[host_class], host_class, "other-os"
+        return (*fallback(), "other-os")
     return label, host_class, "options"
 
 
@@ -119,11 +130,12 @@ def main(argv=None) -> int:
     label.add_argument("--repository", required=True)
     label.add_argument("--host-os", required=True)
     label.add_argument("--options", default="{}", help="the request's options JSON object")
+    label.add_argument("--fallback-label", default="", help="the route's fixed runner when the label is absent or of the other OS")
     args = parser.parse_args(argv)
 
     if args.command == "runner-label":
         try:
-            found, host_class, source = runner_label(args.repository, args.host_os, args.options)
+            found, host_class, source = runner_label(args.repository, args.host_os, args.options, args.fallback_label)
         except RunnerLabelError as error:
             print(f"::error title=CI runner label::{error} ({args.repository} {args.host_os})", file=sys.stderr)
             return 1
