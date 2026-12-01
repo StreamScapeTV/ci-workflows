@@ -217,6 +217,8 @@ and `system-images` the repository's `.ci` installs.
   every older entry with the same kind, repository and target-branch prefix and key shape on the same cache
   ref, and the repository's pre-#1219 full Gradle entries
   (`repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-<fingerprint>-<commit>`, restored by no key now).
+  The native Apple binary artifacts are not pruned: their key names no target branch and `apple.yml`'s release
+  saves the same kind; they are keyed by the SwiftPM fingerprint and rarely change.
   It keeps the key just saved and any newer entry of a concurrent run, never touches another repository's,
   kind's or target's entry, and prunes nothing for a kind whose saved key it cannot list. It logs each deleted
   key and size and `GET /actions/cache/usage` before and after. The execute job passes the saved keys as job
@@ -224,7 +226,8 @@ and `system-images` the repository's `.ci` installs.
   qualify, so nothing is pruned. The job checks out only `scripts/ci`, never the source repository; it is the
   only job with `actions: write` (the calling jobs of `ci-gradle.yml`, `ci-xcode.yml`,
   `central-ci-dispatch.yml`, `repository-plan.yml` and `library-package-release.yml` grant it because a
-  called workflow gets at most its caller's permissions). A prune error is a warning and never fails the run.
+  called workflow gets at most its caller's permissions). The job and its prune step are `continue-on-error`: a prune error, checkout failure or runner outage is a
+  warning and never fails the run.
 
 Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-apple, `develop`):
 
@@ -234,7 +237,7 @@ Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-a
 | Gradle dependencies (`...-deps-<fingerprint>`) | 1 per repository and target | 1,288 MB |
 | Gradle build outputs (`...-outputs-<fingerprint>-<commit>`) | 1 per repository and target | 257 MB |
 | Swift compilation (`apple-compilation-v1-...`) | 1 per repository and target | 424 MB |
-| Apple binary artifacts (`apple-binary-artifacts-v1-...`) | 1 per repository and machine | 188 MB |
+| Apple binary artifacts (`apple-binary-artifacts-v1-...`, not pruned) | 1 per SwiftPM fingerprint and machine | 188 MB |
 | Tailscale (not pruned here) | 1 | 68 MB |
 | Pre-#1219 Gradle full caches | 0 (deleted) | 0 |
 | **Total** | | **about 4.7 GB of 10 GB** |

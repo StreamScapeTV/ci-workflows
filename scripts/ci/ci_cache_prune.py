@@ -10,7 +10,9 @@ branch: the entry just saved (and any entry saved after it by a concurrent run).
   which no restore key matches any more.
 
 It never deletes an entry of another repository, kind or target branch, never the key just saved, never an
-entry of another cache ref, and nothing of a kind whose saved key it cannot find on that ref.
+entry of another cache ref, and nothing of a kind whose saved key it cannot find on that ref. The native Apple
+binary artifacts (apple-binary-artifacts-v1-...) are never pruned: their key names no target branch and the
+release workflow apple.yml saves the same kind, so a target-branch prune could delete the release's entry.
 Input (environment): GITHUB_TOKEN, CACHE_REPOSITORY (<owner>/<name> that owns the caches), CACHE_REF (the
 cache ref, refs/heads/main), SOURCE_REPOSITORY, TARGET_BRANCH, SAVED_KEYS (space-separated keys).
 """
@@ -18,7 +20,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-import hashlib
 import json
 import os
 import re
@@ -30,7 +31,6 @@ import urllib.request
 
 HEX32 = "[0-9a-f]{32}"
 HEX40 = "[0-9a-f]{40}"
-HEX64 = "[0-9a-f]{64}"
 PART = "[A-Za-z0-9_]+"  # runner OS, architecture or machine: one dash-free token
 OLD_GRADLE_TAIL = f"{HEX32}-{HEX40}"
 PER_PAGE = 100
@@ -59,14 +59,12 @@ def slug(value: str) -> str:
 def kinds(source_repository: str, target_branch: str) -> list[Kind]:
     repository = re.escape(slug(source_repository))
     target = re.escape(slug(target_branch))
-    repository_hash = hashlib.sha256(source_repository.encode()).hexdigest()[:16]
-    platform = f"(?P<platform>{PART}-{PART})"
+    platform = f"(?P<platform>{PART}-{PART})"  # runner OS and architecture
     return [
         Kind("gradle-deps", f"repository-gradle-v3-{platform}-{repository}-{target}-deps-", HEX32),
         Kind("gradle-outputs", f"repository-gradle-v3-{platform}-{repository}-{target}-outputs-", f"{HEX32}-{HEX40}"),
         Kind("android-sdk", f"repository-android-sdk-v1-{platform}-{repository}-{target}-", HEX32),
         Kind("apple-compilation", f"apple-compilation-v1-{platform}-{repository}-{target}-", HEX40),
-        Kind("apple-binary-artifacts", f"apple-binary-artifacts-v1-{repository_hash}-(?P<platform>{PART})-", HEX64),
     ]
 
 

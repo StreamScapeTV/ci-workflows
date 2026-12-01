@@ -1865,13 +1865,13 @@ jobs:
 
       # The keys this target-branch run saved (ci-workflows #1235), for the prune_cache job: a save step that
       # ran and succeeded contributes its key. A feature branch, a tag or a pull request saves nothing, so the
-      # list stays empty and prune_cache does not run.
+      # list stays empty and prune_cache does not run. The native Apple binary artifacts are not pruned: their
+      # key names no target branch and apple.yml's release saves the same kind (one entry per SwiftPM fingerprint).
       - name: Collect saved CI cache keys
         id: saved_cache_keys
         if: ${{ always() && steps.cache_target.outputs.save_ref == 'true' }}
         shell: bash
         env:
-          APPLE_BINARY_KEY: ${{ steps.apple_binary_cache_save.outcome == 'success' && steps.apple_default_cache.outputs.key || '' }}
           APPLE_COMPILATION_KEY: ${{ steps.apple_compilation_cache_save.outcome == 'success' && steps.apple_compilation_cache.outputs.cache_key || '' }}
           GRADLE_DEPS_KEY: ${{ steps.gradle_deps_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.deps_key || '' }}
           GRADLE_OUTPUTS_KEY: ${{ steps.gradle_outputs_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.outputs_key || '' }}
@@ -1879,7 +1879,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           keys=""
-          for key in "${APPLE_BINARY_KEY}" "${APPLE_COMPILATION_KEY}" "${GRADLE_DEPS_KEY}" "${GRADLE_OUTPUTS_KEY}" "${ANDROID_SDK_KEY}"; do
+          for key in "${APPLE_COMPILATION_KEY}" "${GRADLE_DEPS_KEY}" "${GRADLE_OUTPUTS_KEY}" "${ANDROID_SDK_KEY}"; do
             if [[ "${key}" =~ ^[A-Za-z0-9._-]+$ ]]; then
               keys="${keys:+${keys} }${key}"
             fi
@@ -2637,10 +2637,12 @@ jobs:
   # newer one of a concurrent run). It deletes the older entries of the same kind, repository and target branch
   # and the repository's pre-#1219 full Gradle entries, logs each deleted key and size and the cache usage
   # before and after. It checks out only the Central helper scripts, never the source repository, and is the
-  # only job with actions: write. A prune failure is a warning; it never fails the CI run.
+  # only job with actions: write. A prune failure (even a checkout failure or runner outage of this job) is a
+  # warning; it never fails the CI run.
   prune_cache:
     name: Prune superseded CI caches
     needs: execute
+    continue-on-error: true
     if: ${{ needs.execute.result == 'success' && needs.execute.outputs.saved_cache_keys != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

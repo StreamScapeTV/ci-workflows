@@ -77,7 +77,6 @@ class PrefixRuleTests(unittest.TestCase):
             match = prune.classify(key, ANDROID, "develop")
             self.assertEqual((match.kind.name, match.prefix), (kind, prefix), key)
         self.assertEqual(prune.classify(f"{SWIFT}{SHA1}", APPLE, "develop").kind.name, "apple-compilation")
-        self.assertEqual(prune.classify(f"{BINARY}{'c' * 64}", APPLE, "develop").kind.name, "apple-binary-artifacts")
 
     def test_another_repository_target_or_shape_is_not_a_known_kind(self):
         for key in (f"{GRADLE}deps-{FP1}", f"{SDK}{FP1}"):
@@ -85,7 +84,8 @@ class PrefixRuleTests(unittest.TestCase):
             self.assertIsNone(prune.classify(key, ANDROID, "main"), key)
         self.assertIsNone(prune.classify(f"{GRADLE}{FP1}-{SHA1}", ANDROID, "develop"))  # old format is never "saved"
         self.assertIsNone(prune.classify(f"{GRADLE}deps-{FP1}x", ANDROID, "develop"))
-        self.assertIsNone(prune.classify(f"{BINARY}{'c' * 64}", ANDROID, "develop"))
+        # Apple binary artifacts name no target branch and apple.yml's release saves them too: never pruned
+        self.assertIsNone(prune.classify(f"{BINARY}{'c' * 64}", APPLE, "develop"))
 
     def test_target_branch_with_a_slash_uses_the_key_slug(self):
         key = f"repository-gradle-v3-Linux-X64-StreamScapeTV-example-android-release-1-deps-{FP1}"
@@ -154,16 +154,14 @@ class PruneTests(unittest.TestCase):
         self.assertEqual(sorted(api.deleted), [1, 3])
         self.assertIn(f"{GRADLE}outputs-{FP1}-{SHA1}", api.keys())
 
-    def test_apple_binary_artifacts_keep_other_machines_and_repositories(self):
-        other = f"apple-binary-artifacts-v1-{hashlib.sha256(b'StreamScapeTV/other').hexdigest()[:16]}-arm64-"
+    def test_apple_binary_artifacts_are_never_pruned(self):
         api = FakeApi([
-            (f"{BINARY}{'c' * 64}", "01", 1),
+            (f"{BINARY}{'c' * 64}", "01", 1),  # e.g. saved by the release workflow
             (f"{BINARY}{'d' * 64}", "02", 1),
-            (f"{BINARY.replace('-arm64-', '-x86_64-')}{'c' * 64}", "01", 1),
-            (f"{other}{'c' * 64}", "01", 1),
         ])
-        run(api, APPLE, [f"{BINARY}{'d' * 64}"])
-        self.assertEqual(api.deleted, [1])
+        output = run(api, APPLE, [f"{BINARY}{'d' * 64}"])
+        self.assertEqual(api.deleted, [])
+        self.assertIn("not a known cache kind", output)
 
     def test_listing_follows_every_page(self):
         entries = [(f"{SWIFT}{index:040x}", "01", 1) for index in range(1, 6)] + [(f"{SWIFT}{SHA3}", "02", 1)]
@@ -204,6 +202,8 @@ class PruneWorkflowTests(unittest.TestCase):
             if name != "prune_cache":
                 self.assertNotIn("permissions", job, name)
         self.assertEqual(self.job["runs-on"], "ubuntu-latest")
+        # a checkout failure or runner outage of this job never fails the CI run
+        self.assertIs(self.job["continue-on-error"], True)
 
     def test_prune_job_never_checks_out_or_runs_the_source_repository(self):
         steps = self.job["steps"]
@@ -237,7 +237,6 @@ class PruneWorkflowTests(unittest.TestCase):
         self.assertEqual(collect["id"], "saved_cache_keys")
         self.assertEqual(collect["if"], "${{ always() && steps.cache_target.outputs.save_ref == 'true' }}")
         saves = {
-            "Save native Apple binary artifacts": ("apple_binary_cache_save", "steps.apple_default_cache.outputs.key"),
             "Save Swift compilation cache": ("apple_compilation_cache_save", "steps.apple_compilation_cache.outputs.cache_key"),
             "Save Gradle dependency cache": ("gradle_deps_cache_save", "steps.gradle_cache_identity.outputs.deps_key"),
             "Save Gradle build-output cache": ("gradle_outputs_cache_save", "steps.gradle_cache_identity.outputs.outputs_key"),
@@ -249,6 +248,8 @@ class PruneWorkflowTests(unittest.TestCase):
             self.assertEqual(step["id"], step_id)
             self.assertEqual(step["uses"], "actions/cache/save@v4")
             self.assertIn(f"${{{{ steps.{step_id}.outcome == 'success' && {key} || '' }}}}", env_values)
+        self.assertNotIn("APPLE_BINARY_KEY", collect["env"])
+        self.assertNotIn("apple_default_cache", collect["run"] + str(collect["env"]))
         names = list(self.steps)
         self.assertGreater(names.index("Collect saved CI cache keys"), max(names.index(name) for name in saves))
 
