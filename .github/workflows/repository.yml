@@ -245,6 +245,9 @@ jobs:
     needs: resolve_host
     runs-on: ${{ fromJSON(needs.resolve_host.outputs.runs_on) }}
     timeout-minutes: 300
+    outputs:
+      saved_cache_keys: ${{ steps.saved_cache_keys.outputs.keys }}
+      cache_target_branch: ${{ steps.cache_target.outputs.target_branch }}
     steps:
       - name: Assert reviewed Linux high-capacity runner
         if: ${{ needs.resolve_host.outputs.host_class == 'linux-high-capacity' }}
@@ -1647,6 +1650,7 @@ jobs:
       # github.ref says nothing about the source branch, and a feature branch restores the target-branch cache,
       # never replaces it. Dependency cache: saved only when its fingerprint key does not exist yet.
       - name: Save native Apple binary artifacts
+        id: apple_binary_cache_save
         if: >-
           ${{ steps.apple_default_cache.outputs.enabled == 'true'
               && steps.apple_default_cache_restore.outputs.cache-hit != 'true'
@@ -1692,6 +1696,7 @@ jobs:
           printf 'save_allowed=%s\n' "${allowed}" >> "${GITHUB_OUTPUT}"
 
       - name: Save Swift compilation cache
+        id: apple_compilation_cache_save
         if: ${{ always() && steps.apple_compilation_cache_size.outputs.save_allowed == 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -1821,6 +1826,7 @@ jobs:
           PY_GRADLE_CACHE_SAVE
 
       - name: Save Gradle dependency cache
+        id: gradle_deps_cache_save
         if: ${{ always() && steps.gradle_cache_save_prepare.outputs.deps_save_allowed == 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -1833,6 +1839,7 @@ jobs:
           key: ${{ steps.gradle_cache_identity.outputs.deps_key }}
 
       - name: Save Gradle build-output cache
+        id: gradle_outputs_cache_save
         if: ${{ always() && steps.gradle_cache_save_prepare.outputs.outputs_save_allowed == 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -1841,6 +1848,7 @@ jobs:
           key: ${{ steps.gradle_cache_identity.outputs.outputs_key }}
 
       - name: Save Android SDK packages
+        id: android_sdk_cache_save
         if: >-
           ${{ always()
               && steps.android_sdk_cache_identity.outcome == 'success'
@@ -1854,6 +1862,30 @@ jobs:
             ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/emulator
             ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/system-images
           key: ${{ steps.android_sdk_cache_identity.outputs.cache_key }}
+
+      # The keys this target-branch run saved (ci-workflows #1235), for the prune_cache job: a save step that
+      # ran and succeeded contributes its key. A feature branch, a tag or a pull request saves nothing, so the
+      # list stays empty and prune_cache does not run. The native Apple binary artifacts are not pruned: their
+      # key names no target branch and apple.yml's release saves the same kind (one entry per SwiftPM fingerprint).
+      - name: Collect saved CI cache keys
+        id: saved_cache_keys
+        if: ${{ always() && steps.cache_target.outputs.save_ref == 'true' }}
+        shell: bash
+        env:
+          APPLE_COMPILATION_KEY: ${{ steps.apple_compilation_cache_save.outcome == 'success' && steps.apple_compilation_cache.outputs.cache_key || '' }}
+          GRADLE_DEPS_KEY: ${{ steps.gradle_deps_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.deps_key || '' }}
+          GRADLE_OUTPUTS_KEY: ${{ steps.gradle_outputs_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.outputs_key || '' }}
+          ANDROID_SDK_KEY: ${{ steps.android_sdk_cache_save.outcome == 'success' && steps.android_sdk_cache_identity.outputs.cache_key || '' }}
+        run: |
+          set -Eeuo pipefail
+          keys=""
+          for key in "${APPLE_COMPILATION_KEY}" "${GRADLE_DEPS_KEY}" "${GRADLE_OUTPUTS_KEY}" "${ANDROID_SDK_KEY}"; do
+            if [[ "${key}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              keys="${keys:+${keys} }${key}"
+            fi
+          done
+          echo "saved CI cache keys: ${keys:-none}"
+          printf 'keys=%s\n' "${keys}" >> "${GITHUB_OUTPUT}"
 
       - name: Reconcile bounded Central timeline after early exit
         if: ${{ always() }}
@@ -2597,3 +2629,46 @@ jobs:
               exit 1
             fi
           done
+
+  # Cache pruning (ci-workflows #1235, owner decision 705): GitHub evicts the least recently used entries once
+  # the repository's caches pass 10 GB, so per-commit saves (Gradle outputs, Swift compilation) would in time
+  # push the stable dependency and SDK caches out. After a successful target-branch run that saved a cache,
+  # this job keeps one entry per cache kind, source repository and target branch: the one just saved (or a
+  # newer one of a concurrent run). It deletes the older entries of the same kind, repository and target branch
+  # and the repository's pre-#1219 full Gradle entries, logs each deleted key and size and the cache usage
+  # before and after. It checks out only the Central helper scripts, never the source repository, and is the
+  # only job with actions: write. A prune failure (even a checkout failure or runner outage of this job) is a
+  # warning; it never fails the CI run.
+  prune_cache:
+    name: Prune superseded CI caches
+    needs: execute
+    continue-on-error: true
+    if: ${{ needs.execute.result == 'success' && needs.execute.outputs.saved_cache_keys != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Delete superseded entries of the saved cache kinds
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_REPOSITORY: ${{ github.repository }}
+          CACHE_REF: ${{ github.ref }}
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          TARGET_BRANCH: ${{ needs.execute.outputs.cache_target_branch }}
+          SAVED_KEYS: ${{ needs.execute.outputs.saved_cache_keys }}
+        run: python3 central-ci/scripts/ci/ci_cache_prune.py
