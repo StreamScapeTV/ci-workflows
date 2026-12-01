@@ -71,6 +71,31 @@ runner is deployed and the label becomes required (TODO #1226). `ci_validate_inp
 options the stages see. Node and Python pass the plan job's label to `ci-<ecosystem>-stage.yml` and
 `ci-oci-release-stage.yml` as `runner_label`.
 
+The release routes take the label too (ci-workflows #1240): `android.yml` (the Play `ci` job, Linux), `apple.yml` (the
+TestFlight `execute` job, macOS), `apple-swiftpm.yml` and `apple-binary.yml` (macOS) each declare `request_options` and
+have a hosted `resolve_host` job that runs `ci_execution_class.py runner-label` for the route's OS, as `repository.yml`
+does; the release job runs on its `runs_on` output. `central-ci-dispatch.yml` passes `inputs.options` to `apple.yml` and
+`android.yml`, and `library-package-release.yml` passes its `request_options` to `apple-swiftpm.yml`. The rules are the
+same: an unknown label fails, and an absent label or a known label of the other OS takes the route's default until the label becomes required (TODO #1238): `ubuntu-latest` for Play, and `macos-latest-xl` for the
+Apple release jobs (`apple.yml`, `apple-swiftpm.yml`, `apple-binary.yml`), the owner's self-hosted Mac, passed as
+`runner-label --fallback-label macos-latest-xl` (owner instruction, #1240), so an Apple release never falls back to a
+GitHub-hosted macOS runner. A label Agent State sends is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
+attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
+
+**Apple TestFlight and the Media package** (ci-workflows #1227). iptv-apple has resolved the Streamscape Media package
+remotely since 18 Sep 2026 (`.github/dependencies/streamscape-media.json`, policy `.github/scripts/streamscape_media_dependency.py`,
+`scripts/ci/run-apple-testflight.sh`) and ships no `scripts/bootstrap-streamscape-media-binary.sh`. `apple.yml` therefore
+runs the step "Materialize fixed Streamscape Media Apple dependency" only for a source that still has that helper
+(`hashFiles(...) != ''`); a TestFlight run no longer forces it or fails for a missing helper. The remote package needs the
+private network (the existing "Connect to private Git service" step) and credentials in the native `~/.netrc`, which Xcode
+and SwiftPM read: the step "Prepare private package credentials for native Xcode package resolution" (the only one that holds the secrets in
+its environment) writes the job's GitHub App source token (github.com) and the fixed registry read credential
+(git.faruqi.dev) to the isolated `central-registry-auth` netrc, "Expose private package credentials to native Xcode
+package resolution" links it with `repository_macos_netrc.py install`, and "Clean TestFlight credential and release
+state" removes it (`always()`; the directory is removed even when the helper fails, then the job exits with the helper's
+status), as `repository.yml` does for every macOS child. Both credential steps run only when the source has no bootstrap
+helper, so an older tag that still ships it keeps the helper step and never gets both.
+
 The Xcode `plan` job resolves the **Central execution class** from the repository being built
 (`scripts/ci/ci_execution_class.py`, a reviewed allow-list) and passes it as `execution_class` to
 `ci-xcode-stage.yml` and `ci-xcode-release-stage.yml`, which map it to fixed `runs-on` labels:

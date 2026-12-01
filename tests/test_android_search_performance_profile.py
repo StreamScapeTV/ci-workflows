@@ -20,7 +20,7 @@ class AndroidRetainedReleaseContractTests(unittest.TestCase):
         jobs = self.workflow["jobs"]
         self.assertEqual(
             set(jobs),
-            {"physical_performance", "ci"},
+            {"physical_performance", "resolve_host", "ci"},
         )
         self.assertEqual(jobs["ci"]["if"], "${{ inputs.test_profile == 'play' }}")
         for retired in (

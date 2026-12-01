@@ -4,6 +4,11 @@ name: Apple TestFlight
 "on":
   workflow_call:
     inputs:
+      request_options:
+        description: The broker request's options JSON; only options.runner_label is read here (ci-workflows #1240)
+        type: string
+        required: false
+        default: "{}"
       request_id:
         description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
         type: string
@@ -79,6 +84,42 @@ permissions:
   contents: read
 
 jobs:
+  # Runner of the job below (ci-workflows #1240, as repository.yml and maven.yml): options.runner_label of the request,
+  # which the agent runner reads from Agent State and sends; an unknown label fails the run, a known label of the other
+  # OS and an absent label use the Apple release default macos-latest-xl, the owner's self-hosted Mac (never a hosted
+  # runner).
+  # No workflow calls Agent State. TODO(#1238): make the label required and drop the fallback.
+  resolve_host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      runs_on: ${{ steps.host.outputs.runs_on }}
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Resolve runner label
+        id: host
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
+          REQUEST_OPTIONS: ${{ inputs.request_options }}
+        run: |
+          set -Eeuo pipefail
+          resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
+            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}" \
+            --fallback-label macos-latest-xl)"
+          echo "${resolved}"
+          printf 'runs_on=["%s"]\n' "$(sed -n 's/^runner_label=//p' <<<"${resolved}")" >> "${GITHUB_OUTPUT}"
+
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -115,9 +156,9 @@ jobs:
           ' "${matrix}" >> "${GITHUB_OUTPUT}"
 
   execute:
-    needs: plan
+    needs: [plan, resolve_host]
     name: ${{ matrix.lane }}
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(needs.resolve_host.outputs.runs_on) }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -211,9 +252,11 @@ jobs:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
 
+      # A product that resolves the Media package remotely (iptv-apple since 2.1.7, 18 Sep 2026) ships no bootstrap helper;
+      # only a source that still has one is materialized this way (ci-workflows #1227).
       - name: Materialize fixed Streamscape Media Apple dependency
         if: >-
-          ${{ (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && (inputs.test_profile == 'testflight' || hashFiles('scripts/bootstrap-streamscape-media-binary.sh') != '') }}
+          ${{ (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') != '' }}
         shell: bash
         env:
           CI_APPLE_BINARY_PACKAGE_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
@@ -232,16 +275,49 @@ jobs:
           }
 
           helper="scripts/bootstrap-streamscape-media-binary.sh"
-          test -f "${helper}" || {
-            printf 'Missing required Apple bootstrap helper: %s\n' "${helper}" >&2
-            exit 1
-          }
 
           printf '\n===== prepare-media =====\n' >> "${CI_LOG}"
           if ! bash "${helper}" >> "${CI_LOG}" 2>&1; then
             echo 'prepare-media failed; inspect the private CI log.' >&2
             exit 1
           fi
+
+      # The remote Media package: Xcode and SwiftPM clone it from the private GitHub repository and download its binary
+      # artifacts from the private Forgejo generic registry (git.faruqi.dev, over the private network connected above).
+      # Both read the native ~/.netrc, so the job's credentials are exposed there for the build and removed in the
+      # cleanup step (the same isolated netrc as repository.yml; see docs/self-hosted-runners.md). Two steps, as in
+      # repository.yml: only the first holds the secrets in its environment, the second runs the helper without them.
+      # Both run only for a source WITHOUT the retired bootstrap helper (the same hashFiles condition, inverted): an old
+      # tag that still ships the helper keeps its materialization above and never gets both.
+      - name: Prepare private package credentials for native Xcode package resolution
+        if: >-
+          ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
+        shell: bash
+        env:
+          GITHUB_SOURCE_TOKEN: ${{ steps.source.outputs.token || github.token }}
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        run: |
+          set -Eeuo pipefail
+          test -n "${GITHUB_SOURCE_TOKEN}" && test -n "${REGISTRY_USERNAME}" && test -n "${REGISTRY_READ_TOKEN}" || {
+            echo "TestFlight package resolution is missing the source token or the fixed registry read credential" >&2
+            exit 1
+          }
+          auth_root="${RUNNER_TEMP}/central-registry-auth"
+          rm -rf -- "${auth_root}"
+          mkdir -p "${auth_root}/home"
+          chmod 700 "${auth_root}" "${auth_root}/home"
+          {
+            printf 'machine github.com\n  login x-access-token\n  password %s\n' "${GITHUB_SOURCE_TOKEN}"
+            printf 'machine git.faruqi.dev\n  login %s\n  password %s\n' "${REGISTRY_USERNAME}" "${REGISTRY_READ_TOKEN}"
+          } > "${auth_root}/home/.netrc"
+          chmod 600 "${auth_root}/home/.netrc"
+
+      - name: Expose private package credentials to native Xcode package resolution
+        if: >-
+          ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
+        shell: bash
+        run: python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" install
 
       - name: Prepare ephemeral Apple Distribution signing identity
         if: ${{ inputs.test_profile == 'testflight' }}
@@ -532,6 +608,13 @@ jobs:
           release_root="${RUNNER_TEMP}/central-apple-testflight"
           rm -rf -- "${release_root}"
           test ! -e "${release_root}"
+          auth_root="${RUNNER_TEMP}/central-registry-auth"
+          native_netrc_cleanup_status=0
+          if test -f "${auth_root}/native-netrc.json"; then
+            python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" cleanup || native_netrc_cleanup_status=$?
+          fi
+          rm -rf -- "${auth_root}"
+          exit "${native_netrc_cleanup_status}"
 
       - name: Restore and delete ephemeral Apple Distribution signing identity
         if: ${{ always() && inputs.test_profile == 'testflight' }}

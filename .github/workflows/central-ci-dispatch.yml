@@ -629,6 +629,7 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/apple.yml
     with:
+      request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
@@ -685,6 +686,7 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/android.yml
     with:
+      request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}

@@ -12,7 +12,7 @@ class AndroidScreenshotRetirementTests(unittest.TestCase):
         self.dispatch = yaml.safe_load((ROOT / '.github/workflows/central-ci-dispatch.yml').read_text())
 
     def test_legacy_capture_jobs_are_retired(self):
-        self.assertEqual(set(self.workflow['jobs']), {'physical_performance', 'ci'})
+        self.assertEqual(set(self.workflow['jobs']), {'physical_performance', 'resolve_host', 'ci'})
         self.assertNotIn('screenshot-review', str(self.workflow['jobs']))
 
     def test_retained_device_and_publication_authority(self):
