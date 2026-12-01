@@ -346,9 +346,6 @@ class WarmupWorkflowTests(unittest.TestCase):
         self.assertIn("f\"{source_repository.replace('/', '-')}-develop-\"", repository)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class LintLaneWithoutLintScriptTests(unittest.TestCase):
     """ci-workflows #1234: an older source without .ci/lint.sh leaves the lint job nothing to run; it ends green."""
@@ -365,7 +362,7 @@ class LintLaneWithoutLintScriptTests(unittest.TestCase):
         execute = next(s for s in workflow["jobs"]["execute"]["steps"] if 'STAGE_LADDER="${STAGE_LADDER:-${OPERATION}=${ENTRYPOINT}}"' in s.get("run", ""))
         script = execute["run"]
         fallback = script.index('STAGE_LADDER="${STAGE_LADDER:-${OPERATION}=${ENTRYPOINT}}"')
-        none = script.index('if test "${STAGE_LADDER}" = none; then STAGE_LADDER=""')
+        none = script.index('if test "${STAGE_LADDER}" = none; then STAGE_LADDER=""; no_lint_stage=true; fi')
         self.assertLess(fallback, none, "none is cleared after the fallback, so the requested entrypoint never runs in the lint job")
         # the loop over an empty ladder runs nothing and the subshell exits 0
         out = subprocess.run(["bash", "-c", 'OPERATION=test ENTRYPOINT=.ci/test.sh STAGE_LADDER=none\n'
@@ -373,3 +370,7 @@ class LintLaneWithoutLintScriptTests(unittest.TestCase):
                               'if test "${STAGE_LADDER}" = none; then STAGE_LADDER=""; printf "## no lint stage\\n"; fi\n'
                               'for e in ${STAGE_LADDER}; do echo "ran $e"; done; echo done'], text=True, capture_output=True, check=True)
         self.assertEqual(out.stdout, "## no lint stage\ndone\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

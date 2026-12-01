@@ -1448,10 +1448,12 @@ jobs:
           stage_results="${RUNNER_TEMP}/central-stage-results.txt"
           : > "${stage_results}"
           STAGE_LADDER="${STAGE_LADDER:-${OPERATION}=${ENTRYPOINT}}"
-          if test "${STAGE_LADDER}" = none; then STAGE_LADDER=""; printf '## no lint stage in this source (.ci/lint.sh is not tracked)\n'; fi
+          no_lint_stage=false
+          if test "${STAGE_LADDER}" = none; then STAGE_LADDER=""; no_lint_stage=true; fi
           set +e
           (
             cd source
+            if test "${no_lint_stage}" = true; then printf '## no lint stage in this source (.ci/lint.sh is not tracked)\n'; fi
             for stage_entry in ${STAGE_LADDER}; do
               stage="${stage_entry%%=*}"
               ENTRYPOINT="${stage_entry#*=}"
