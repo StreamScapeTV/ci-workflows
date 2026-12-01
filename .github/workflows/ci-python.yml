@@ -90,22 +90,19 @@ jobs:
             printf 'job_stages=%s\n' "$(jq -c 'map(select(. != "release"))' <<<"$(jq -c '.stages' <<<"${result}")")"
           } >> "${GITHUB_OUTPUT}"
 
-      # The runs-on label of the stage and release jobs: the Linux runner label the owner set for the project in
-      # Agent State, read through the Agent State mirror (get_ci_runner_label, ci-workflows #1226). A refusal fails the run with its code
-      # (runner_not_configured, repository_not_found, ...); never a guessed label.
+      # The runs-on label of the stage and release jobs (ci-workflows #1226): options.runner_label, which the agent
+      # runner reads from Agent State (get_ci_runner_label) and sends; an unknown label fails the run. No workflow calls
+      # Agent State. TODO(#1226): while the label is absent, the pre-#1226 default (ubuntu-latest) applies.
       - name: Resolve runner label
         id: runner
         shell: bash
         env:
           REPOSITORY: ${{ inputs.repository }}
-          MIRROR_URL: ${{ vars.MIRROR_URL }}
-          MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          OPTIONS: ${{ inputs.options }}
         run: |
           set -Eeuo pipefail
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
-            --repository "${REPOSITORY}" --host-os linux)"
+            --repository "${REPOSITORY}" --host-os linux --options "${OPTIONS}")"
           echo "${resolved}"
           grep '^runner_label=' <<<"${resolved}" >> "${GITHUB_OUTPUT}"
 

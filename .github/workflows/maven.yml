@@ -3,6 +3,11 @@ name: Maven publication
 "on":
   workflow_call:
     inputs:
+      request_options:
+        description: The broker request's options JSON; only options.runner_label is read here (ci-workflows #1226)
+        type: string
+        required: false
+        default: "{}"
       parent:
         description: Calling aggregate (library-package) or empty for a direct request; selects the macOS host of the aggregate
         type: string
@@ -64,12 +69,6 @@ name: Maven publication
         required: false
       MAVEN_READ_TOKEN:
         required: false
-      MIRROR_API_KEY:
-        required: false
-      CF_ACCESS_CLIENT_ID:
-        required: false
-      CF_ACCESS_CLIENT_SECRET:
-        required: false
     outputs:
       source_sha:
         description: Exact source SHA observed by Central
@@ -107,17 +106,14 @@ jobs:
             scripts/ci
 
       # Host class: the library-package aggregate publishes on macOS, a direct request on Linux (as before 20 Nov).
-      # The aggregate's macOS host is the runner label the owner set in Agent State through the
-      # Agent State mirror (get_ci_runner_label, ci-workflows #1226); a refusal fails the run with its code, never a
-      # guessed label.
+      # The aggregate's macOS host is options.runner_label of the request (ci-workflows #1226), which the agent runner
+      # reads from Agent State and sends; an unknown label fails the run. TODO(#1226): while the label is absent, the
+      # pre-#1226 mapping (ci_execution_class.py) applies.
       - name: Resolve Maven publication host
         id: host
         shell: bash
         env:
-          MIRROR_URL: ${{ vars.MIRROR_URL }}
-          MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          REQUEST_OPTIONS: ${{ inputs.request_options }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
@@ -150,7 +146,7 @@ jobs:
                 exit 2
               }
               resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
-                --repository "${SOURCE_REPOSITORY}" --host-os macos)"
+                --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}")"
               echo "${resolved}"
               emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")"
               ;;

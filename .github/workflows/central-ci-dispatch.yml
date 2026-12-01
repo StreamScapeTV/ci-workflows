@@ -537,6 +537,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository-plan.yml
     with:
+      request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
@@ -571,9 +572,6 @@ jobs:
       APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
       APPLE_DEVELOPMENT_P12_BASE64: ${{ needs.request.outputs.test_profile == 'device-test' && secrets.APPLE_DEVELOPMENT_P12_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_PASSWORD: ${{ needs.request.outputs.test_profile == 'device-test' && secrets.APPLE_DEVELOPMENT_P12_PASSWORD || '' }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
 
   repository_release:
     needs: request
@@ -589,6 +587,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository-plan.yml
     with:
+      request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
@@ -620,9 +619,6 @@ jobs:
       APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
       APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
       APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
 
   apple_release:
     needs: request
@@ -655,6 +651,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/library-package-release.yml
     with:
+      request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
@@ -678,9 +675,6 @@ jobs:
       MAVEN_PUBLISH_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
       MAVEN_PUBLISH_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN }}
       MAVEN_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
 
   android_release:
     needs: request

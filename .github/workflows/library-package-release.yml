@@ -3,6 +3,11 @@ name: Library/package release transaction
 "on":
   workflow_call:
     inputs:
+      request_options:
+        description: The broker request's options JSON; only options.runner_label is read here (ci-workflows #1226)
+        type: string
+        required: false
+        default: "{}"
       request_id:
         description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
         type: string
@@ -53,12 +58,6 @@ name: Library/package release transaction
       MAVEN_PUBLISH_TOKEN:
         required: false
       MAVEN_READ_TOKEN:
-        required: false
-      MIRROR_API_KEY:
-        required: false
-      CF_ACCESS_CLIENT_ID:
-        required: false
-      CF_ACCESS_CLIENT_SECRET:
         required: false
 
 permissions:
@@ -173,6 +172,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
@@ -197,9 +197,6 @@ jobs:
       TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
       REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
       REGISTRY_READ_TOKEN: ${{ secrets.REGISTRY_READ_TOKEN }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
 
   release_prepare:
     needs: [plan, readiness]
@@ -211,6 +208,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
@@ -234,9 +232,6 @@ jobs:
       TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
       REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
       REGISTRY_READ_TOKEN: ${{ secrets.REGISTRY_READ_TOKEN }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
 
   apple_swiftpm:
     needs: [plan, release_prepare]
@@ -265,6 +260,7 @@ jobs:
     needs: [plan, apple_swiftpm]
     uses: ./.github/workflows/maven.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
@@ -286,6 +282,3 @@ jobs:
       MAVEN_PUBLISH_USERNAME: ${{ secrets.MAVEN_PUBLISH_USERNAME }}
       MAVEN_PUBLISH_TOKEN: ${{ secrets.MAVEN_PUBLISH_TOKEN }}
       MAVEN_READ_TOKEN: ${{ secrets.MAVEN_READ_TOKEN }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}

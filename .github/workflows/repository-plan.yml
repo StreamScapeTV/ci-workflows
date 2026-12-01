@@ -8,6 +8,11 @@ name: Repository-owned CI execution plan
 "on":
   workflow_call:
     inputs:
+      request_options:
+        description: The broker request's options JSON; only options.runner_label is read here (ci-workflows #1226)
+        type: string
+        required: false
+        default: "{}"
       request_id:
         description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
         type: string
@@ -110,12 +115,6 @@ name: Repository-owned CI execution plan
       BACKUP_S3_ACCESS_KEY_ID:
         required: false
       BACKUP_S3_SECRET_ACCESS_KEY:
-        required: false
-      MIRROR_API_KEY:
-        required: false
-      CF_ACCESS_CLIENT_ID:
-        required: false
-      CF_ACCESS_CLIENT_SECRET:
         required: false
 
 permissions:
@@ -249,6 +248,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: ${{ inputs.source_is_tag }}
@@ -296,6 +296,3 @@ jobs:
       APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ matrix.host_os == 'macos' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_BASE64: ${{ inputs.operation == 'device-test' && matrix.host_os == 'macos' && secrets.APPLE_DEVELOPMENT_P12_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_PASSWORD: ${{ inputs.operation == 'device-test' && matrix.host_os == 'macos' && secrets.APPLE_DEVELOPMENT_P12_PASSWORD || '' }}
-      MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
-      CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-      CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
