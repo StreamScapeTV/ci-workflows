@@ -157,7 +157,7 @@ reported there and never fails the request); lane `main` runs `build < test < ui
 in one job. A `full` request is one job, `build` then `full`: `.ci/test-full.sh` runs
 the tests and lint itself, so a separate test stage or lint job would repeat them. A
 `lint` request and every non-Linux child run all their stages in one job (lane `all`).
-Only lane `main` (or `all`) saves the develop Gradle cache; the lint job gets no test
+Only lane `main` (or `all`, not for a `lint` request) saves the target-branch Gradle caches; the lint job gets no test
 fixtures.
 Each stage runs its own fixed `.ci` entrypoint with `CI_OPERATION` set to that stage;
 only the requested operation receives the request's semantic inputs. The first red
@@ -184,23 +184,66 @@ jars) and `wrapper/dists`, plus JDK 25 from `actions/setup-java`. A request whos
 stage ladder reaches `ui-test` also restores the Android SDK `cmdline-tools`, `emulator`
 and `system-images` the repository's `.ci` installs.
 
-- **Develop writes, every ref restores.** The native Apple binary-dependency cache follows the same rule: only a
-  `develop` or `main` source saves it (ci-workflows #1234; every dispatch runs on ci-workflows `main`, so
-  the workflow's own ref says nothing about the source).
-- **Develop writes, every ref restores (Gradle).** The key namespace is
-  `repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-`; the exact key adds a
-  fingerprint of the tracked Gradle inputs and the develop commit. Restores fall back
-  to the newest develop cache with the same fingerprint, then to the newest develop
-  cache of the repository. Only a run of the repository's `develop` branch saves
-  (also when a stage failed, so a red develop keeps the cache current); feature
-  branches, tags and lint only restore. Credentials stay outside the cached paths and
-  the save is refused when a cached file holds a configured credential value.
+- **The target branch writes, every ref restores** (ci-workflows #1219, owner decision 131). The cache target
+  branch is the source repository's default branch, read in step `Resolve the cache target branch`: `develop`
+  for iptv-apple and iptv-android, `main` for streamscape-media. Only a non-tag run of that branch saves; feature
+  branches, pull requests, tags, a lint request and the lint lane only restore. Every dispatch runs on
+  ci-workflows `main`, so the workflow's own ref says nothing about the source. An unreadable default branch
+  saves nothing. No cache key carries a date.
+- **Dependency caches** are keyed by a fingerprint of the dependency files alone and saved only when that key
+  does not exist yet: Gradle `repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-<target>-deps-<fingerprint>`
+  (modules, transforms, jars, the Gradle-version directories and `wrapper/dists`; saved by a successful run;
+  restore falls back to the newest dependency cache of the repository), the Android SDK packages (fingerprint of
+  `.ci`) and the native Apple binary artifacts (SwiftPM fingerprint).
+- **Build-output caches** grow with every commit, so they are keyed by the target-branch commit, saved after
+  each successful target-branch run and restored by prefix so the newest entry wins: the Gradle build
+  cache `...-<target>-outputs-<fingerprint>-<commit>` (falls back to the newest entry of the same fingerprint,
+  then of the repository) and, on GitHub-hosted macOS, the Xcode compilation cache
+  `apple-compilation-v1-<OS>-<arch>-<owner>-<repo>-<target>-<commit>`, passed to the repository's `.ci` as
+  `CI_COMPILATION_CACHE_DIR` (not saved above 4 GiB).
+  Credentials stay outside the cached paths and a Gradle save is refused when a
+  cached file holds a configured credential value. The CI log records each restore (hit, matched key) and each
+  save's file count and size (`gradle-cache-save`, `apple-compilation-cache-save`).
 - **Warm-up after a merge.** `gradle-develop-warmup.yml` checks, every 15 minutes, the
   develop head of each repository that has a develop Gradle cache (or the repository a
   manual dispatch names) and requests one hosted `build` of a new develop commit through
-  `ci-gradle.yml` (request id `warmup-<repo>-<sha12>`), which rewrites the develop cache.
+  `ci-gradle.yml` (request id `warmup-<repo>-<sha12>`), which saves that commit's build-output cache.
   Caches belong to the repository whose workflow saves them, so the warm-up runs in
   ci-workflows. A repository's first develop run creates its first develop cache.
+- **One entry per cache kind, repository and target branch** (ci-workflows #1235, owner decision 705). GitHub
+  evicts the least recently used entries once ci-workflows' caches pass 10 GB, so the per-commit build-output
+  saves would in time push the stable dependency and SDK caches out. After a successful run that saved a
+  cache, job `prune_cache` of `repository.yml` (`scripts/ci/ci_cache_prune.py`) deletes, for each saved key,
+  every older entry with the same kind, repository and target-branch prefix and key shape on the same cache
+  ref, and the repository's pre-#1219 full Gradle entries
+  (`repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-<fingerprint>-<commit>`, restored by no key now).
+  The native Apple binary artifacts are not pruned: their key names no target branch and `apple.yml`'s release
+  saves the same kind; they are keyed by the SwiftPM fingerprint and rarely change.
+  It keeps the key just saved and any newer entry of a concurrent run, never touches another repository's,
+  kind's or target's entry, and prunes nothing for a kind whose saved key it cannot list. It logs each deleted
+  key and size and `GET /actions/cache/usage` before and after. The execute job passes the saved keys as job
+  output `saved_cache_keys`; a feature branch, tag, pull request or failed run saves nothing or does not
+  qualify, so nothing is pruned. The job checks out only `scripts/ci`, never the source repository; it is the
+  only job with `actions: write` (the calling jobs of `ci-gradle.yml`, `ci-xcode.yml`,
+  `central-ci-dispatch.yml`, `repository-plan.yml` and `library-package-release.yml` grant it because a
+  called workflow gets at most its caller's permissions). The job and its prune step are `continue-on-error`: a prune error, checkout failure or runner outage is a
+  warning and never fails the run.
+
+Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-apple, `develop`):
+
+| Entry | Kept | Size |
+| --- | --- | --- |
+| Android SDK packages (`repository-android-sdk-v1-...`) | 1 per repository and target | 2,497 MB |
+| Gradle dependencies (`...-deps-<fingerprint>`) | 1 per repository and target | 1,288 MB |
+| Gradle build outputs (`...-outputs-<fingerprint>-<commit>`) | 1 per repository and target | 257 MB |
+| Swift compilation (`apple-compilation-v1-...`) | 1 per repository and target | 424 MB |
+| Apple binary artifacts (`apple-binary-artifacts-v1-...`, not pruned) | 1 per SwiftPM fingerprint and machine | 188 MB |
+| Tailscale (not pruned here) | 1 | 68 MB |
+| Pre-#1219 Gradle full caches | 0 (deleted) | 0 |
+| **Total** | | **about 4.7 GB of 10 GB** |
+
+A repository whose target branch also saves Gradle caches (streamscape-media `main`) adds its own deps and outputs
+entries; a new Gradle or SDK fingerprint replaces its entry instead of adding one.
 
 GitHub cache retention/eviction still applies; a cache miss falls back to normal
 authenticated registry resolution. Apple continues to use its separate native SwiftPM

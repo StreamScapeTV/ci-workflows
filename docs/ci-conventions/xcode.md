@@ -42,12 +42,15 @@ Test fixtures: the `test` stage (only) gets the shared integration fixtures as a
 Transition: a tracked executable `.ci/lint.sh`, `.ci/build.sh` or `.ci/test.sh` is used instead
 until the project follows the convention; then delete it.
 
-Caches (integration branch writes only): SwiftPM `artifacts` and `repositories`.
-Only the last stage of a request saves, under a key that ends with that stage (`...-<day>-build`), so a
-`build` request leaves a cache holding everything its build downloaded. The stage log starts with
-`== <kind>-cache: exact_hit=... ==`, then `== <kind>-cache-restore: seconds=N ==`; the saving stage
-ends with `== <kind>-cache-save: seconds=N saved=<true|false> ==` (kind `gradle` or `swiftpm`). DerivedData reuse
-needs a small product change (see `per-purpose-ci-workflows.md`).
+Caches (ci-workflows #1219; `repository.yml`, GitHub-hosted macOS only; see
+[`../repository-ci.md`](../repository-ci.md#shared-capability-catalog)): only the cache target branch saves, which is
+the source repository's default branch (`develop` for iptv-apple, `main` for streamscape-media); every other
+branch, pull request and tag only restores. No key carries a date. The SwiftPM binary artifacts are a dependency
+cache keyed by the package fingerprint and saved once per fingerprint. The Xcode compilation cache
+(`CI_COMPILATION_CACHE_DIR`, which the project's `.ci` passes to xcodebuild) is a build-output cache keyed by
+the target-branch commit, saved after each successful target-branch `build`, `test`, `full` or `ui-test` run and restored
+by prefix so the newest entry wins; above 4 GiB it is not saved. The CI log shows `===== apple-compilation-cache =====` (hit, matched key)
+and, on a saving run, `===== apple-compilation-cache-save =====` with its file count and size.
 
 ## Where the output goes
 

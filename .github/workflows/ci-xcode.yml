@@ -52,6 +52,12 @@ permissions:
 jobs:
   dispatch:
     name: ${{ inputs.operation }}
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/central-ci-dispatch.yml
     with:
       request_id: ${{ inputs.request_id }}

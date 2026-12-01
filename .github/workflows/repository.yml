@@ -259,6 +259,9 @@ jobs:
     needs: resolve_host
     runs-on: ${{ fromJSON(needs.resolve_host.outputs.runs_on) }}
     timeout-minutes: 300
+    outputs:
+      saved_cache_keys: ${{ steps.saved_cache_keys.outputs.keys }}
+      cache_target_branch: ${{ steps.cache_target.outputs.target_branch }}
     steps:
       - name: Assert reviewed Linux high-capacity runner
         if: ${{ needs.resolve_host.outputs.host_class == 'linux-high-capacity' }}
@@ -877,6 +880,37 @@ jobs:
         shell: bash
         run: python3 central-ci/scripts/ci/repository_macos_netrc.py install
 
+      # The cache target branch (ci-workflows #1219, owner decision 131) is the source repository's configured
+      # default branch: develop for iptv-apple and iptv-android, main for streamscape-media. Only a non-tag run
+      # of that branch saves the CI caches; every other branch and pull request restores them. Every dispatch
+      # runs on ci-workflows main, so github.ref says nothing about the source. An unreadable default branch
+      # fails closed: nothing saves, and the caches whose key names the target branch are not restored.
+      - name: Resolve the cache target branch
+        id: cache_target
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          SOURCE_REF: ${{ inputs.ref }}
+          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
+          SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+        run: |
+          set -Eeuo pipefail
+          target=""
+          if repository_json="$(curl --fail --silent --show-error --max-time 30 \
+            --header "Authorization: Bearer ${SOURCE_TOKEN}" --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2022-11-28' "https://api.github.com/repos/${SOURCE_REPOSITORY}")"; then
+            target="$(printf '%s' "${repository_json}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("default_branch") or "")' || true)"
+          fi
+          if test -z "${target}" || ! git check-ref-format --branch "${target}" >/dev/null 2>&1; then
+            echo "::warning::cannot read the default branch of ${SOURCE_REPOSITORY}; this run saves no CI cache" >&2
+            target=""
+          fi
+          save_ref=false
+          if test -n "${target}" && test "${SOURCE_IS_TAG}" = false && test "${SOURCE_REF#refs/heads/}" = "${target}"; then
+            save_ref=true
+          fi
+          printf 'target_branch=%s\nsave_ref=%s\n' "${target}" "${save_ref}" >> "${GITHUB_OUTPUT}"
+
       - name: Resolve native Apple dependency cache
         id: apple_default_cache
         if: ${{ needs.resolve_host.outputs.host_os == 'macos' && runner.environment == 'github-hosted' }}
@@ -901,6 +935,48 @@ jobs:
           CACHE_HIT: ${{ steps.apple_default_cache_restore.outputs.cache-hit }}
         run: printf '\n===== apple-binary-cache =====\ncache_hit=%s\n' "${CACHE_HIT:-false}" >> "${CI_LOG}"
 
+      # Build-output cache (ci-workflows #1219): the Xcode compilation cache (content addressed) grows with every
+      # commit, so it is keyed by the target-branch commit, saved after each target-branch run and restored by
+      # prefix (the newest entry wins). The repository's .ci passes CI_COMPILATION_CACHE_DIR to xcodebuild.
+      - name: Resolve Swift compilation cache identity
+        id: apple_compilation_cache
+        if: >-
+          ${{ needs.resolve_host.outputs.host_os == 'macos' && runner.environment == 'github-hosted'
+              && contains(fromJSON('["build","test","full","ui-test"]'), inputs.operation)
+              && steps.cache_target.outputs.target_branch != '' }}
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
+          TARGET_BRANCH: ${{ steps.cache_target.outputs.target_branch }}
+        run: |
+          set -Eeuo pipefail
+          [[ "${SOURCE_SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo "compilation cache requires one exact source SHA" >&2; exit 1; }
+          namespace="apple-compilation-v1-${RUNNER_OS}-${RUNNER_ARCH}-${SOURCE_REPOSITORY/\//-}-${TARGET_BRANCH//\//-}-"
+          {
+            printf 'path=%s\n' "${HOME}/Library/Caches/streamscape-ci-compilation-cache"
+            printf 'cache_key=%s%s\n' "${namespace}" "${SOURCE_SHA}"
+            printf 'restore_key=%s\n' "${namespace}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Restore Swift compilation cache
+        id: apple_compilation_cache_restore
+        if: ${{ steps.apple_compilation_cache.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.apple_compilation_cache.outputs.path }}
+          key: ${{ steps.apple_compilation_cache.outputs.cache_key }}
+          restore-keys: ${{ steps.apple_compilation_cache.outputs.restore_key }}
+
+      - name: Record Swift compilation cache restoration
+        if: ${{ steps.apple_compilation_cache.outcome == 'success' }}
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.apple_compilation_cache_restore.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.apple_compilation_cache_restore.outputs.cache-matched-key }}
+          SAVE_REF: ${{ steps.cache_target.outputs.save_ref }}
+        run: printf '\n===== apple-compilation-cache =====\ncache_hit=%s\nmatched_key=%s\nsaves_cache=%s\n' "${CACHE_HIT:-false}" "${MATCHED_KEY:-none}" "${SAVE_REF}" >> "${CI_LOG}"
+
       - name: Resolve bounded Gradle cache identity
         id: gradle_cache_identity
         if: >-
@@ -912,9 +988,10 @@ jobs:
           AUTH_HOME: ${{ steps.registry_auth.outputs.auth_home }}
           OBSERVED_SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
-          SOURCE_REF: ${{ inputs.ref }}
           LANE: ${{ inputs.lane }}
-          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
+          OPERATION: ${{ inputs.operation }}
+          TARGET_BRANCH: ${{ steps.cache_target.outputs.target_branch }}
+          TARGET_SAVE_REF: ${{ steps.cache_target.outputs.save_ref }}
         run: |
           set -Eeuo pipefail
           test -n "${AUTH_HOME}" && test -d "${AUTH_HOME}/.gradle" \
@@ -987,50 +1064,69 @@ jobs:
               or any(ch not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-/" for ch in source_repository)
           ):
               raise SystemExit("bounded Gradle cache requires one valid trusted source repository")
-          # Develop-only cache (AS#1229, owner decision 429): one key namespace per repository, written only by
-          # the repository's develop branch and restored by every ref. The exact key names the develop commit, so
-          # each develop run (the warm-up build after a merge) saves a current cache; restores fall back to the
-          # newest develop cache of the same Gradle inputs, then to the newest develop cache of the repository.
+          # Target-branch cache (ci-workflows #1219, owner decision 131; AS#1229): one key namespace per repository
+          # and target branch (the source's default branch, step cache_target), written only by that branch and
+          # restored by every ref. Two groups, no date in any key:
+          # - dependencies (modules, transforms, wrapper): keyed by the Gradle-input fingerprint alone and saved
+          #   only when that key does not exist yet, by a successful run; a dependency change makes a new key.
+          # - build outputs (the Gradle build cache): keyed by the target-branch commit, saved after each target
+          #   run (the warm-up build after a merge), restored by prefix so the newest entry wins.
+          target = environ.get("TARGET_BRANCH", "")
           namespace = (
               f"repository-gradle-v3-{environ['RUNNER_OS']}-{environ['RUNNER_ARCH']}-"
-              f"{source_repository.replace('/', '-')}-develop-"
+              f"{source_repository.replace('/', '-')}-{target.replace('/', '-')}-"
           )
-          # The lint lane (ci-workflows #1234) restores the cache but never saves it: one writer per develop commit.
-          save_allowed = (environ.get("SOURCE_IS_TAG") == "false" and environ.get("SOURCE_REF") == "develop"
-                          and environ.get("LANE", "all") != "lint")
+          # The lint lane and a lint request (ci-workflows #1234) restore but never save: a lint run resolves and
+          # builds only part of what a build needs, and the newest output entry wins.
+          save_allowed = (bool(target) and environ.get("TARGET_SAVE_REF") == "true"
+                          and environ.get("LANE", "all") != "lint" and environ.get("OPERATION") != "lint")
           with output_path.open("a", encoding="utf-8") as output:
+              output.write(f"enabled={'true' if target else 'false'}\n")
               output.write(f"fingerprint={fingerprint}\n")
               output.write(f"input_count={len(selected)}\n")
               output.write(f"input_bytes={total}\n")
-              output.write("restore_keys<<EOF_RESTORE_KEYS\n")
-              output.write(f"{namespace}{fingerprint}-\n{namespace}\n")
+              output.write(f"deps_key={namespace}deps-{fingerprint}\n")
+              output.write(f"deps_restore_key={namespace}deps-\n")
+              output.write(f"outputs_key={namespace}outputs-{fingerprint}-{source_sha}\n")
+              output.write("outputs_restore_keys<<EOF_RESTORE_KEYS\n")
+              output.write(f"{namespace}outputs-{fingerprint}-\n{namespace}outputs-\n")
               output.write("EOF_RESTORE_KEYS\n")
-              output.write(f"cache_key={namespace}{fingerprint}-{source_sha}\n")
               output.write(f"save_ref={'true' if save_allowed else 'false'}\n")
           PY_GRADLE_CACHE_IDENTITY
 
-      # Every ref restores the develop cache; only a develop run saves it (Save bounded Gradle user-home cache).
-      - name: Restore bounded Gradle user-home cache
-        id: gradle_cache_restore
-        if: ${{ steps.gradle_cache_identity.outcome == 'success' }}
+      # Every ref restores the target-branch caches; only a target-branch run saves them.
+      - name: Restore Gradle dependency cache
+        id: gradle_deps_restore
+        if: ${{ steps.gradle_cache_identity.outcome == 'success' && steps.gradle_cache_identity.outputs.enabled == 'true' }}
         uses: actions/cache/restore@v4
         with:
           path: |
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/modules-2
-            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/build-cache-1
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/transforms-*
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/jars-*
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/[0-9]*
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/wrapper/dists
-          key: ${{ steps.gradle_cache_identity.outputs.cache_key }}
-          restore-keys: ${{ steps.gradle_cache_identity.outputs.restore_keys }}
+          key: ${{ steps.gradle_cache_identity.outputs.deps_key }}
+          restore-keys: ${{ steps.gradle_cache_identity.outputs.deps_restore_key }}
+
+      - name: Restore Gradle build-output cache
+        id: gradle_outputs_restore
+        if: ${{ steps.gradle_cache_identity.outcome == 'success' && steps.gradle_cache_identity.outputs.enabled == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/build-cache-1
+          key: ${{ steps.gradle_cache_identity.outputs.outputs_key }}
+          restore-keys: ${{ steps.gradle_cache_identity.outputs.outputs_restore_keys }}
 
       - name: Record bounded Gradle cache restoration
         if: ${{ steps.gradle_cache_identity.outcome == 'success' }}
         shell: bash
         env:
-          GRADLE_CACHE_HIT: ${{ steps.gradle_cache_restore.outputs.cache-hit }}
-          GRADLE_CACHE_MATCHED_KEY: ${{ steps.gradle_cache_restore.outputs.cache-matched-key }}
+          GRADLE_DEPS_HIT: ${{ steps.gradle_deps_restore.outputs.cache-hit }}
+          GRADLE_DEPS_MATCHED_KEY: ${{ steps.gradle_deps_restore.outputs.cache-matched-key }}
+          GRADLE_OUTPUTS_HIT: ${{ steps.gradle_outputs_restore.outputs.cache-hit }}
+          GRADLE_OUTPUTS_MATCHED_KEY: ${{ steps.gradle_outputs_restore.outputs.cache-matched-key }}
           GRADLE_CACHE_FINGERPRINT: ${{ steps.gradle_cache_identity.outputs.fingerprint }}
           GRADLE_CACHE_INPUT_COUNT: ${{ steps.gradle_cache_identity.outputs.input_count }}
           GRADLE_CACHE_INPUT_BYTES: ${{ steps.gradle_cache_identity.outputs.input_bytes }}
@@ -1039,8 +1135,10 @@ jobs:
           set -Eeuo pipefail
           {
             printf '\n===== gradle-cache =====\n'
-            printf 'cache_hit=%s\n' "${GRADLE_CACHE_HIT:-false}"
-            printf 'matched_key=%s\n' "${GRADLE_CACHE_MATCHED_KEY:-none}"
+            printf 'deps_cache_hit=%s\n' "${GRADLE_DEPS_HIT:-false}"
+            printf 'deps_matched_key=%s\n' "${GRADLE_DEPS_MATCHED_KEY:-none}"
+            printf 'outputs_cache_hit=%s\n' "${GRADLE_OUTPUTS_HIT:-false}"
+            printf 'outputs_matched_key=%s\n' "${GRADLE_OUTPUTS_MATCHED_KEY:-none}"
             printf 'fingerprint=%s\n' "${GRADLE_CACHE_FINGERPRINT}"
             printf 'identity_files=%s\n' "${GRADLE_CACHE_INPUT_COUNT}"
             printf 'identity_bytes=%s\n' "${GRADLE_CACHE_INPUT_BYTES}"
@@ -1056,16 +1154,18 @@ jobs:
           distribution: temurin
           java-version: "25"
 
-      # Android SDK packages and system images the repository's .ci installs for ui-test (AS#1229): same
-      # develop-only policy as the Gradle cache.
+      # Android SDK packages and system images the repository's .ci installs for ui-test (AS#1229): a dependency
+      # cache keyed by the .ci fingerprint, same target-branch-only policy as the Gradle cache.
       - name: Resolve Android SDK cache identity
         id: android_sdk_cache_identity
         if: >-
           ${{ steps.gradle_cache_identity.outcome == 'success'
+              && steps.gradle_cache_identity.outputs.enabled == 'true'
               && contains(steps.source_identity.outputs.stage_ladder, 'ui-test=') }}
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ inputs.repository }}
+          TARGET_BRANCH: ${{ steps.cache_target.outputs.target_branch }}
           SAVE_REF: ${{ steps.gradle_cache_identity.outputs.save_ref }}
         run: |
           set -Eeuo pipefail
@@ -1075,7 +1175,7 @@ jobs:
             exit 1
           }
           fingerprint="$(git -C source ls-files -s -- .ci | sha256sum | cut -c1-32)"
-          namespace="repository-android-sdk-v1-${RUNNER_OS}-${RUNNER_ARCH}-${SOURCE_REPOSITORY/\//-}-develop-"
+          namespace="repository-android-sdk-v1-${RUNNER_OS}-${RUNNER_ARCH}-${SOURCE_REPOSITORY/\//-}-${TARGET_BRANCH//\//-}-"
           {
             printf 'sdk_root=%s\n' "${sdk_root}"
             printf 'cache_key=%s%s\n' "${namespace}" "${fingerprint}"
@@ -1204,6 +1304,7 @@ jobs:
           HOST_OS: ${{ needs.resolve_host.outputs.host_os }}
           HOST_CLASS: ${{ needs.resolve_host.outputs.host_class }}
           NORMALIZED_INPUTS: ${{ steps.request.outputs.semantic_inputs_json }}
+          COMPILATION_CACHE_DIR: ${{ steps.apple_compilation_cache.outputs.path }}
           AUTH_ENABLED: ${{ steps.capabilities.outputs.auth_enabled }}
           AUTH_HOME: ${{ steps.registry_auth.outputs.auth_home }}
           AUTH_GIT_CONFIG: ${{ steps.registry_auth.outputs.git_config }}
@@ -1300,6 +1401,10 @@ jobs:
           export CI_HOST_CLASS="${HOST_CLASS}"
           export CI_OPERATION="${OPERATION}"
           export CI_INPUTS_JSON="${NORMALIZED_INPUTS}"
+          if test -n "${COMPILATION_CACHE_DIR:-}"; then
+            mkdir -p "${COMPILATION_CACHE_DIR}"
+            export CI_COMPILATION_CACHE_DIR="${COMPILATION_CACHE_DIR}"
+          fi
           export CI_PROTECTED_DEPLOYED_CONFORMANCE="${PROTECTED_CONFORMANCE_ENABLED}"
           export CI_APPLE_PHYSICAL_DEVICE_AUTHORIZED="${APPLE_PHYSICAL_DEVICE_ENABLED}"
           export CI_APPLE_PHYSICAL_DEVICE_AUTHORIZED_AT="${APPLE_PHYSICAL_DEVICE_AUTHORIZED_AT}"
@@ -1554,33 +1659,79 @@ jobs:
           set -Eeuo pipefail
           python3 central-ci/scripts/ci/repository_apple_physical_device.py cleanup
 
-      # Only the source's integration branch saves (develop; main for a library such as streamscape-media; owner,
-      # 1 Dec 2026, ci-workflows #1234): every dispatch runs on ci-workflows main, so github.ref says nothing
-      # about the source branch, and a feature branch must restore the develop cache, never replace it.
+      # Only the source's cache target branch saves (its default branch: develop for iptv-apple, main for
+      # streamscape-media; owner decision 131, ci-workflows #1219): every dispatch runs on ci-workflows main, so
+      # github.ref says nothing about the source branch, and a feature branch restores the target-branch cache,
+      # never replaces it. Dependency cache: saved only when its fingerprint key does not exist yet.
       - name: Save native Apple binary artifacts
+        id: apple_binary_cache_save
         if: >-
           ${{ steps.apple_default_cache.outputs.enabled == 'true'
               && steps.apple_default_cache_restore.outputs.cache-hit != 'true'
               && steps.execute_contract.outcome == 'success'
               && github.event_name != 'pull_request'
-              && !inputs.source_is_tag
-              && (inputs.ref == 'develop' || inputs.ref == 'main') }}
+              && inputs.operation != 'lint'
+              && steps.cache_target.outputs.save_ref == 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.apple_default_cache.outputs.path }}
           key: ${{ steps.apple_default_cache.outputs.key }}
 
+      # Build-output cache: saved after each successful target-branch run under the commit key; its size goes to
+      # the CI log, and a cache above 4 GiB (the Gradle bound) is not saved.
+      - name: Record Swift compilation cache size
+        id: apple_compilation_cache_size
+        if: >-
+          ${{ always()
+              && steps.apple_compilation_cache.outcome == 'success'
+              && steps.cache_target.outputs.save_ref == 'true'
+              && steps.apple_compilation_cache_restore.outputs.cache-hit != 'true'
+              && steps.execute_contract.outcome == 'success' }}
+        shell: bash
+        env:
+          CACHE_PATH: ${{ steps.apple_compilation_cache.outputs.path }}
+        run: |
+          set -Eeuo pipefail
+          files=0
+          kib=0
+          if test -d "${CACHE_PATH}" && ! test -L "${CACHE_PATH}"; then
+            files="$(find "${CACHE_PATH}" -type f | wc -l | tr -d ' ')"
+            kib="$(du -sk "${CACHE_PATH}" | cut -f1)"
+          fi
+          printf '\n===== apple-compilation-cache-save =====\ncache_files=%s\ncache_kib=%s\n' "${files}" "${kib}" >> "${CI_LOG}"
+          allowed=true
+          if test "${files}" -eq 0; then
+            echo "::warning::Swift compilation cache save skipped: no cache files were produced"
+            allowed=false
+          elif test "${kib}" -gt $((4 * 1024 * 1024)); then
+            echo "::warning::Swift compilation cache save skipped: cache exceeds the reviewed 4 GiB limit"
+            allowed=false
+          fi
+          printf 'save_allowed=%s\n' "${allowed}" >> "${GITHUB_OUTPUT}"
+
+      - name: Save Swift compilation cache
+        id: apple_compilation_cache_save
+        if: ${{ always() && steps.apple_compilation_cache_size.outputs.save_allowed == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.apple_compilation_cache.outputs.path }}
+          key: ${{ steps.apple_compilation_cache.outputs.cache_key }}
+
+      # Each group is scanned (credentials, symlinks, size) and saved on its own, only after a successful
+      # target-branch run: the dependency group only when its fingerprint key was not an exact hit, the output
+      # group under the new commit key.
       - name: Prepare bounded Gradle cache save
         id: gradle_cache_save_prepare
         if: >-
           ${{ always()
               && steps.gradle_cache_identity.outcome == 'success'
               && steps.gradle_cache_identity.outputs.save_ref == 'true'
-              && (steps.execute_contract.outcome == 'success' || steps.execute_contract.outcome == 'failure')
-              && steps.gradle_cache_restore.outputs.cache-hit != 'true' }}
+              && steps.execute_contract.outcome == 'success' }}
         shell: bash
         env:
           AUTH_HOME: ${{ steps.registry_auth.outputs.auth_home }}
+          SAVE_DEPS: ${{ steps.gradle_deps_restore.outputs.cache-hit != 'true' }}
+          SAVE_OUTPUTS: ${{ steps.gradle_outputs_restore.outputs.cache-hit != 'true' }}
           CACHE_SECRET_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           CACHE_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.REGISTRY_READ_TOKEN }}
         run: |
@@ -1592,14 +1743,10 @@ jobs:
 
           root = Path(sys.argv[1])
           output_path = Path(sys.argv[2])
-          patterns = (
-              "caches/modules-2",
-              "caches/build-cache-1",
-              "caches/transforms-*",
-              "caches/jars-*",
-              "caches/[0-9]*",
-              "wrapper/dists",
-          )
+          groups = {
+              "deps": ("caches/modules-2", "caches/transforms-*", "caches/jars-*", "caches/[0-9]*", "wrapper/dists"),
+              "outputs": ("caches/build-cache-1",),
+          }
           if root.is_symlink() or not root.is_dir():
               raise SystemExit("bounded Gradle cache root must remain one real directory")
           resolved_root = root.resolve(strict=True)
@@ -1612,11 +1759,6 @@ jobs:
               for name, value in os.environ.items()
               if name.startswith("CACHE_SECRET_") and value
           ]
-          files = []
-          seen = set()
-          unsafe_reason = ""
-          if any(len(secret) > 1024 * 1024 for secret in secret_values):
-              unsafe_reason = "configured credential exceeds the reviewed 1 MiB scan bound"
 
           def contains_secret(path: Path) -> bool:
               if not secret_values:
@@ -1633,74 +1775,94 @@ jobs:
                           return True
                       tail = window[-overlap:] if overlap else b""
 
-          total = 0
-          for pattern in patterns:
-              for base in sorted(root.glob(pattern)):
-                  if base.is_symlink():
-                      unsafe_reason = "cache path contains a symlink"
-                      break
-                  if not base.exists():
-                      continue
-                  for path in sorted(base.rglob("*")):
-                      if path.is_symlink():
-                          unsafe_reason = "cache path contains a symlink"
-                          break
-                      if not path.is_file():
+          def scan(patterns: tuple) -> tuple:
+              files = []
+              seen = set()
+              total = 0
+              if any(len(secret) > 1024 * 1024 for secret in secret_values):
+                  return files, total, "configured credential exceeds the reviewed 1 MiB scan bound"
+              for pattern in patterns:
+                  for base in sorted(root.glob(pattern)):
+                      if base.is_symlink():
+                          return files, total, "cache path contains a symlink"
+                      if not base.exists():
                           continue
-                      resolved = path.resolve(strict=True)
-                      if os.path.commonpath((str(resolved), str(resolved_root))) != str(resolved_root):
-                          unsafe_reason = "cache path escapes the reviewed Gradle user home"
-                          break
-                      if resolved in seen:
-                          continue
-                      seen.add(resolved)
-                      if path.name.endswith(".lock") or path.name == "gc.properties":
-                          path.unlink(missing_ok=True)
-                          continue
-                      size = path.stat().st_size
-                      total += size
-                      if len(seen) > 400000:
-                          unsafe_reason = "cache exceeds the reviewed 400000-file limit"
-                          break
-                      if total > 4 * 1024 * 1024 * 1024:
-                          unsafe_reason = "cache exceeds the reviewed 4 GiB limit"
-                          break
-                      if contains_secret(path):
-                          unsafe_reason = "cache contains a configured credential value"
-                          break
-                      files.append(path)
-                  if unsafe_reason:
-                      break
-              if unsafe_reason:
-                  break
+                      for path in sorted(base.rglob("*")):
+                          if path.is_symlink():
+                              return files, total, "cache path contains a symlink"
+                          if not path.is_file():
+                              continue
+                          resolved = path.resolve(strict=True)
+                          if os.path.commonpath((str(resolved), str(resolved_root))) != str(resolved_root):
+                              return files, total, "cache path escapes the reviewed Gradle user home"
+                          if resolved in seen:
+                              continue
+                          seen.add(resolved)
+                          if path.name.endswith(".lock") or path.name == "gc.properties":
+                              path.unlink(missing_ok=True)
+                              continue
+                          total += path.stat().st_size
+                          if len(seen) > 400000:
+                              return files, total, "cache exceeds the reviewed 400000-file limit"
+                          if total > 4 * 1024 * 1024 * 1024:
+                              return files, total, "cache exceeds the reviewed 4 GiB limit"
+                          if contains_secret(path):
+                              return files, total, "cache contains a configured credential value"
+                          files.append(path)
+              return files, total, ""
 
-          allowed = not unsafe_reason and bool(files)
-          if unsafe_reason:
-              print(f"::warning::bounded Gradle cache save skipped: {unsafe_reason}")
-          elif not files:
-              print("::warning::bounded Gradle cache save skipped: no reviewed cache files were produced")
-          else:
-              print(f"bounded Gradle cache save prepared {len(files)} file(s), {total} bytes")
+          values = {}
+          for group, patterns in groups.items():
+              if os.environ.get(f"SAVE_{group.upper()}", "").strip() != "true":
+                  print(f"bounded Gradle {group} cache: not saved (key exists or the run did not qualify)")
+                  values[f"{group}_save_allowed"] = "false"
+                  continue
+              files, total, unsafe_reason = scan(patterns)
+              allowed = not unsafe_reason and bool(files)
+              if unsafe_reason:
+                  print(f"::warning::bounded Gradle {group} cache save skipped: {unsafe_reason}")
+              elif not files:
+                  print(f"::warning::bounded Gradle {group} cache save skipped: no reviewed cache files were produced")
+              else:
+                  print(f"bounded Gradle {group} cache save prepared {len(files)} file(s), {total} bytes")
+              values[f"{group}_save_allowed"] = "true" if allowed else "false"
+              values[f"{group}_files"] = str(len(files))
+              values[f"{group}_bytes"] = str(total)
           with output_path.open("a", encoding="utf-8") as output:
-              output.write(f"save_allowed={'true' if allowed else 'false'}\n")
-              output.write(f"cache_files={len(files)}\n")
-              output.write(f"cache_bytes={total}\n")
+              for name, value in values.items():
+                  output.write(f"{name}={value}\n")
+          log = os.environ.get("CI_LOG", "")
+          if log:
+              with open(log, "a", encoding="utf-8") as handle:
+                  handle.write("\n===== gradle-cache-save =====\n")
+                  for name, value in values.items():
+                      handle.write(f"{name}={value}\n")
           PY_GRADLE_CACHE_SAVE
 
-      - name: Save bounded Gradle user-home cache
-        if: ${{ always() && steps.gradle_cache_save_prepare.outputs.save_allowed == 'true' }}
+      - name: Save Gradle dependency cache
+        id: gradle_deps_cache_save
+        if: ${{ always() && steps.gradle_cache_save_prepare.outputs.deps_save_allowed == 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/modules-2
-            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/build-cache-1
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/transforms-*
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/jars-*
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/[0-9]*
             ${{ steps.registry_auth.outputs.auth_home }}/.gradle/wrapper/dists
-          key: ${{ steps.gradle_cache_identity.outputs.cache_key }}
+          key: ${{ steps.gradle_cache_identity.outputs.deps_key }}
+
+      - name: Save Gradle build-output cache
+        id: gradle_outputs_cache_save
+        if: ${{ always() && steps.gradle_cache_save_prepare.outputs.outputs_save_allowed == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.registry_auth.outputs.auth_home }}/.gradle/caches/build-cache-1
+          key: ${{ steps.gradle_cache_identity.outputs.outputs_key }}
 
       - name: Save Android SDK packages
+        id: android_sdk_cache_save
         if: >-
           ${{ always()
               && steps.android_sdk_cache_identity.outcome == 'success'
@@ -1714,6 +1876,30 @@ jobs:
             ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/emulator
             ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/system-images
           key: ${{ steps.android_sdk_cache_identity.outputs.cache_key }}
+
+      # The keys this target-branch run saved (ci-workflows #1235), for the prune_cache job: a save step that
+      # ran and succeeded contributes its key. A feature branch, a tag or a pull request saves nothing, so the
+      # list stays empty and prune_cache does not run. The native Apple binary artifacts are not pruned: their
+      # key names no target branch and apple.yml's release saves the same kind (one entry per SwiftPM fingerprint).
+      - name: Collect saved CI cache keys
+        id: saved_cache_keys
+        if: ${{ always() && steps.cache_target.outputs.save_ref == 'true' }}
+        shell: bash
+        env:
+          APPLE_COMPILATION_KEY: ${{ steps.apple_compilation_cache_save.outcome == 'success' && steps.apple_compilation_cache.outputs.cache_key || '' }}
+          GRADLE_DEPS_KEY: ${{ steps.gradle_deps_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.deps_key || '' }}
+          GRADLE_OUTPUTS_KEY: ${{ steps.gradle_outputs_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.outputs_key || '' }}
+          ANDROID_SDK_KEY: ${{ steps.android_sdk_cache_save.outcome == 'success' && steps.android_sdk_cache_identity.outputs.cache_key || '' }}
+        run: |
+          set -Eeuo pipefail
+          keys=""
+          for key in "${APPLE_COMPILATION_KEY}" "${GRADLE_DEPS_KEY}" "${GRADLE_OUTPUTS_KEY}" "${ANDROID_SDK_KEY}"; do
+            if [[ "${key}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              keys="${keys:+${keys} }${key}"
+            fi
+          done
+          echo "saved CI cache keys: ${keys:-none}"
+          printf 'keys=%s\n' "${keys}" >> "${GITHUB_OUTPUT}"
 
       - name: Reconcile bounded Central timeline after early exit
         if: ${{ always() }}
@@ -2457,3 +2643,46 @@ jobs:
               exit 1
             fi
           done
+
+  # Cache pruning (ci-workflows #1235, owner decision 705): GitHub evicts the least recently used entries once
+  # the repository's caches pass 10 GB, so per-commit saves (Gradle outputs, Swift compilation) would in time
+  # push the stable dependency and SDK caches out. After a successful target-branch run that saved a cache,
+  # this job keeps one entry per cache kind, source repository and target branch: the one just saved (or a
+  # newer one of a concurrent run). It deletes the older entries of the same kind, repository and target branch
+  # and the repository's pre-#1219 full Gradle entries, logs each deleted key and size and the cache usage
+  # before and after. It checks out only the Central helper scripts, never the source repository, and is the
+  # only job with actions: write. A prune failure (even a checkout failure or runner outage of this job) is a
+  # warning; it never fails the CI run.
+  prune_cache:
+    name: Prune superseded CI caches
+    needs: execute
+    continue-on-error: true
+    if: ${{ needs.execute.result == 'success' && needs.execute.outputs.saved_cache_keys != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Delete superseded entries of the saved cache kinds
+        continue-on-error: true
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_REPOSITORY: ${{ github.repository }}
+          CACHE_REF: ${{ github.ref }}
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          TARGET_BRANCH: ${{ needs.execute.outputs.cache_target_branch }}
+          SAVED_KEYS: ${{ needs.execute.outputs.saved_cache_keys }}
+        run: python3 central-ci/scripts/ci/ci_cache_prune.py

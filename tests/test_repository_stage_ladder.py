@@ -308,6 +308,7 @@ class DevelopCacheTests(unittest.TestCase):
             subprocess.run(["bash", "-c", self.steps["Resolve Android SDK cache identity"]["run"]], cwd=root,
                            check=True, env={**os.environ, "ANDROID_SDK_ROOT": str(root / "sdk"),
                                             "SOURCE_REPOSITORY": "ExampleOrg/app", "SAVE_REF": "false",
+                                            "TARGET_BRANCH": "develop",
                                             "RUNNER_OS": "Linux", "RUNNER_ARCH": "X64",
                                             "GITHUB_OUTPUT": str(output)})
             values = _outputs(output)
@@ -316,6 +317,110 @@ class DevelopCacheTests(unittest.TestCase):
             self.assertRegex(values["cache_key"], rf"^{namespace}[0-9a-f]{{32}}$")
             self.assertEqual(values["save_ref"], "false")
             self.assertEqual(values["sdk_root"], str(root / "sdk"))
+
+
+class CacheTargetBranchTests(unittest.TestCase):
+    """ci-workflows #1219 (owner decision 131): the source's default branch saves the CI caches, others restore."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.steps = {s.get("name"): s for s in workflow["jobs"]["execute"]["steps"] if s.get("name")}
+
+    def target(self, ref: str, *, is_tag: str = "false", reply: str = '{"default_branch": "develop"}',
+               curl_status: int = 0) -> dict[str, str]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake = root / "bin/curl"
+            fake.parent.mkdir()
+            fake.write_text(f"#!/bin/sh\nprintf '%s' '{reply}'\nexit {curl_status}\n", encoding="utf-8")
+            fake.chmod(0o755)
+            output = root / "out"
+            output.write_text("", encoding="utf-8")
+            step = self.steps["Resolve the cache target branch"]
+            subprocess.run(["bash", "-c", step["run"]], check=True, capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}",
+                                "SOURCE_REPOSITORY": "ExampleOrg/app", "SOURCE_REF": ref, "SOURCE_IS_TAG": is_tag,
+                                "SOURCE_TOKEN": "token", "GITHUB_OUTPUT": str(output)})
+            return _outputs(output)
+
+    def test_only_the_default_branch_saves(self) -> None:
+        self.assertEqual(self.target("develop"), {"target_branch": "develop", "save_ref": "true"})
+        self.assertEqual(self.target("refs/heads/develop")["save_ref"], "true")
+        self.assertEqual(self.target("issue-12-feature"), {"target_branch": "develop", "save_ref": "false"})
+        self.assertEqual(self.target("develop", is_tag="true")["save_ref"], "false")
+        self.assertEqual(self.target("main", reply='{"default_branch": "main"}'),
+                         {"target_branch": "main", "save_ref": "true"})
+        self.assertEqual(self.target("develop", reply='{"default_branch": "main"}')["save_ref"], "false")
+
+    def test_an_unreadable_default_branch_saves_nothing(self) -> None:
+        self.assertEqual(self.target("develop", curl_status=22), {"target_branch": "", "save_ref": "false"})
+        self.assertEqual(self.target("develop", reply="{}"), {"target_branch": "", "save_ref": "false"})
+
+    def test_every_cache_save_follows_the_target_branch(self) -> None:
+        step = self.steps["Resolve the cache target branch"]
+        self.assertEqual(step["env"]["SOURCE_REF"], "${{ inputs.ref }}")
+        self.assertEqual(step["env"]["SOURCE_IS_TAG"], "${{ inputs.source_is_tag }}")
+        self.assertEqual(self.steps["Resolve bounded Gradle cache identity"]["env"]["TARGET_SAVE_REF"],
+                         "${{ steps.cache_target.outputs.save_ref }}")
+        for name in ("Save native Apple binary artifacts", "Record Swift compilation cache size"):
+            self.assertIn("steps.cache_target.outputs.save_ref == 'true'", self.steps[name]["if"])
+        # A lint request only restores (docs/repository-ci.md), the Apple dependency cache too.
+        self.assertIn("inputs.operation != 'lint'", self.steps["Save native Apple binary artifacts"]["if"])
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("inputs.ref == 'develop'", text)
+        self.assertNotIn('environ.get("SOURCE_REF") == "develop"', text)
+
+    def test_swift_compilation_cache_is_an_output_cache_keyed_by_the_target_commit(self) -> None:
+        identity = self.steps["Resolve Swift compilation cache identity"]
+        self.assertIn("runner.environment == 'github-hosted'", identity["if"])
+        self.assertIn("steps.cache_target.outputs.target_branch != ''", identity["if"])
+        with tempfile.TemporaryDirectory() as td:
+            output = Path(td) / "out"
+            output.write_text("", encoding="utf-8")
+            subprocess.run(["bash", "-c", identity["run"]], check=True,
+                           env={**os.environ, "HOME": td, "SOURCE_REPOSITORY": "ExampleOrg/app", "SOURCE_SHA": "a" * 40,
+                                "TARGET_BRANCH": "develop", "RUNNER_OS": "macOS", "RUNNER_ARCH": "ARM64",
+                                "GITHUB_OUTPUT": str(output)})
+            values = _outputs(output)
+        namespace = "apple-compilation-v1-macOS-ARM64-ExampleOrg-app-develop-"
+        self.assertEqual(values["cache_key"], namespace + "a" * 40)
+        self.assertEqual(values["restore_key"], namespace)
+        self.assertEqual(values["path"], f"{td}/Library/Caches/streamscape-ci-compilation-cache")
+        restore = self.steps["Restore Swift compilation cache"]
+        save = self.steps["Save Swift compilation cache"]
+        self.assertEqual(restore["with"]["path"], save["with"]["path"])
+        self.assertEqual(save["with"]["key"], restore["with"]["key"])
+        self.assertIn("steps.apple_compilation_cache_size.outputs.save_allowed == 'true'", save["if"])
+        size = self.steps["Record Swift compilation cache size"]
+        self.assertIn("steps.execute_contract.outcome == 'success'", size["if"])
+        self.assertNotIn("failure", size["if"])
+        self.assertIn("$((4 * 1024 * 1024))", size["run"])
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            cache.mkdir()
+            def allowed(kib: str | None) -> str:
+                bindir = Path(td) / "bin"
+                bindir.mkdir(exist_ok=True)
+                fake = bindir / "du"
+                if kib is None:
+                    fake.unlink(missing_ok=True)
+                else:
+                    fake.write_text(f"#!/bin/sh\nprintf '%s\\t%s\\n' {kib} \"$2\"\n", encoding="utf-8")
+                    fake.chmod(0o755)
+                output = Path(td) / "out"
+                output.write_text("", encoding="utf-8")
+                subprocess.run(["bash", "-c", size["run"]], check=True, capture_output=True,
+                               env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "CACHE_PATH": str(cache),
+                                    "CI_LOG": str(Path(td) / "ci.log"), "GITHUB_OUTPUT": str(output)})
+                return _outputs(output)["save_allowed"]
+            self.assertEqual(allowed(None), "false")  # empty cache
+            (cache / "entry").write_bytes(b"x")
+            self.assertEqual(allowed("1024"), "true")
+            self.assertEqual(allowed(str(4 * 1024 * 1024 + 1)), "false")
+        execute = self.steps["Execute fixed repository-owned entrypoint"]
+        self.assertEqual(execute["env"]["COMPILATION_CACHE_DIR"], "${{ steps.apple_compilation_cache.outputs.path }}")
+        self.assertIn('export CI_COMPILATION_CACHE_DIR="${COMPILATION_CACHE_DIR}"', execute["run"])
 
 
 class WarmupWorkflowTests(unittest.TestCase):
@@ -343,7 +448,8 @@ class WarmupWorkflowTests(unittest.TestCase):
     def test_warmup_namespace_matches_the_repository_cache_namespace(self) -> None:
         repository = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('f"repository-gradle-v3-{environ[\'RUNNER_OS\']}-{environ[\'RUNNER_ARCH\']}-"', repository)
-        self.assertIn("f\"{source_repository.replace('/', '-')}-develop-\"", repository)
+        # The warm-up lists develop keys; the namespace names the target branch (develop for the Gradle apps).
+        self.assertIn("f\"{source_repository.replace('/', '-')}-{target.replace('/', '-')}-\"", repository)
 
 
 

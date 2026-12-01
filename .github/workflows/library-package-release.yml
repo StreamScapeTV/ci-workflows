@@ -165,6 +165,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.readiness_matrix) }}
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/repository.yml
     with:
       repository: ${{ inputs.repository }}
@@ -197,6 +203,12 @@ jobs:
 
   release_prepare:
     needs: [plan, readiness]
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/repository.yml
     with:
       repository: ${{ inputs.repository }}
