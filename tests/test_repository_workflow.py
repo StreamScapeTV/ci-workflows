@@ -2355,7 +2355,10 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         validation_secrets = validation_job["secrets"]
         for name in secret_names:
             self.assertEqual(release_secrets[name], f"${{{{ secrets.{name} }}}}")
-            self.assertEqual(validation_secrets[name], f"${{{{ secrets.{name} }}}}")
+            self.assertEqual(
+                validation_secrets[name],
+                f"${{{{ needs.request.outputs.test_profile != 'quality' && secrets.{name} || '' }}}}",
+            )
         self.assertNotIn("release_authorized", validation_job["with"])
         self.assertTrue(self.dispatch["jobs"]["repository_release"]["with"]["release_authorized"])
 
@@ -2366,6 +2369,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         for name in secret_names:
             expression = child_secrets[name]
             self.assertIn("matrix.host_os == 'macos'", expression)
+            self.assertIn("inputs.operation != 'quality'", expression)
             self.assertIn(f"secrets.{name}", expression)
 
         execute_env = self.steps_by_name["Execute fixed repository-owned entrypoint"]["env"]
@@ -2379,6 +2383,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
             expression = execute_env[env_name]
             self.assertNotIn("inputs.operation == 'release'", expression)
             self.assertIn("needs.resolve_host.outputs.host_os == 'macos'", expression)
+            self.assertIn("inputs.operation != 'quality'", expression)
             self.assertIn(f"secrets.{secret_name}", expression)
 
         for scrub_step in (
@@ -2396,6 +2401,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
                 expression = scrub_env[env_name]
                 self.assertNotIn("inputs.operation == 'release'", expression)
                 self.assertIn("needs.resolve_host.outputs.host_os == 'macos'", expression)
+                self.assertIn("inputs.operation != 'quality'", expression)
                 self.assertIn(f"secrets.{secret_name}", expression)
 
         execute_script = self.steps_by_name["Execute fixed repository-owned entrypoint"]["run"]
