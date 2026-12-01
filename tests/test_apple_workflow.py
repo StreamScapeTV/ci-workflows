@@ -108,5 +108,40 @@ class AppleWorkflowTests(unittest.TestCase):
         self.assertIn("always()", cleanup["if"])
         self.assertIn("distribution-cleanup", cleanup["run"])
 
+    def test_media_helper_step_runs_only_for_a_source_that_ships_the_helper(self) -> None:
+        # The product resolves the Media package remotely and has no bootstrap helper (ci-workflows #1227).
+        step = self.execute_steps["Materialize fixed Streamscape Media Apple dependency"]
+        self.assertIn("hashFiles('scripts/bootstrap-streamscape-media-binary.sh') != ''", step["if"])
+        self.assertNotIn("test_profile", step["if"])
+        self.assertNotIn("testflight'", step["if"])  # nothing forces the step for a TestFlight run
+        self.assertNotIn("Missing required Apple bootstrap helper", step["run"])
+        self.assertNotIn("test -f \"${helper}\"", step["run"])
+
+    def test_remote_media_package_gets_the_private_git_connection_and_native_netrc(self) -> None:
+        names = [s.get("name") for s in self.workflow["jobs"]["execute"]["steps"]]
+        connect = self.execute_steps["Connect to private Git service for Apple dependency materialization"]
+        self.assertIn("inputs.repository || github.repository", connect["if"])
+        step = self.execute_steps["Expose private package credentials to native Xcode package resolution"]
+        self.assertIn("inputs.test_profile == 'testflight'", step["if"])
+        self.assertEqual(step["env"], {
+            "GITHUB_SOURCE_TOKEN": "${{ steps.source.outputs.token }}",
+            "REGISTRY_USERNAME": "${{ secrets.FORGEJO_REGISTRY_USERNAME }}",
+            "REGISTRY_READ_TOKEN": "${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}",
+        })
+        self.assertIn("machine github.com", step["run"])
+        self.assertIn("machine git.faruqi.dev", step["run"])
+        self.assertIn("repository_macos_netrc.py\" install", step["run"])
+        order = [names.index(n) for n in (
+            "Connect to private Git service for Apple dependency materialization",
+            "Expose private package credentials to native Xcode package resolution",
+            "Run fixed Apple lane",
+            "Clean TestFlight credential and release state")]
+        self.assertEqual(order, sorted(order))
+        cleanup = self.execute_steps["Clean TestFlight credential and release state"]
+        self.assertIn("always()", cleanup["if"])
+        self.assertIn("repository_macos_netrc.py\" cleanup", cleanup["run"])
+        self.assertIn('rm -rf -- "${auth_root}"', cleanup["run"])
+
+
 if __name__ == "__main__":
     unittest.main()
