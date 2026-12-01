@@ -357,6 +357,13 @@ jobs:
           esac
           case "${OPERATION}" in
             lint) entrypoint=.ci/lint.sh ;;
+            quality)
+              test "${SOURCE_IS_TAG}" = false || {
+                echo "repository quality requires a branch or commit source" >&2
+                exit 2
+              }
+              entrypoint=.ci/quality.sh
+              ;;
             build) entrypoint=.ci/build.sh ;;
             test) entrypoint=.ci/test.sh ;;
             full) entrypoint=.ci/test-full.sh ;;
@@ -976,7 +983,7 @@ jobs:
       - name: Resolve bounded Gradle cache identity
         id: gradle_cache_identity
         if: >-
-          ${{ contains(fromJSON('["lint","build","test","full","ui-test"]'), inputs.operation)
+          ${{ contains(fromJSON('["lint","build","test","full","ui-test","quality"]'), inputs.operation)
               && needs.resolve_host.outputs.host_os == 'linux'
               && steps.capabilities.outputs.gradle_maven == 'true' }}
         shell: bash

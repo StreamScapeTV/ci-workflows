@@ -52,13 +52,21 @@ def resolve(**overrides) -> dict:
 
 class RequestMappingTests(unittest.TestCase):
     def test_validation_operations_map_to_the_repository_route_with_the_ecosystem_host(self):
-        for operation in ("lint", "build", "test", "full", "ui-test"):
+        for operation in ("lint", "build", "test", "full", "ui-test", "quality"):
             for ecosystem, host_os in (("gradle", "linux"), ("xcode", "macos")):
                 result = resolve(ecosystem=ecosystem, operation=operation)
                 self.assertEqual(result["workflow_key"], "validation.repository")
                 self.assertEqual(result["test_profile"], operation)
                 inputs = json.loads(result["inputs_json"])
                 self.assertEqual(inputs, {"host_os": host_os, "semantic_inputs": "{}"})
+
+    def test_quality_rejects_tag_and_product_semantic_options(self):
+        for overrides in ({"is_tag": "true"}, {"options_raw": '{"product_target":"App"}'},
+                          {"options_raw": '{"test_selectors":["AppTests/Foo"]}'}):
+            with self.subTest(overrides=overrides), self.assertRaises(SystemExit):
+                resolve(operation="quality", **overrides)
+        result = resolve(operation="quality", options_raw='{"runner_label":"macos-latest"}')
+        self.assertEqual(json.loads(result["inputs_json"])["semantic_inputs"], "{}")
 
     def test_only_the_pre_refactor_semantic_options_reach_the_repository_scripts(self):
         options = {"product_target": "App", "test_selectors": ["AppTests/Foo"], "ui_mode": "smoke",
