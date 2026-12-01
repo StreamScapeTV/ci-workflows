@@ -57,6 +57,7 @@ jobs:
       stages: ${{ steps.validate.outputs.stages }}
       options: ${{ steps.validate.outputs.options }}
       job_stages: ${{ steps.validate.outputs.job_stages }}
+      runner_label: ${{ steps.runner.outputs.runner_label }}
     steps:
       - name: Check out Central CI contract and helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -89,6 +90,23 @@ jobs:
             printf 'job_stages=%s\n' "$(jq -c 'map(select(. != "release"))' <<<"$(jq -c '.stages' <<<"${result}")")"
           } >> "${GITHUB_OUTPUT}"
 
+      # The runs-on label of the stage and release jobs: the Linux runner label the owner set for the project in
+      # Agent State (get_ci_runner_label, ci-workflows #1226). A refusal fails the run with its code
+      # (runner_not_configured, repository_not_found, ...); never a guessed label.
+      - name: Resolve runner label
+        id: runner
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
+          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
+        run: |
+          set -Eeuo pipefail
+          resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
+            --repository "${REPOSITORY}" --host-os linux)"
+          echo "${resolved}"
+          grep '^runner_label=' <<<"${resolved}" >> "${GITHUB_OUTPUT}"
+
   node:
     needs: plan
     if: ${{ needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
@@ -101,6 +119,7 @@ jobs:
       stages: ${{ needs.plan.outputs.job_stages }}
       top: ${{ inputs.operation }}
       options: ${{ needs.plan.outputs.options }}
+      runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
@@ -123,6 +142,7 @@ jobs:
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stage: release
+      runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}

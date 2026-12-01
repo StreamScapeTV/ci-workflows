@@ -7,7 +7,8 @@ have one job, `dispatch`, which calls the restored pre-20 Nov `central-ci-dispat
 ui-test go to `validation.repository` (`repository-plan.yml` -> `repository.yml`, the repository's `.ci` script, host OS
 Linux for Gradle and macOS for Xcode). A tag release goes to the repository's release route: `android.yml` (Play),
 `apple.yml` (TestFlight), `library-package-release.yml` (streamscape-media Swift PM and Maven) or `repository.yml`.
-The host class comes from `ci_execution_class.py repository-host`, and logs go to `logs/<project>/<request_id>/`.
+The runner is the label the owner set for the project and OS in Agent State (`get_ci_runner_label`, ci-workflows
+#1226; section Execution class), and logs go to `logs/<project>/<request_id>/`.
 No Agent State lifecycle. The Gradle and Xcode stage, release-stage and execution-class sections below describe
 `ci-gradle-stage.yml`, `ci-xcode-stage.yml`, `ci-gradle-release-stage.yml` and `ci-xcode-release-stage.yml`, which
 nothing calls any more; they stay until AS#1227 proves the restored routes and removes them. The agent runner
@@ -55,8 +56,15 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
 ## Execution class (macOS runner), Central only
 
 Superseded for requests (AS#1225): it describes `ci-xcode-stage.yml`, which nothing calls until AS#1227 removes it. The
-restored workflows take the class from `ci_execution_class.py repository-host` (OS default; streamscape-media on macOS ->
-`macos-latest-xl`) until they read the per-project runner label from Agent State (ci-workflows #1226).
+restored workflows (`repository.yml`, and `maven.yml` for the library-package aggregate) and the Node and Python plan
+jobs read the runner label from Agent State (ci-workflows #1226): `ci_execution_class.py runner-label --repository
+<owner/name> --host-os linux|macos` calls `get_ci_runner_label` with `AGENT_STATE_SUPABASE_URL` and
+`AGENT_STATE_SUPABASE_SECRET_KEY`, and the label is the `runs-on` label (`ubuntu-latest` -> `linux-hosted`,
+`ubuntu-latest-xl` -> `linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` ->
+`macos-high-capacity`, exposed as `CI_HOST_CLASS`). A refusal (`runner_not_configured`, `repository_not_found`,
+`ambiguous_repository`, `invalid_request`), an unreachable Agent State or a label outside that table fails the run with
+its code; there is no fallback label. Node and Python pass the plan job's label to `ci-<ecosystem>-stage.yml` and
+`ci-oci-release-stage.yml` as `runner_label`.
 
 The Xcode `plan` job resolves the **Central execution class** from the repository being built
 (`scripts/ci/ci_execution_class.py`, a reviewed allow-list) and passes it as `execution_class` to
@@ -74,7 +82,7 @@ raw labels exist only in the stage workflows' `runs-on` expression and in `RUNS_
 (a test keeps them equal). Each stage job re-checks the class against the allow-list, requires a
 `macos-high-capacity` job to be called from this repository and to run self-hosted on macOS, and
 exposes the class to the stage process as `CI_HOST_CLASS`. When the Mac is offline the job queues; it
-never falls back to a hosted runner. Gradle, Node and Python keep their hosted runners.
+never falls back to a hosted runner. Node and Python run on their Agent State runner label (above).
 
 Persistent-host hygiene in both Xcode stage jobs (harmless on a hosted runner): the job starts from an
 empty `GITHUB_WORKSPACE`; `TMPDIR` is a private per-run directory under `RUNNER_TEMP`; the user keychain
@@ -101,7 +109,7 @@ for `macos-hosted`: `ci-xcode.yml` passes them only when the plan resolved `maco
 stage hands them to `.ci/release.sh` only on that class. A `macos-high-capacity` release (streamscape-media,
 prepare-only) never receives them, so no store key reaches the persistent host whose caches test code can write.
 
-Nothing calls Agent State, a mirror, Cloudflare Access or Google Drive. **No workflow has a push, tag, pull_request or schedule trigger** (owner decision, 20 Nov 2026): CI runs only when an agent requests it through the runner (`workflow_dispatch`); the stage workflows are `workflow_call` only. Cache writes therefore happen only in explicitly requested runs on the integration branch (non-tag), and the cache-warm entry per toolchain is likewise an explicit request.
+Nothing calls a mirror, Cloudflare Access or Google Drive; the only Agent State call is the runner-label read above (ci-workflows #1226). **No workflow has a push, tag, pull_request or schedule trigger** (owner decision, 20 Nov 2026): CI runs only when an agent requests it through the runner (`workflow_dispatch`); the stage workflows are `workflow_call` only. Cache writes therefore happen only in explicitly requested runs on the integration branch (non-tag), and the cache-warm entry per toolchain is likewise an explicit request.
 
 ## Convention over per-project scripts
 

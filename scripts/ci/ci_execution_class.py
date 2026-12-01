@@ -12,6 +12,9 @@ target, ref) can select a class or a label; the caller only names the repository
 
 ``plan`` writes ``execution_class=<class>`` to ``$GITHUB_OUTPUT``; ``check`` fails when a stage
 job was handed a class that is not the one Central resolves for its repository.
+
+``runner-label`` (ci-workflows #1226) is what the live workflows use: it reads the project's runner label for one OS
+from Agent State (``get_ci_runner_label``) and prints ``runner_label=<label>`` and ``host_class=<class>``.
 """
 from __future__ import annotations
 
@@ -19,6 +22,8 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 
 HOSTED = "macos-hosted"
 HIGH_CAPACITY = "macos-high-capacity"
@@ -45,18 +50,75 @@ def resolve(repository: str) -> str:
     return REPOSITORY_CLASS.get(name, HOSTED)
 
 
-# Restored repository workflows (repository.yml, maven.yml): host class per repository and OS. Until Agent State
-# serves the per-project runner label again (agent-state-supabase #699, AS#1225), it is the pre-20 Nov default of
-# each OS (linux-hosted, macos-hosted) plus this allow-list for macOS.
-REPOSITORY_HOST_CLASS = {"linux": "linux-hosted", "macos": "macos-hosted"}
+# Runner label of a request job (ci-workflows #1226): the label the owner chose for the project and OS in Agent State,
+# read with get_ci_runner_label(repository, os) (agent-state-supabase #699). The label is the runs-on label (the owner's
+# self-hosted runners carry the same labels). A refusal (runner_not_configured, repository_not_found,
+# ambiguous_repository, invalid_request) or an unreachable Agent State fails the run with that code: never a guessed
+# label. Each accepted label maps to its OS and the host class the restored workflows expose as CI_HOST_CLASS; a label
+# outside this table (or of the other OS) fails closed until Central reviews it.
+LABEL_HOST = {
+    "ubuntu-latest": ("linux", "linux-hosted"),
+    "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
+    "macos-latest": ("macos", "macos-hosted"),
+    "macos-latest-xl": ("macos", "macos-high-capacity"),
+}
+HTTP_TIMEOUT_SECONDS = 20
 
 
-def repository_host_class(repository: str, host_os: str) -> str:
-    if host_os not in REPOSITORY_HOST_CLASS:
-        raise SystemExit("repository host OS must be linux or macos")
-    if host_os == "macos" and resolve(repository) == HIGH_CAPACITY:
-        return HIGH_CAPACITY
-    return REPOSITORY_HOST_CLASS[host_os]
+class RunnerLabelError(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(code)
+        self.code = code
+        self.message = message
+
+
+def fetch_runner_label(repository: str, host_os: str, url: str, secret: str, opener=urllib.request) -> dict:
+    request = urllib.request.Request(
+        f"{url.rstrip('/')}/rest/v1/rpc/get_ci_runner_label",
+        data=json.dumps({"p_repository": repository, "p_os": host_os}, separators=(",", ":")).encode(),
+        method="POST",
+        headers={
+            "apikey": secret,
+            "Content-Type": "application/json",
+            "Content-Profile": "agent_api",
+            "Accept-Profile": "agent_api",
+        },
+    )
+    try:
+        with opener.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raise RunnerLabelError("agent_state_unavailable", f"get_ci_runner_label was refused with HTTP {exc.code}") from None
+    except (OSError, urllib.error.URLError):
+        raise RunnerLabelError("agent_state_unavailable", "get_ci_runner_label request failed") from None
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RunnerLabelError("agent_state_unavailable", "get_ci_runner_label returned invalid JSON") from None
+    if not isinstance(value, dict):
+        raise RunnerLabelError("agent_state_unavailable", "get_ci_runner_label returned non-object JSON")
+    return value
+
+
+def runner_label(repository: str, host_os: str, url: str, secret: str, opener=urllib.request) -> tuple[str, str]:
+    """Return (label, host_class) for the repository and OS, or raise RunnerLabelError with the refusal code."""
+    if host_os not in ("linux", "macos"):
+        raise RunnerLabelError("invalid_request", "runner OS must be linux or macos")
+    if not url or not secret:
+        raise RunnerLabelError("agent_state_not_configured",
+                               "AGENT_STATE_SUPABASE_URL and AGENT_STATE_SUPABASE_SECRET_KEY are required")
+    value = fetch_runner_label(repository, host_os, url, secret, opener)
+    if value.get("ok") is not True:
+        code = value.get("code")
+        raise RunnerLabelError(code if isinstance(code, str) and code else "invalid_response",
+                               str(value.get("message") or value.get("field") or ""))
+    label = value.get("label")
+    if not isinstance(label, str) or label not in LABEL_HOST:
+        raise RunnerLabelError("unsupported_runner_label", f"Central has no reviewed host for label {label!r}")
+    label_os, host_class = LABEL_HOST[label]
+    if label_os != host_os:
+        raise RunnerLabelError("unsupported_runner_label", f"label {label} is not a {host_os} runner")
+    return label, host_class
 
 
 def main(argv=None) -> int:
@@ -67,18 +129,23 @@ def main(argv=None) -> int:
     check = sub.add_parser("check", help="fail unless the class is the one Central resolves for the repository")
     check.add_argument("--repository", required=True)
     check.add_argument("--execution-class", required=True)
-    host = sub.add_parser("repository-host", help="write host_class for a restored repository workflow job")
-    host.add_argument("--repository", required=True)
-    host.add_argument("--host-os", required=True)
+    label = sub.add_parser("runner-label", help="print runner_label and host_class from Agent State get_ci_runner_label")
+    label.add_argument("--repository", required=True)
+    label.add_argument("--host-os", required=True)
     args = parser.parse_args(argv)
 
-    if args.command == "repository-host":
-        host_class = repository_host_class(args.repository, args.host_os)
-        output = os.environ.get("GITHUB_OUTPUT")
-        if output:
-            with open(output, "a", encoding="utf-8") as handle:
-                handle.write(f"host_class={host_class}\n")
-        print(f"repository host class {host_class}")
+    if args.command == "runner-label":
+        try:
+            found, host_class = runner_label(args.repository, args.host_os,
+                                             os.environ.get("AGENT_STATE_SUPABASE_URL", ""),
+                                             os.environ.get("AGENT_STATE_SUPABASE_SECRET_KEY", ""))
+        except RunnerLabelError as error:
+            detail = f": {error.message}" if error.message else ""
+            print(f"::error title=CI runner label::get_ci_runner_label {error.code} for {args.repository} "
+                  f"{args.host_os}{detail}", file=sys.stderr)
+            return 1
+        print(f"runner_label={found}")
+        print(f"host_class={host_class}")
         return 0
 
     expected = resolve(args.repository)

@@ -22,6 +22,10 @@ name: Central CI release stage
       stage:
         type: string
         required: true
+      runner_label:
+        description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
+        type: string
+        required: true
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -54,7 +58,7 @@ permissions:
 jobs:
   stage:
     name: ${{ inputs.stage }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 180
     env:
       HAS_DOCKERHUB_READ: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_READ_TOKEN != '' }}

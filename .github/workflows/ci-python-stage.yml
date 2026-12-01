@@ -32,6 +32,10 @@ name: Central CI Python stages
         type: string
         required: false
         default: "{}"
+      runner_label:
+        description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
+        type: string
+        required: true
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -60,7 +64,7 @@ permissions:
 jobs:
   stages:
     name: stages
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 120
     steps:
       - name: stage lint requested

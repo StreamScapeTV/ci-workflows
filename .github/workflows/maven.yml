@@ -64,6 +64,10 @@ name: Maven publication
         required: false
       MAVEN_READ_TOKEN:
         required: false
+      AGENT_STATE_SUPABASE_URL:
+        required: false
+      AGENT_STATE_SUPABASE_SECRET_KEY:
+        required: false
     outputs:
       source_sha:
         description: Exact source SHA observed by Central
@@ -101,12 +105,14 @@ jobs:
             scripts/ci
 
       # Host class: the library-package aggregate publishes on macOS, a direct request on Linux (as before 20 Nov).
-      # The class of the repository comes from ci_execution_class.py until Agent State serves the per-project runner
-      # label again (agent-state-supabase #699, AS#1225).
+      # The aggregate's macOS host is the runner label the owner set in Agent State (get_ci_runner_label,
+      # ci-workflows #1226); a refusal fails the run with its code, never a guessed label.
       - name: Resolve Maven publication host
         id: host
         shell: bash
         env:
+          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
+          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
@@ -137,8 +143,10 @@ jobs:
                 echo "Maven publication of the library-package aggregate requires one immutable repository tag" >&2
                 exit 2
               }
-              emit_host "$(python3 central-ci/scripts/ci/ci_execution_class.py repository-host \
-                --repository "${SOURCE_REPOSITORY}" --host-os macos | sed -n 's/^repository host class //p')"
+              resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
+                --repository "${SOURCE_REPOSITORY}" --host-os macos)"
+              echo "${resolved}"
+              emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")"
               ;;
             *)
               echo "Maven publication parent must be empty or library-package" >&2

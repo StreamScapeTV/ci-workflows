@@ -137,6 +137,10 @@ name: Repository-owned CI
         required: false
       BACKUP_S3_SECRET_ACCESS_KEY:
         required: false
+      AGENT_STATE_SUPABASE_URL:
+        required: false
+      AGENT_STATE_SUPABASE_SECRET_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -161,12 +165,15 @@ jobs:
           sparse-checkout: |
             scripts/ci
 
-      # Host class of the repository and OS: ci_execution_class.py repository-host until Agent State serves the
-      # per-project runner label again (agent-state-supabase #699, AS#1225). No run-permission proof (owner decision 157).
+      # Host of the repository and OS: the runner label the owner set in Agent State (get_ci_runner_label,
+      # ci-workflows #1226); a refusal fails the run with its code, never a guessed label.
+      # No run-permission proof (owner decision 157).
       - name: Resolve repository CI host class
         id: host
         shell: bash
         env:
+          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
+          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
           PARENT: ${{ inputs.parent }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
@@ -238,8 +245,10 @@ jobs:
             linux|macos) ;;
             *) echo "repository CI host_os must be linux or macos" >&2; exit 2 ;;
           esac
-          emit_host "$(python3 central-ci/scripts/ci/ci_execution_class.py repository-host \
-            --repository "${SOURCE_REPOSITORY}" --host-os "${LEGACY_HOST_OS}" | sed -n 's/^repository host class //p')"
+          resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
+            --repository "${SOURCE_REPOSITORY}" --host-os "${LEGACY_HOST_OS}")"
+          echo "${resolved}"
+          emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")"
 
   execute:
     needs: resolve_host

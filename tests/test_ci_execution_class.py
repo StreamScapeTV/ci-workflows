@@ -6,7 +6,9 @@ the shared non-identifying repository fixtures (example-*, other) for every othe
 from __future__ import annotations
 
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -90,23 +92,14 @@ class NoCallerSelectionTests(unittest.TestCase):
         inputs = (entry.get("on") or entry[True])["workflow_dispatch"]["inputs"]
         self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
         # AS#1225: the entry hands off to the restored dispatch; the restored repository workflows resolve the host
-        # class from the repository and OS only (ci_execution_class.py repository-host).
+        # from the repository and OS only (ci_execution_class.py runner-label, Agent State get_ci_runner_label, #1226).
         self.assertEqual(list(entry["jobs"]), ["dispatch"])
         self.assertEqual(entry["jobs"]["dispatch"]["uses"], "./.github/workflows/central-ci-dispatch.yml")
         text = (WORKFLOWS / "ci-xcode.yml").read_text()
         self.assertNotIn("self-hosted", text)
         self.assertNotIn("macos-latest-xl", text)
         for name in ("repository.yml", "maven.yml"):
-            self.assertIn("central-ci/scripts/ci/ci_execution_class.py repository-host", (WORKFLOWS / name).read_text(), name)
-
-    def test_repository_host_class_keeps_the_os_default_and_the_reviewed_mac_only(self):
-        self.assertEqual(execution.repository_host_class(LISTED_REPOSITORY, "macos"), "macos-high-capacity")
-        self.assertEqual(execution.repository_host_class(LISTED_REPOSITORY, "linux"), "linux-hosted")
-        self.assertEqual(execution.repository_host_class(HOSTED_REPOSITORY, "macos"), "macos-hosted")
-        self.assertEqual(execution.repository_host_class(HOSTED_REPOSITORY, "linux"), "linux-hosted")
-        self.assertEqual(execution.repository_host_class(f"Other/{LISTED_NAME}", "macos"), "macos-hosted")
-        with self.assertRaises(SystemExit):
-            execution.repository_host_class(HOSTED_REPOSITORY, "windows")
+            self.assertIn("central-ci/scripts/ci/ci_execution_class.py runner-label", (WORKFLOWS / name).read_text(), name)
 
     def test_request_options_cannot_carry_a_class_or_runner_label(self):
         for key in ("execution_class", "runs_on", "runs-on", "runner", "host_class", "labels"):
@@ -150,6 +143,147 @@ class NoCallerSelectionTests(unittest.TestCase):
                 self.assertNotIn("inputs.", check["run"], "no workflow input is interpolated into shell")
                 run = next(s for s in steps if s.get("id") == "run")
                 self.assertEqual(run["env"]["CENTRAL_EXECUTION_CLASS"], "${{ inputs.execution_class }}")
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+class FakeOpener:
+    def __init__(self, reply=None, error=None):
+        self.reply, self.error, self.requests = reply, error, []
+
+    def urlopen(self, request, timeout):
+        self.requests.append(request)
+        if self.error is not None:
+            raise self.error
+        return FakeResponse(json.dumps(self.reply).encode() if not isinstance(self.reply, bytes) else self.reply)
+
+
+class RunnerLabelTests(unittest.TestCase):
+    """ci-workflows #1226: runs-on comes from Agent State get_ci_runner_label; a refusal fails with its code."""
+
+    URL, SECRET = "https://agent-state.example.test", "test-secret"
+
+    def label(self, reply=None, error=None, host_os="macos", repository=HOSTED_REPOSITORY):
+        opener = FakeOpener(reply, error)
+        return execution.runner_label(repository, host_os, self.URL, self.SECRET, opener), opener
+
+    def refusal(self, **kwargs):
+        with self.assertRaises(execution.RunnerLabelError) as caught:
+            self.label(**kwargs)
+        return caught.exception.code
+
+    def test_the_owner_label_is_the_runs_on_label_with_its_host_class(self):
+        for label, (host_os, host_class) in {
+            "ubuntu-latest": ("linux", "linux-hosted"), "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
+            "macos-latest": ("macos", "macos-hosted"), "macos-latest-xl": ("macos", "macos-high-capacity"),
+        }.items():
+            with self.subTest(label=label):
+                result, opener = self.label({"ok": True, "code": "ok", "label": label}, host_os=host_os)
+                self.assertEqual(result, (label, host_class))
+                request = opener.requests[0]
+                self.assertEqual(request.full_url, f"{self.URL}/rest/v1/rpc/get_ci_runner_label")
+                self.assertEqual(json.loads(request.data), {"p_repository": HOSTED_REPOSITORY, "p_os": host_os})
+                self.assertEqual(request.get_header("Apikey"), self.SECRET)
+                self.assertEqual(request.get_header("Content-profile"), "agent_api")
+
+    def test_a_refusal_fails_with_the_returned_code_and_never_a_guessed_label(self):
+        for code in ("runner_not_configured", "repository_not_found", "ambiguous_repository", "invalid_request"):
+            with self.subTest(code=code):
+                self.assertEqual(self.refusal(reply={"ok": False, "code": code}), code)
+        self.assertEqual(self.refusal(reply={"ok": False}), "invalid_response")
+
+    def test_a_label_without_a_reviewed_host_or_of_the_other_os_fails_closed(self):
+        self.assertEqual(self.refusal(reply={"ok": True, "label": "self-hosted-big"}), "unsupported_runner_label")
+        self.assertEqual(self.refusal(reply={"ok": True, "label": "ubuntu-latest"}, host_os="macos"), "unsupported_runner_label")
+        self.assertEqual(self.refusal(reply={"ok": True, "label": "macos-latest-xl"}, host_os="linux"), "unsupported_runner_label")
+        self.assertEqual(self.refusal(reply={"ok": True}), "unsupported_runner_label")
+
+    def test_an_unreachable_or_unconfigured_agent_state_fails_the_run(self):
+        import urllib.error
+        self.assertEqual(self.refusal(error=urllib.error.URLError("down")), "agent_state_unavailable")
+        self.assertEqual(self.refusal(error=urllib.error.HTTPError(self.URL, 401, "no", {}, None)), "agent_state_unavailable")
+        self.assertEqual(self.refusal(reply=b"not json"), "agent_state_unavailable")
+        self.assertEqual(self.refusal(reply=["x"]), "agent_state_unavailable")
+        self.assertEqual(self.refusal(host_os="windows"), "invalid_request")
+        with self.assertRaises(execution.RunnerLabelError) as caught:
+            execution.runner_label(HOSTED_REPOSITORY, "macos", "", "", FakeOpener())
+        self.assertEqual(caught.exception.code, "agent_state_not_configured")
+
+    def test_the_command_prints_the_label_or_exits_non_zero_with_the_code(self):
+        def run(reply):
+            out, err = io.StringIO(), io.StringIO()
+            env = {"AGENT_STATE_SUPABASE_URL": self.URL, "AGENT_STATE_SUPABASE_SECRET_KEY": self.SECRET}
+            with patch.dict(os.environ, env), patch.object(execution.urllib.request, "urlopen", FakeOpener(reply).urlopen), \
+                    redirect_stdout(out), redirect_stderr(err):
+                code = execution.main(["runner-label", "--repository", LISTED_REPOSITORY, "--host-os", "macos"])
+            return code, out.getvalue(), err.getvalue()
+
+        code, out, _ = run({"ok": True, "code": "ok", "label": "macos-latest-xl"})
+        self.assertEqual((code, out), (0, "runner_label=macos-latest-xl\nhost_class=macos-high-capacity\n"))
+        code, out, err = run({"ok": False, "code": "runner_not_configured", "message": "not set"})
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("get_ci_runner_label runner_not_configured", err)
+        self.assertIn("::error", err)
+
+
+class RunnerLabelWiringTests(unittest.TestCase):
+    SECRETS = ("AGENT_STATE_SUPABASE_URL", "AGENT_STATE_SUPABASE_SECRET_KEY")
+
+    def test_restored_host_jobs_read_the_label_and_fail_on_a_refusal(self):
+        for name in ("repository.yml", "maven.yml"):
+            with self.subTest(workflow=name):
+                document = workflow(name)
+                declared = (document.get("on") or document[True])["workflow_call"]["secrets"]
+                step = next(s for s in document["jobs"]["resolve_host"]["steps"] if s.get("id") == "host")
+                for secret in self.SECRETS:
+                    self.assertIn(secret, declared)
+                    self.assertEqual(step["env"][secret], f"${{{{ secrets.{secret} }}}}")
+                self.assertIn('resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label', step["run"])
+                self.assertIn("set -Eeuo pipefail", step["run"])
+                self.assertNotIn("repository-host", step["run"])
+
+    def test_every_caller_of_a_label_reading_workflow_passes_the_agent_state_secrets(self):
+        readers = {"repository.yml", "maven.yml", "repository-plan.yml", "library-package-release.yml"}
+        callers = 0
+        for path in WORKFLOWS.glob("*.yml"):
+            for job_name, job in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+                if job.get("uses", "").removeprefix("./.github/workflows/") in readers:
+                    callers += 1
+                    with self.subTest(workflow=path.name, job=job_name):
+                        for secret in self.SECRETS:
+                            self.assertEqual(job["secrets"][secret], f"${{{{ secrets.{secret} }}}}")
+        self.assertGreaterEqual(callers, 7)
+
+    def test_node_and_python_stage_jobs_run_on_the_plan_label(self):
+        for ecosystem in ("node", "python"):
+            with self.subTest(ecosystem=ecosystem):
+                entry = workflow(f"ci-{ecosystem}.yml")
+                plan = entry["jobs"]["plan"]
+                self.assertEqual(plan["outputs"]["runner_label"], "${{ steps.runner.outputs.runner_label }}")
+                step = next(s for s in plan["steps"] if s.get("id") == "runner")
+                self.assertIn("ci_execution_class.py runner-label", step["run"])
+                self.assertIn("--host-os linux", step["run"])
+                self.assertEqual(step["env"]["REPOSITORY"], "${{ inputs.repository }}")
+                for secret in self.SECRETS:
+                    self.assertEqual(step["env"][secret], f"${{{{ secrets.{secret} }}}}")
+                for job_name, stage_file, stage_job in ((ecosystem, f"ci-{ecosystem}-stage.yml", "stages"),
+                                                        ("release", "ci-oci-release-stage.yml", "stage")):
+                    self.assertEqual(entry["jobs"][job_name]["with"]["runner_label"], "${{ needs.plan.outputs.runner_label }}")
+                    stage = workflow(stage_file)
+                    self.assertTrue((stage.get("on") or stage[True])["workflow_call"]["inputs"]["runner_label"]["required"])
+                    self.assertEqual(stage["jobs"][stage_job]["runs-on"], "${{ inputs.runner_label }}")
 
 
 class SelfHostedSecretBoundaryTests(unittest.TestCase):
