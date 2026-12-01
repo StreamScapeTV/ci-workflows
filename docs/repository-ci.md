@@ -147,7 +147,14 @@ The current-fleet non-host capability classification and publication migration p
 ## Stage ladder
 
 A `repository-plan` request on Linux (hosted Gradle) runs the stages below its operation
-first in the same job, in the agent runner's order: `lint < test < build < full, ui-test`.
+first, in the agent runner's order: `lint < build < test < full, ui-test` (ci-workflows
+#1234, owner 1 Dec 2026: build first, and test, full and ui-test reuse its output in the
+same job; nothing is built twice and no output moves between stages through the GitHub
+cache). For a `test`, `build`, `full` or `ui-test` request the plan runs two jobs: lane
+`lint` runs only `.ci/lint.sh`, in parallel on its own runner, with its log in the
+`lint/` folder of the request; lane `main` runs `build < test < full / ui-test` in one
+job. A `lint` request and every non-Linux child run all their stages in one job (lane
+`all`). Only lane `main` (or `all`) saves the develop Gradle cache.
 Each stage runs its own fixed `.ci` entrypoint with `CI_OPERATION` set to that stage;
 only the requested operation receives the request's semantic inputs. The first red
 stage fails the request with its status, except `lint` below the requested operation,
@@ -173,7 +180,10 @@ jars) and `wrapper/dists`, plus JDK 25 from `actions/setup-java`. A request whos
 stage ladder reaches `ui-test` also restores the Android SDK `cmdline-tools`, `emulator`
 and `system-images` the repository's `.ci` installs.
 
-- **Develop writes, every ref restores.** The key namespace is
+- **Develop writes, every ref restores.** The native Apple binary-dependency cache follows the same rule: only a
+  `develop` or `main` source saves it (ci-workflows #1234; every dispatch runs on ci-workflows `main`, so
+  the workflow's own ref says nothing about the source).
+- **Develop writes, every ref restores (Gradle).** The key namespace is
   `repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-`; the exact key adds a
   fingerprint of the tracked Gradle inputs and the develop commit. Restores fall back
   to the newest develop cache with the same fingerprint, then to the newest develop

@@ -20,6 +20,11 @@ name: Repository-owned CI
         type: string
         required: false
         default: ""
+      lane:
+        description: "Stage lane of a Linux validation request of repository-plan (ci-workflows #1234): lint (lint only, its own job in parallel), main (build < test < full / ui-test in one job) or all (every stage in order)"
+        type: string
+        required: false
+        default: all
       request_id:
         description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
         type: string
@@ -327,6 +332,7 @@ jobs:
           RELEASE_AUTHORIZED: ${{ inputs.release_authorized }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
           PARENT: ${{ inputs.parent }}
+          LANE: ${{ inputs.lane }}
           CALLER_REPOSITORY: ${{ github.repository }}
           CALLER_REF: ${{ github.ref }}
           CONTRACT: ${{ github.workspace }}/central-ci/contracts/repository-ci-v1.json
@@ -477,20 +483,32 @@ jobs:
               separators=(",", ":"),
           )
 
-          # Stage ladder (AS#1229): a hosted Gradle (Linux) validation request of repository-plan runs the
-          # stages below its operation first, in the agent runner's order (lint < test < build < full, ui-test),
-          # one fixed .ci entrypoint per stage. Lower stages get no semantic inputs: like a local run of the
-          # runner, only the requested operation carries the request's options.
+          # Stage ladder (AS#1229, ci-workflows #1234): a hosted Gradle (Linux) validation request of repository-plan
+          # runs the stages below its operation first, in the agent runner's order (lint < build < test < full,
+          # ui-test), one fixed .ci entrypoint per stage. Build comes first and test, full and ui-test reuse its
+          # output in the same job (owner, 1 Dec 2026: nothing is built twice and no output moves between stages
+          # through the GitHub cache). repository-plan runs lint as its own job in parallel (lane lint) and the
+          # rest in one job (lane main); lane all runs every stage in order. Lower stages get no semantic inputs:
+          # like a local run of the runner, only the requested operation carries the request's options.
           below = {
               "lint": [],
-              "test": ["lint"],
-              "build": ["lint", "test"],
-              "full": ["lint", "test", "build"],
-              "ui-test": ["lint", "test", "build"],
+              "build": ["lint"],
+              "test": ["lint", "build"],
+              "full": ["lint", "build", "test"],
+              "ui-test": ["lint", "build", "test"],
           }
+          lane = os.environ.get("LANE") or "all"
+          if lane not in {"all", "lint", "main"}:
+              raise SystemExit("repository CI stage lane must be all, lint or main")
           ladder = [operation]
           if os.environ.get("PARENT") == "repository-plan" and host_os == "linux" and operation in below:
               ladder = below[operation] + [operation]
+              if lane == "lint":
+                  ladder = ["lint"]
+              elif lane == "main":
+                  ladder = [stage for stage in ladder if stage != "lint" or operation == "lint"]
+          elif lane != "all":
+              raise SystemExit("repository CI stage lanes apply only to a Linux validation request of repository-plan")
           pairs = []
           for stage in ladder:
               stage_entrypoint = entrypoints.get(stage)
@@ -868,6 +886,7 @@ jobs:
           OBSERVED_SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_REF: ${{ inputs.ref }}
+          LANE: ${{ inputs.lane }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
         run: |
           set -Eeuo pipefail
@@ -949,7 +968,9 @@ jobs:
               f"repository-gradle-v3-{environ['RUNNER_OS']}-{environ['RUNNER_ARCH']}-"
               f"{source_repository.replace('/', '-')}-develop-"
           )
-          save_allowed = environ.get("SOURCE_IS_TAG") == "false" and environ.get("SOURCE_REF") == "develop"
+          # The lint lane (ci-workflows #1234) restores the cache but never saves it: one writer per develop commit.
+          save_allowed = (environ.get("SOURCE_IS_TAG") == "false" and environ.get("SOURCE_REF") == "develop"
+                          and environ.get("LANE", "all") != "lint")
           with output_path.open("a", encoding="utf-8") as output:
               output.write(f"fingerprint={fingerprint}\n")
               output.write(f"input_count={len(selected)}\n")
@@ -1503,13 +1524,17 @@ jobs:
           set -Eeuo pipefail
           python3 central-ci/scripts/ci/repository_apple_physical_device.py cleanup
 
+      # Only the source's integration branch saves (develop; main for a library such as streamscape-media; owner,
+      # 1 Dec 2026, ci-workflows #1234): every dispatch runs on ci-workflows main, so github.ref says nothing
+      # about the source branch, and a feature branch must restore the develop cache, never replace it.
       - name: Save native Apple binary artifacts
         if: >-
           ${{ steps.apple_default_cache.outputs.enabled == 'true'
               && steps.apple_default_cache_restore.outputs.cache-hit != 'true'
               && steps.execute_contract.outcome == 'success'
               && github.event_name != 'pull_request'
-              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+              && !inputs.source_is_tag
+              && (inputs.ref == 'develop' || inputs.ref == 'main') }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.apple_default_cache.outputs.path }}

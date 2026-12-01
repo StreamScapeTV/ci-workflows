@@ -209,11 +209,21 @@ jobs:
           fi
           selection="$(python3 central-ci/scripts/ci/repository_execution_plan.py "${args[@]}")"
           os_json="$(jq -c '.operatingSystems' <<<"${selection}")"
-          matrix="$(jq -cn --argjson operating_systems "${os_json}" '{include:[$operating_systems[] | {host_os:.}]}')"
+          single_os="$(jq -r 'length == 1' <<<"${os_json}")"
+          # ci-workflows #1234 (owner, 1 Dec 2026): a Linux test, build, full or ui-test request runs lint as its
+          # own job in parallel (lane lint, log folder lint) and build < test < full / ui-test in one job (lane
+          # main); every other child runs all its stages in one job (lane all).
+          matrix="$(jq -cn --argjson operating_systems "${os_json}" --arg operation "${OPERATION}" --argjson single "${single_os}" '
+            {include: [ $operating_systems[] as $os
+              | if $os == "linux" and ($operation | IN("test", "build", "full", "ui-test"))
+                then {host_os: $os, lane: "lint", log_stage: "lint", log_final: true},
+                     {host_os: $os, lane: "main", log_stage: $operation, log_final: $single}
+                else {host_os: $os, lane: "all", log_stage: $operation, log_final: $single}
+                end ]}')"
           {
             printf 'execution_matrix=%s\n' "${matrix}"
             printf 'plan_source=%s\n' "$(jq -r '.source' <<<"${selection}")"
-            printf 'single_os=%s\n' "$(jq -r 'length == 1' <<<"${os_json}")"
+            printf 'single_os=%s\n' "${single_os}"
           } >> "${GITHUB_OUTPUT}"
 
   execute:
@@ -230,11 +240,12 @@ jobs:
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}
       operation: ${{ inputs.operation }}
       host_os: ${{ matrix.host_os }}
+      lane: ${{ matrix.lane }}
       semantic_inputs_json: ${{ inputs.semantic_inputs_json }}
       release_authorized: ${{ inputs.release_authorized }}
       request_id: ${{ inputs.request_id }}
-      log_stage: ${{ inputs.operation }}
-      log_final_name: ${{ needs.plan.outputs.single_os == 'true' }}
+      log_stage: ${{ matrix.log_stage }}
+      log_final_name: ${{ matrix.log_final }}
       parent: repository-plan
       upload_private_log: ${{ inputs.request_id != '' || inputs.upload_private_log }}
     secrets:

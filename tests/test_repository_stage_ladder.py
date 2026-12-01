@@ -32,7 +32,7 @@ class StageLadderTests(unittest.TestCase):
         cls.steps = {s.get("name"): s for s in workflow["jobs"]["execute"]["steps"] if s.get("name")}
 
     def request(self, operation: str, *, parent: str = "repository-plan", host_os: str = "linux",
-                semantic: dict | None = None) -> subprocess.CompletedProcess[str]:
+                semantic: dict | None = None, lane: str = "all") -> subprocess.CompletedProcess[str]:
         with tempfile.TemporaryDirectory() as td:
             output = Path(td) / "out"
             output.write_text("", encoding="utf-8")
@@ -41,7 +41,7 @@ class StageLadderTests(unittest.TestCase):
                 cwd=ROOT,
                 env={**os.environ, "OPERATION": operation, "HOST_OS": host_os,
                      "RAW_SEMANTIC_INPUTS": json.dumps(semantic or {}), "RELEASE_AUTHORIZED": "false",
-                     "SOURCE_IS_TAG": "false", "PARENT": parent,
+                     "SOURCE_IS_TAG": "false", "PARENT": parent, "LANE": lane,
                      "CALLER_REPOSITORY": "StreamScapeTV/ci-workflows", "CALLER_REF": "refs/heads/main",
                      "CONTRACT": str(CONTRACT), "GITHUB_OUTPUT": str(output)},
                 text=True, capture_output=True, check=False,
@@ -50,18 +50,64 @@ class StageLadderTests(unittest.TestCase):
             return result
 
     def test_ladder_follows_the_runner_order_for_hosted_gradle(self) -> None:
+        # ci-workflows #1234 (owner, 1 Dec 2026): build first, test, full and ui-test reuse it.
         expected = {
             "lint": "lint=.ci/lint.sh",
-            "test": "lint=.ci/lint.sh test=.ci/test.sh",
-            "build": "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh",
-            "full": "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh full=.ci/test-full.sh",
-            "ui-test": "lint=.ci/lint.sh test=.ci/test.sh build=.ci/build.sh ui-test=.ci/test-ui.sh",
+            "build": "lint=.ci/lint.sh build=.ci/build.sh",
+            "test": "lint=.ci/lint.sh build=.ci/build.sh test=.ci/test.sh",
+            "full": "lint=.ci/lint.sh build=.ci/build.sh test=.ci/test.sh full=.ci/test-full.sh",
+            "ui-test": "lint=.ci/lint.sh build=.ci/build.sh test=.ci/test.sh ui-test=.ci/test-ui.sh",
         }
         for operation, ladder in expected.items():
             with self.subTest(operation=operation):
                 result = self.request(operation)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.outputs["stage_ladder"], ladder)
+
+    def test_lanes_split_lint_into_its_own_job(self) -> None:
+        main = {
+            "build": "build=.ci/build.sh",
+            "test": "build=.ci/build.sh test=.ci/test.sh",
+            "full": "build=.ci/build.sh test=.ci/test.sh full=.ci/test-full.sh",
+            "ui-test": "build=.ci/build.sh test=.ci/test.sh ui-test=.ci/test-ui.sh",
+            "lint": "lint=.ci/lint.sh",
+        }
+        for operation, ladder in main.items():
+            with self.subTest(lane="main", operation=operation):
+                result = self.request(operation, lane="main")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.outputs["stage_ladder"], ladder)
+            with self.subTest(lane="lint", operation=operation):
+                result = self.request(operation, lane="lint")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.outputs["stage_ladder"], "lint=.ci/lint.sh")
+        for lane, host_os, parent in (("bogus", "linux", "repository-plan"), ("lint", "macos", "repository-plan"), ("main", "linux", "")):
+            with self.subTest(lane=lane, host_os=host_os, parent=parent):
+                self.assertNotEqual(self.request("test", lane=lane, host_os=host_os, parent=parent).returncode, 0)
+
+    def test_plan_matrix_runs_lint_in_parallel_only_for_linux_validation_above_lint(self) -> None:
+        plan = yaml.safe_load((ROOT / ".github/workflows/repository-plan.yml").read_text(encoding="utf-8"))
+        script = next(s["run"] for s in plan["jobs"]["plan"]["steps"] if s.get("id") == "plan")
+        program = script[script.index("jq -cn --argjson operating_systems"):].split("'", 1)[1].rsplit("')\"", 1)[0]
+        def matrix(operation: str, systems: list[str]) -> list[dict]:
+            single = "true" if len(systems) == 1 else "false"
+            out = subprocess.run(["jq", "-cn", "--argjson", "operating_systems", json.dumps(systems), "--arg", "operation", operation,
+                                  "--argjson", "single", single, program], text=True, capture_output=True, check=True)
+            return json.loads(out.stdout)["include"]
+        self.assertEqual(matrix("test", ["linux"]), [
+            {"host_os": "linux", "lane": "lint", "log_stage": "lint", "log_final": True},
+            {"host_os": "linux", "lane": "main", "log_stage": "test", "log_final": True}])
+        self.assertEqual(matrix("lint", ["linux"]), [{"host_os": "linux", "lane": "all", "log_stage": "lint", "log_final": True}])
+        self.assertEqual(matrix("full", ["macos"]), [{"host_os": "macos", "lane": "all", "log_stage": "full", "log_final": True}])
+        self.assertEqual([m["lane"] for m in matrix("build", ["linux", "macos"])], ["lint", "main", "all"])
+        self.assertEqual([m["log_final"] for m in matrix("build", ["linux", "macos"])], [True, False, False])
+        execute = plan["jobs"]["execute"]["with"]
+        self.assertEqual((execute["lane"], execute["log_stage"], execute["log_final_name"]), ("${{ matrix.lane }}", "${{ matrix.log_stage }}", "${{ matrix.log_final }}"))
+
+    def test_only_the_main_lane_saves_the_develop_gradle_cache(self) -> None:
+        run = self.steps["Resolve bounded Gradle cache identity"]
+        self.assertEqual(run["env"]["LANE"], "${{ inputs.lane }}")
+        self.assertIn('environ.get("LANE", "all") != "lint"', run["run"])
 
     def test_ladder_is_single_stage_outside_hosted_gradle_repository_plan(self) -> None:
         for operation, parent, host_os in (
