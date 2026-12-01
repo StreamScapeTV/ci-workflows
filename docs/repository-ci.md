@@ -449,7 +449,7 @@ targets, package coordinates, store metadata and product semantics.
 Provider publication/signing credentials are not caller-selected capability names. Central supplies the
 existing Apple signing/App Store Connect material only through the four fixed `CI_APPLE_*` variables
 documented above for macOS Repository CI and includes those same values in its redaction surface.
-Linux executions and standalone `quality` receive none of that secret material. Credential presence during other macOS validation
+Linux executions and standalone `quality` receive none of that secret material. Credential presence during macOS validation
 does not grant release or publication authority: `.ci/release.sh` remains separately authorized by
 Central and requires an admitted immutable tag. The repository-owned `.ci/release.sh` owns signing,
 archive/export, validation, upload, and product release semantics; Central accepts no caller-selected
