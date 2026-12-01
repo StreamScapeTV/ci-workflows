@@ -48,8 +48,8 @@ the source repository's default branch (`develop` for iptv-apple, `main` for str
 branch, pull request and tag only restores. No key carries a date. The SwiftPM binary artifacts are a dependency
 cache keyed by the package fingerprint and saved once per fingerprint. The Xcode compilation cache
 (`CI_COMPILATION_CACHE_DIR`, which the project's `.ci` passes to xcodebuild) is a build-output cache keyed by
-the target-branch commit, saved after each target-branch `build`, `test`, `full` or `ui-test` run and restored
-by prefix so the newest entry wins. The CI log shows `===== apple-compilation-cache =====` (hit, matched key)
+the target-branch commit, saved after each successful target-branch `build`, `test`, `full` or `ui-test` run and restored
+by prefix so the newest entry wins; above 4 GiB it is not saved. The CI log shows `===== apple-compilation-cache =====` (hit, matched key)
 and, on a saving run, `===== apple-compilation-cache-save =====` with its file count and size.
 
 ## Where the output goes

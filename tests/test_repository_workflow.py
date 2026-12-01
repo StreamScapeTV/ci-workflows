@@ -915,13 +915,10 @@ class RepositoryWorkflowTests(unittest.TestCase):
 
         prepare = by_name["Prepare bounded Gradle cache save"]
         self.assertIn("steps.gradle_cache_identity.outputs.save_ref == 'true'", prepare["if"])
-        self.assertIn(
-            "(steps.execute_contract.outcome == 'success' || steps.execute_contract.outcome == 'failure')",
-            prepare["if"],
-        )
-        # The dependency key is saved once (no exact hit) and only by a successful run; outputs after every run.
-        self.assertIn("steps.gradle_deps_restore.outputs.cache-hit != 'true'", prepare["env"]["SAVE_DEPS"])
-        self.assertIn("steps.execute_contract.outcome == 'success'", prepare["env"]["SAVE_DEPS"])
+        # ci-workflows #1219: both groups save only after a successful target-branch run; the dependency key once.
+        self.assertIn("steps.execute_contract.outcome == 'success'", prepare["if"])
+        self.assertNotIn("failure", prepare["if"])
+        self.assertEqual(prepare["env"]["SAVE_DEPS"], "${{ steps.gradle_deps_restore.outputs.cache-hit != 'true' }}")
         self.assertEqual(prepare["env"]["SAVE_OUTPUTS"], "${{ steps.gradle_outputs_restore.outputs.cache-hit != 'true' }}")
         self.assertEqual(prepare["env"]["CACHE_SECRET_REGISTRY_READ_TOKEN"], "${{ secrets.REGISTRY_READ_TOKEN }}")
         prepare_script = prepare["run"]

@@ -41,7 +41,7 @@ iptv-android); every other branch, pull request and tag only restores. No key ca
 
 - dependencies (`caches/modules-2`, `caches/transforms-*`, `caches/jars-*`, `caches/<version>/`, `wrapper/dists`):
   key `...-<target>-deps-<fingerprint of the Gradle inputs>`, saved once per fingerprint by a successful run;
-- build outputs (`caches/build-cache-1`): key `...-<target>-outputs-<fingerprint>-<commit>`, saved after each
+- build outputs (`caches/build-cache-1`): key `...-<target>-outputs-<fingerprint>-<commit>`, saved after each successful
   target-branch run, restored by prefix so the newest entry wins.
 
 A lint request or the lint lane never saves. The CI log shows `===== gradle-cache =====` with

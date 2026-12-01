@@ -196,11 +196,12 @@ and `system-images` the repository's `.ci` installs.
   restore falls back to the newest dependency cache of the repository), the Android SDK packages (fingerprint of
   `.ci`) and the native Apple binary artifacts (SwiftPM fingerprint).
 - **Build-output caches** grow with every commit, so they are keyed by the target-branch commit, saved after
-  each target-branch run (also a red one) and restored by prefix so the newest entry wins: the Gradle build
+  each successful target-branch run and restored by prefix so the newest entry wins: the Gradle build
   cache `...-<target>-outputs-<fingerprint>-<commit>` (falls back to the newest entry of the same fingerprint,
   then of the repository) and, on GitHub-hosted macOS, the Xcode compilation cache
   `apple-compilation-v1-<OS>-<arch>-<owner>-<repo>-<target>-<commit>`, passed to the repository's `.ci` as
-  `CI_COMPILATION_CACHE_DIR`. Credentials stay outside the cached paths and a Gradle save is refused when a
+  `CI_COMPILATION_CACHE_DIR` (not saved above 4 GiB).
+  Credentials stay outside the cached paths and a Gradle save is refused when a
   cached file holds a configured credential value. The CI log records each restore (hit, matched key) and each
   save's file count and size (`gradle-cache-save`, `apple-compilation-cache-save`).
 - **Warm-up after a merge.** `gradle-develop-warmup.yml` checks, every 15 minutes, the

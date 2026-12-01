@@ -365,6 +365,8 @@ class CacheTargetBranchTests(unittest.TestCase):
                          "${{ steps.cache_target.outputs.save_ref }}")
         for name in ("Save native Apple binary artifacts", "Record Swift compilation cache size"):
             self.assertIn("steps.cache_target.outputs.save_ref == 'true'", self.steps[name]["if"])
+        # A lint request only restores (docs/repository-ci.md), the Apple dependency cache too.
+        self.assertIn("inputs.operation != 'lint'", self.steps["Save native Apple binary artifacts"]["if"])
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("inputs.ref == 'develop'", text)
         self.assertNotIn('environ.get("SOURCE_REF") == "develop"', text)
@@ -390,6 +392,32 @@ class CacheTargetBranchTests(unittest.TestCase):
         self.assertEqual(restore["with"]["path"], save["with"]["path"])
         self.assertEqual(save["with"]["key"], restore["with"]["key"])
         self.assertIn("steps.apple_compilation_cache_size.outputs.save_allowed == 'true'", save["if"])
+        size = self.steps["Record Swift compilation cache size"]
+        self.assertIn("steps.execute_contract.outcome == 'success'", size["if"])
+        self.assertNotIn("failure", size["if"])
+        self.assertIn("$((4 * 1024 * 1024))", size["run"])
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            cache.mkdir()
+            def allowed(kib: str | None) -> str:
+                bindir = Path(td) / "bin"
+                bindir.mkdir(exist_ok=True)
+                fake = bindir / "du"
+                if kib is None:
+                    fake.unlink(missing_ok=True)
+                else:
+                    fake.write_text(f"#!/bin/sh\nprintf '%s\\t%s\\n' {kib} \"$2\"\n", encoding="utf-8")
+                    fake.chmod(0o755)
+                output = Path(td) / "out"
+                output.write_text("", encoding="utf-8")
+                subprocess.run(["bash", "-c", size["run"]], check=True, capture_output=True,
+                               env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "CACHE_PATH": str(cache),
+                                    "CI_LOG": str(Path(td) / "ci.log"), "GITHUB_OUTPUT": str(output)})
+                return _outputs(output)["save_allowed"]
+            self.assertEqual(allowed(None), "false")  # empty cache
+            (cache / "entry").write_bytes(b"x")
+            self.assertEqual(allowed("1024"), "true")
+            self.assertEqual(allowed(str(4 * 1024 * 1024 + 1)), "false")
         execute = self.steps["Execute fixed repository-owned entrypoint"]
         self.assertEqual(execute["env"]["COMPILATION_CACHE_DIR"], "${{ steps.apple_compilation_cache.outputs.path }}")
         self.assertIn('export CI_COMPILATION_CACHE_DIR="${COMPILATION_CACHE_DIR}"', execute["run"])
