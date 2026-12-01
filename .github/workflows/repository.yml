@@ -574,6 +574,7 @@ jobs:
         env:
           ENTRYPOINT: ${{ steps.request.outputs.entrypoint }}
           STAGE_LADDER: ${{ steps.request.outputs.stage_ladder }}
+          LANE: ${{ inputs.lane }}
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
           set -Eeuo pipefail
@@ -647,6 +648,12 @@ jobs:
             fi
             verified_ladder="${verified_ladder:+${verified_ladder} }${stage_entry}"
           done
+          if test -z "${verified_ladder}" && test "${LANE:-all}" = lint; then
+            # ci-workflows #1234: a source without .ci/lint.sh (an older branch) leaves the lint job nothing to run;
+            # it ends green and says so, and never falls back to the requested operation's entrypoint.
+            echo "no lint stage in this source: the lint job has nothing to run"
+            verified_ladder=none
+          fi
           test -n "${verified_ladder}" || {
             echo "repository CI stage ladder is empty" >&2
             exit 2
@@ -1441,9 +1448,12 @@ jobs:
           stage_results="${RUNNER_TEMP}/central-stage-results.txt"
           : > "${stage_results}"
           STAGE_LADDER="${STAGE_LADDER:-${OPERATION}=${ENTRYPOINT}}"
+          no_lint_stage=false
+          if test "${STAGE_LADDER}" = none; then STAGE_LADDER=""; no_lint_stage=true; fi
           set +e
           (
             cd source
+            if test "${no_lint_stage}" = true; then printf '## no lint stage in this source (.ci/lint.sh is not tracked)\n'; fi
             for stage_entry in ${STAGE_LADDER}; do
               stage="${stage_entry%%=*}"
               ENTRYPOINT="${stage_entry#*=}"
