@@ -284,6 +284,14 @@ class RunnerLabelWiringTests(unittest.TestCase):
                     stage = workflow(stage_file)
                     self.assertTrue((stage.get("on") or stage[True])["workflow_call"]["inputs"]["runner_label"]["required"])
                     self.assertEqual(stage["jobs"][stage_job]["runs-on"], "${{ inputs.runner_label }}")
+                    steps = stage["jobs"][stage_job]["steps"]
+                    check = next(s for s in steps if s.get("name") == "Assert reviewed Linux high-capacity runner")
+                    names = [s.get("name", "") for s in steps]
+                    self.assertLess(names.index(check["name"]), names.index("Check out Central CI contract and helpers"))
+                    self.assertEqual(check["name"], "Assert reviewed Linux high-capacity runner")
+                    self.assertEqual(check["if"], "${{ inputs.runner_label == 'ubuntu-latest-xl' }}")
+                    self.assertIn('test "${RUNNER_ENVIRONMENT}" = self-hosted', check["run"])
+                    self.assertIn('test "${RUNNER_OS}" = Linux', check["run"])
 
 
 class SelfHostedSecretBoundaryTests(unittest.TestCase):

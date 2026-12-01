@@ -136,6 +136,7 @@ jobs:
 
           case "${PARENT}" in
             "")
+              # No caller reaches this: library-package-release.yml is the only caller of maven.yml (parent library-package).
               emit_host linux-hosted
               ;;
             library-package)
