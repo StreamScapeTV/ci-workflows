@@ -14,7 +14,7 @@ target, ref) can select a class or a label; the caller only names the repository
 job was handed a class that is not the one Central resolves for its repository.
 
 ``runner-label`` (ci-workflows #1226) is what the live workflows use: it reads the project's runner label for one OS
-from Agent State (``get_ci_runner_label``) and prints ``runner_label=<label>`` and ``host_class=<class>``.
+from Agent State (``get_ci_runner_label`` through the Agent State mirror) and prints ``runner_label=<label>`` and ``host_class=<class>``.
 """
 from __future__ import annotations
 
@@ -72,13 +72,21 @@ class RunnerLabelError(Exception):
         self.message = message
 
 
-def fetch_runner_label(repository: str, host_os: str, url: str, secret: str, opener=urllib.request) -> dict:
+# The read goes through the Agent State mirror (MIRROR_URL, the self-hosted Agent State the runner uses): Cloudflare
+# Access service token first, then Kong key-auth on apikey (PostgREST role from the Bearer token).
+CONFIG = ("MIRROR_URL", "MIRROR_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
+
+
+def fetch_runner_label(repository: str, host_os: str, config: dict, opener=urllib.request) -> dict:
     request = urllib.request.Request(
-        f"{url.rstrip('/')}/rest/v1/rpc/get_ci_runner_label",
+        f"{config['MIRROR_URL'].rstrip('/')}/rest/v1/rpc/get_ci_runner_label",
         data=json.dumps({"p_repository": repository, "p_os": host_os}, separators=(",", ":")).encode(),
         method="POST",
         headers={
-            "apikey": secret,
+            "apikey": config["MIRROR_API_KEY"],
+            "Authorization": f"Bearer {config['MIRROR_API_KEY']}",
+            "CF-Access-Client-Id": config["CF_ACCESS_CLIENT_ID"],
+            "CF-Access-Client-Secret": config["CF_ACCESS_CLIENT_SECRET"],
             "Content-Type": "application/json",
             "Content-Profile": "agent_api",
             "Accept-Profile": "agent_api",
@@ -100,14 +108,15 @@ def fetch_runner_label(repository: str, host_os: str, url: str, secret: str, ope
     return value
 
 
-def runner_label(repository: str, host_os: str, url: str, secret: str, opener=urllib.request) -> tuple[str, str]:
+def runner_label(repository: str, host_os: str, config: dict, opener=urllib.request) -> tuple[str, str]:
     """Return (label, host_class) for the repository and OS, or raise RunnerLabelError with the refusal code."""
     if host_os not in ("linux", "macos"):
         raise RunnerLabelError("invalid_request", "runner OS must be linux or macos")
-    if not url or not secret:
+    missing = [name for name in CONFIG if not config.get(name)]
+    if missing:
         raise RunnerLabelError("agent_state_not_configured",
-                               "AGENT_STATE_SUPABASE_URL and AGENT_STATE_SUPABASE_SECRET_KEY are required")
-    value = fetch_runner_label(repository, host_os, url, secret, opener)
+                               f"{', '.join(CONFIG)} are required; missing {', '.join(missing)}")
+    value = fetch_runner_label(repository, host_os, config, opener)
     if value.get("ok") is not True:
         code = value.get("code")
         raise RunnerLabelError(code if isinstance(code, str) and code else "invalid_response",
@@ -137,8 +146,7 @@ def main(argv=None) -> int:
     if args.command == "runner-label":
         try:
             found, host_class = runner_label(args.repository, args.host_os,
-                                             os.environ.get("AGENT_STATE_SUPABASE_URL", ""),
-                                             os.environ.get("AGENT_STATE_SUPABASE_SECRET_KEY", ""))
+                                             {name: os.environ.get(name, "") for name in CONFIG})
         except RunnerLabelError as error:
             detail = f": {error.message}" if error.message else ""
             print(f"::error title=CI runner label::get_ci_runner_label {error.code} for {args.repository} "

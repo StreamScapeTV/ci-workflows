@@ -58,8 +58,8 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
 Superseded for requests (AS#1225): it describes `ci-xcode-stage.yml`, which nothing calls until AS#1227 removes it. The
 restored workflows (`repository.yml`, and `maven.yml` for the library-package aggregate) and the Node and Python plan
 jobs read the runner label from Agent State (ci-workflows #1226): `ci_execution_class.py runner-label --repository
-<owner/name> --host-os linux|macos` calls `get_ci_runner_label` with `AGENT_STATE_SUPABASE_URL` and
-`AGENT_STATE_SUPABASE_SECRET_KEY`, and the label is the `runs-on` label (`ubuntu-latest` -> `linux-hosted`,
+<owner/name> --host-os linux|macos` calls `get_ci_runner_label` through the Agent State mirror
+(`vars.MIRROR_URL`, secrets `MIRROR_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`; only the label step gets them), and the label is the `runs-on` label (`ubuntu-latest` -> `linux-hosted`,
 `ubuntu-latest-xl` -> `linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` ->
 `macos-high-capacity`, exposed as `CI_HOST_CLASS`). A refusal (`runner_not_configured`, `repository_not_found`,
 `ambiguous_repository`, `invalid_request`), an unreachable Agent State or a label outside that table fails the run with
@@ -109,7 +109,7 @@ for `macos-hosted`: `ci-xcode.yml` passes them only when the plan resolved `maco
 stage hands them to `.ci/release.sh` only on that class. A `macos-high-capacity` release (streamscape-media,
 prepare-only) never receives them, so no store key reaches the persistent host whose caches test code can write.
 
-Nothing calls a mirror, Cloudflare Access or Google Drive; the only Agent State call is the runner-label read above (ci-workflows #1226). **No workflow has a push, tag, pull_request or schedule trigger** (owner decision, 20 Nov 2026): CI runs only when an agent requests it through the runner (`workflow_dispatch`); the stage workflows are `workflow_call` only. Cache writes therefore happen only in explicitly requested runs on the integration branch (non-tag), and the cache-warm entry per toolchain is likewise an explicit request.
+Nothing calls Google Drive; the only Agent State call (through the Agent State mirror and Cloudflare Access) is the runner-label read above (ci-workflows #1226). **No workflow has a push, tag, pull_request or schedule trigger** (owner decision, 20 Nov 2026): CI runs only when an agent requests it through the runner (`workflow_dispatch`); the stage workflows are `workflow_call` only. Cache writes therefore happen only in explicitly requested runs on the integration branch (non-tag), and the cache-warm entry per toolchain is likewise an explicit request.
 
 ## Convention over per-project scripts
 

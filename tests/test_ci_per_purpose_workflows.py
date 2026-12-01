@@ -16,6 +16,12 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+MIRROR_LABEL_ENV = {
+    "MIRROR_URL": "${{ vars.MIRROR_URL }}",
+    "MIRROR_API_KEY": "${{ secrets.MIRROR_API_KEY }}",
+    "CF_ACCESS_CLIENT_ID": "${{ secrets.CF_ACCESS_CLIENT_ID }}",
+    "CF_ACCESS_CLIENT_SECRET": "${{ secrets.CF_ACCESS_CLIENT_SECRET }}",
+}
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 
@@ -496,8 +502,20 @@ class WorkflowShapeTests(unittest.TestCase):
         for path in self.all_paths():
             text = path.read_text()
             if path.name in ("ci-node.yml", "ci-python.yml"):
-                # the plan job's one Agent State read, the runner label (ci-workflows #1226)
-                text = text.replace("AGENT_STATE_SUPABASE_URL", "").replace("AGENT_STATE_SUPABASE_SECRET_KEY", "")
+                # the plan job's one Agent State read, the runner label through the mirror (ci-workflows #1226): exactly
+                # these four env lines, only in the plan job's runner step
+                document = yaml.safe_load(text)
+                for job_name, job in document["jobs"].items():
+                    for step in job.get("steps", []):
+                        env = set(step.get("env") or {})
+                        if job_name == "plan" and step.get("id") == "runner":
+                            self.assertTrue(set(MIRROR_LABEL_ENV) <= env, path.name)
+                        else:
+                            self.assertFalse(set(MIRROR_LABEL_ENV) & env, f"{path.name}:{job_name}")
+                for name, value in MIRROR_LABEL_ENV.items():
+                    line = f"          {name}: {value}\n"
+                    self.assertEqual(text.count(line), 1, f"{path.name}: {name}")
+                    text = text.replace(line, "")
             for forbidden in ("agent-state", "AGENT_STATE", "MIRROR", "CF_ACCESS", "ci_run_id", "claim_ci_",
                               "google-drive", "GOOGLE_DRIVE", "CI_PROGRESS", "CI_LOG_UPLOADER", "secrets: inherit", "max-parallel"):
                 if forbidden == "secrets: inherit" and path.name in ("ci-gradle.yml", "ci-xcode.yml"):

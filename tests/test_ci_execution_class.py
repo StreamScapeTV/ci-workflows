@@ -173,11 +173,13 @@ class FakeOpener:
 class RunnerLabelTests(unittest.TestCase):
     """ci-workflows #1226: runs-on comes from Agent State get_ci_runner_label; a refusal fails with its code."""
 
-    URL, SECRET = "https://agent-state.example.test", "test-secret"
+    URL = "https://mirror.example.test"
+    CONFIG = {"MIRROR_URL": URL, "MIRROR_API_KEY": "test-key", "CF_ACCESS_CLIENT_ID": "test-id",
+              "CF_ACCESS_CLIENT_SECRET": "test-access-secret"}
 
     def label(self, reply=None, error=None, host_os="macos", repository=HOSTED_REPOSITORY):
         opener = FakeOpener(reply, error)
-        return execution.runner_label(repository, host_os, self.URL, self.SECRET, opener), opener
+        return execution.runner_label(repository, host_os, self.CONFIG, opener), opener
 
     def refusal(self, **kwargs):
         with self.assertRaises(execution.RunnerLabelError) as caught:
@@ -195,8 +197,13 @@ class RunnerLabelTests(unittest.TestCase):
                 request = opener.requests[0]
                 self.assertEqual(request.full_url, f"{self.URL}/rest/v1/rpc/get_ci_runner_label")
                 self.assertEqual(json.loads(request.data), {"p_repository": HOSTED_REPOSITORY, "p_os": host_os})
-                self.assertEqual(request.get_header("Apikey"), self.SECRET)
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(request.get_header("Apikey"), "test-key")
+                self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
+                self.assertEqual(request.get_header("Cf-access-client-id"), "test-id")
+                self.assertEqual(request.get_header("Cf-access-client-secret"), "test-access-secret")
                 self.assertEqual(request.get_header("Content-profile"), "agent_api")
+                self.assertEqual(request.get_header("Accept-profile"), "agent_api")
 
     def test_a_refusal_fails_with_the_returned_code_and_never_a_guessed_label(self):
         for code in ("runner_not_configured", "repository_not_found", "ambiguous_repository", "invalid_request"):
@@ -217,15 +224,20 @@ class RunnerLabelTests(unittest.TestCase):
         self.assertEqual(self.refusal(reply=b"not json"), "agent_state_unavailable")
         self.assertEqual(self.refusal(reply=["x"]), "agent_state_unavailable")
         self.assertEqual(self.refusal(host_os="windows"), "invalid_request")
-        with self.assertRaises(execution.RunnerLabelError) as caught:
-            execution.runner_label(HOSTED_REPOSITORY, "macos", "", "", FakeOpener())
-        self.assertEqual(caught.exception.code, "agent_state_not_configured")
+        for name in self.CONFIG:
+            with self.subTest(missing=name), self.assertRaises(execution.RunnerLabelError) as caught:
+                opener = FakeOpener()
+                execution.runner_label(HOSTED_REPOSITORY, "macos", {**self.CONFIG, name: ""}, opener)
+            self.assertEqual(caught.exception.code, "agent_state_not_configured")
+            self.assertIn(f"missing {name}", caught.exception.message)
+            for required in self.CONFIG:
+                self.assertIn(required, caught.exception.message)
+            self.assertEqual(opener.requests, [])
 
     def test_the_command_prints_the_label_or_exits_non_zero_with_the_code(self):
         def run(reply):
             out, err = io.StringIO(), io.StringIO()
-            env = {"AGENT_STATE_SUPABASE_URL": self.URL, "AGENT_STATE_SUPABASE_SECRET_KEY": self.SECRET}
-            with patch.dict(os.environ, env), patch.object(execution.urllib.request, "urlopen", FakeOpener(reply).urlopen), \
+            with patch.dict(os.environ, self.CONFIG), patch.object(execution.urllib.request, "urlopen", FakeOpener(reply).urlopen), \
                     redirect_stdout(out), redirect_stderr(err):
                 code = execution.main(["runner-label", "--repository", LISTED_REPOSITORY, "--host-os", "macos"])
             return code, out.getvalue(), err.getvalue()
@@ -236,10 +248,15 @@ class RunnerLabelTests(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertIn("get_ci_runner_label runner_not_configured", err)
         self.assertIn("::error", err)
+        with patch.dict(os.environ, {name: "" for name in self.CONFIG}), redirect_stdout(io.StringIO()), \
+                redirect_stderr(err := io.StringIO()):
+            self.assertEqual(execution.main(["runner-label", "--repository", LISTED_REPOSITORY, "--host-os", "linux"]), 1)
+        self.assertIn("get_ci_runner_label agent_state_not_configured", err.getvalue())
+        self.assertIn("MIRROR_URL, MIRROR_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET are required", err.getvalue())
 
 
 class RunnerLabelWiringTests(unittest.TestCase):
-    SECRETS = ("AGENT_STATE_SUPABASE_URL", "AGENT_STATE_SUPABASE_SECRET_KEY")
+    SECRETS = ("MIRROR_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
 
     def test_restored_host_jobs_read_the_label_and_fail_on_a_refusal(self):
         for name in ("repository.yml", "maven.yml"):
@@ -247,9 +264,14 @@ class RunnerLabelWiringTests(unittest.TestCase):
                 document = workflow(name)
                 declared = (document.get("on") or document[True])["workflow_call"]["secrets"]
                 step = next(s for s in document["jobs"]["resolve_host"]["steps"] if s.get("id") == "host")
+                self.assertEqual(step["env"]["MIRROR_URL"], "${{ vars.MIRROR_URL }}")
                 for secret in self.SECRETS:
                     self.assertIn(secret, declared)
                     self.assertEqual(step["env"][secret], f"${{{{ secrets.{secret} }}}}")
+                for job_name, job in document["jobs"].items():
+                    for other in job.get("steps", []):
+                        if other is not step:
+                            self.assertFalse({"MIRROR_URL", *self.SECRETS} & set(other.get("env") or {}), job_name)
                 self.assertIn('resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label', step["run"])
                 self.assertIn("set -Eeuo pipefail", step["run"])
                 self.assertNotIn("repository-host", step["run"])
@@ -276,6 +298,7 @@ class RunnerLabelWiringTests(unittest.TestCase):
                 self.assertIn("ci_execution_class.py runner-label", step["run"])
                 self.assertIn("--host-os linux", step["run"])
                 self.assertEqual(step["env"]["REPOSITORY"], "${{ inputs.repository }}")
+                self.assertEqual(step["env"]["MIRROR_URL"], "${{ vars.MIRROR_URL }}")
                 for secret in self.SECRETS:
                     self.assertEqual(step["env"][secret], f"${{{{ secrets.{secret} }}}}")
                 for job_name, stage_file, stage_job in ((ecosystem, f"ci-{ecosystem}-stage.yml", "stages"),

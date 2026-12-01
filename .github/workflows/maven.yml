@@ -64,9 +64,11 @@ name: Maven publication
         required: false
       MAVEN_READ_TOKEN:
         required: false
-      AGENT_STATE_SUPABASE_URL:
+      MIRROR_API_KEY:
         required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
+      CF_ACCESS_CLIENT_ID:
+        required: false
+      CF_ACCESS_CLIENT_SECRET:
         required: false
     outputs:
       source_sha:
@@ -105,14 +107,17 @@ jobs:
             scripts/ci
 
       # Host class: the library-package aggregate publishes on macOS, a direct request on Linux (as before 20 Nov).
-      # The aggregate's macOS host is the runner label the owner set in Agent State (get_ci_runner_label,
-      # ci-workflows #1226); a refusal fails the run with its code, never a guessed label.
+      # The aggregate's macOS host is the runner label the owner set in Agent State through the
+      # Agent State mirror (get_ci_runner_label, ci-workflows #1226); a refusal fails the run with its code, never a
+      # guessed label.
       - name: Resolve Maven publication host
         id: host
         shell: bash
         env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
+          MIRROR_URL: ${{ vars.MIRROR_URL }}
+          MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}

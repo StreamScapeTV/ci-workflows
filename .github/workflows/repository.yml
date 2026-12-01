@@ -137,9 +137,11 @@ name: Repository-owned CI
         required: false
       BACKUP_S3_SECRET_ACCESS_KEY:
         required: false
-      AGENT_STATE_SUPABASE_URL:
+      MIRROR_API_KEY:
         required: false
-      AGENT_STATE_SUPABASE_SECRET_KEY:
+      CF_ACCESS_CLIENT_ID:
+        required: false
+      CF_ACCESS_CLIENT_SECRET:
         required: false
 
 permissions:
@@ -165,15 +167,18 @@ jobs:
           sparse-checkout: |
             scripts/ci
 
-      # Host of the repository and OS: the runner label the owner set in Agent State (get_ci_runner_label,
-      # ci-workflows #1226); a refusal fails the run with its code, never a guessed label.
+      # Host of the repository and OS: the runner label the owner set in Agent State through the
+      # Agent State mirror (get_ci_runner_label, ci-workflows #1226); a refusal fails the run with its code, never a
+      # guessed label.
       # No run-permission proof (owner decision 157).
       - name: Resolve repository CI host class
         id: host
         shell: bash
         env:
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
+          MIRROR_URL: ${{ vars.MIRROR_URL }}
+          MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           PARENT: ${{ inputs.parent }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}

@@ -91,15 +91,17 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       # The runs-on label of the stage and release jobs: the Linux runner label the owner set for the project in
-      # Agent State (get_ci_runner_label, ci-workflows #1226). A refusal fails the run with its code
+      # Agent State, read through the Agent State mirror (get_ci_runner_label, ci-workflows #1226). A refusal fails the run with its code
       # (runner_not_configured, repository_not_found, ...); never a guessed label.
       - name: Resolve runner label
         id: runner
         shell: bash
         env:
           REPOSITORY: ${{ inputs.repository }}
-          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
+          MIRROR_URL: ${{ vars.MIRROR_URL }}
+          MIRROR_API_KEY: ${{ secrets.MIRROR_API_KEY }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: |
           set -Eeuo pipefail
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \

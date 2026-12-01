@@ -138,10 +138,9 @@ class HandOffWiringTests(unittest.TestCase):
             self.assertEqual(dispatch["jobs"][job]["with"]["request_id"], "${{ inputs.request_id }}", job)
 
     def test_restored_workflows_keep_no_agent_state_call(self):
-        # The one Agent State read is the runner label (ci-workflows #1226): only its two secrets may appear.
+        # The one Agent State read is the runner label through the mirror (ci-workflows #1226).
         for name in RESTORED:
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
-            text = text.replace("AGENT_STATE_SUPABASE_URL", "").replace("AGENT_STATE_SUPABASE_SECRET_KEY", "")
             for forbidden in ("actions/agent-state", "claim_ci_run", "get_project_state", "transition_ci_run",
                               "resolve_repository_ci_host_class", "AGENT_STATE", "inputs.ci_run_id",
                               "trusted_capability_ci_run_id", "GOOGLE_DRIVE"):
