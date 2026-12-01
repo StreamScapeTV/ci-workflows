@@ -108,5 +108,72 @@ class AppleWorkflowTests(unittest.TestCase):
         self.assertIn("always()", cleanup["if"])
         self.assertIn("distribution-cleanup", cleanup["run"])
 
+    def test_media_helper_step_runs_only_for_a_source_that_ships_the_helper(self) -> None:
+        # The product resolves the Media package remotely and has no bootstrap helper (ci-workflows #1227).
+        step = self.execute_steps["Materialize fixed Streamscape Media Apple dependency"]
+        self.assertIn("hashFiles('scripts/bootstrap-streamscape-media-binary.sh') != ''", step["if"])
+        self.assertNotIn("test_profile", step["if"])
+        self.assertNotIn("testflight'", step["if"])  # nothing forces the step for a TestFlight run
+        self.assertNotIn("Missing required Apple bootstrap helper", step["run"])
+        self.assertNotIn("test -f \"${helper}\"", step["run"])
+
+    def test_remote_media_package_gets_the_private_git_connection_and_native_netrc(self) -> None:
+        names = [s.get("name") for s in self.workflow["jobs"]["execute"]["steps"]]
+        connect = self.execute_steps["Connect to private Git service for Apple dependency materialization"]
+        self.assertIn("inputs.repository || github.repository", connect["if"])
+        prepare = self.execute_steps["Prepare private package credentials for native Xcode package resolution"]
+        expose = self.execute_steps["Expose private package credentials to native Xcode package resolution"]
+        helper_file = "hashFiles('scripts/bootstrap-streamscape-media-binary.sh')"
+        materialize = self.execute_steps["Materialize fixed Streamscape Media Apple dependency"]
+        for step in (prepare, expose):
+            # gated to the product, TestFlight, and only when the retired helper is absent (never both with the helper step)
+            self.assertIn("inputs.test_profile == 'testflight'", step["if"])
+            self.assertIn("(inputs.repository || github.repository) ==", step["if"])
+            self.assertIn(f"{helper_file} == ''", step["if"])
+            self.assertNotIn("continue-on-error", step)
+            self.assertNotIn("id", step)
+        self.assertIn(f"{helper_file} != ''", materialize["if"])
+        # the secrets live only in the step that writes the file; the helper runs without them
+        self.assertEqual(prepare["env"], {
+            "GITHUB_SOURCE_TOKEN": "${{ steps.source.outputs.token || github.token }}",
+            "REGISTRY_USERNAME": "${{ secrets.FORGEJO_REGISTRY_USERNAME }}",
+            "REGISTRY_READ_TOKEN": "${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}",
+        })
+        self.assertIn("machine github.com", prepare["run"])
+        self.assertIn("machine git.faruqi.dev", prepare["run"])
+        self.assertNotIn("repository_macos_netrc.py", prepare["run"])
+        self.assertNotIn("env", expose)
+        self.assertNotIn("secrets.", expose["run"])
+        self.assertIn("repository_macos_netrc.py\" install", expose["run"])
+        order = [names.index(n) for n in (
+            "Connect to private Git service for Apple dependency materialization",
+            prepare["name"], expose["name"], "Run fixed Apple lane", "Clean TestFlight credential and release state")]
+        self.assertEqual(order, sorted(order))
+
+    def test_netrc_cleanup_always_removes_the_secret_copy_even_when_the_helper_fails(self) -> None:
+        cleanup = self.execute_steps["Clean TestFlight credential and release state"]
+        self.assertIn("always()", cleanup["if"])
+        self.assertNotIn("continue-on-error", cleanup)
+        run = cleanup["run"]
+        helper = run.index("repository_macos_netrc.py\" cleanup || native_netrc_cleanup_status=$?")
+        remove = run.index('rm -rf -- "${auth_root}"')
+        self.assertLess(helper, remove)
+        self.assertLess(remove, run.index('exit "${native_netrc_cleanup_status}"'))
+        self.assertIn("native_netrc_cleanup_status=0", run)
+        # run the block with a helper that fails: the directory is removed and the status is the helper's
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            central = root / "helpers/scripts/ci"
+            central.mkdir(parents=True)
+            (central / "repository_macos_netrc.py").write_text("import sys\nsys.exit(7)\n")
+            temp = root / "temp"
+            (temp / "central-registry-auth/home").mkdir(parents=True)
+            (temp / "central-registry-auth/native-netrc.json").write_text("{}")
+            (temp / "central-registry-auth/home/.netrc").write_text("secret")
+            result = subprocess.run(["bash", "-c", run], env={**os.environ, "RUNNER_TEMP": str(temp),
+                                    "CENTRAL_APPLE_HELPERS": str(root / "helpers")}, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertFalse((temp / "central-registry-auth").exists())
+
 if __name__ == "__main__":
     unittest.main()
