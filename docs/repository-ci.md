@@ -210,6 +210,37 @@ and `system-images` the repository's `.ci` installs.
   `ci-gradle.yml` (request id `warmup-<repo>-<sha12>`), which saves that commit's build-output cache.
   Caches belong to the repository whose workflow saves them, so the warm-up runs in
   ci-workflows. A repository's first develop run creates its first develop cache.
+- **One entry per cache kind, repository and target branch** (ci-workflows #1235, owner decision 705). GitHub
+  evicts the least recently used entries once ci-workflows' caches pass 10 GB, so the per-commit build-output
+  saves would in time push the stable dependency and SDK caches out. After a successful run that saved a
+  cache, job `prune_cache` of `repository.yml` (`scripts/ci/ci_cache_prune.py`) deletes, for each saved key,
+  every older entry with the same kind, repository and target-branch prefix and key shape on the same cache
+  ref, and the repository's pre-#1219 full Gradle entries
+  (`repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-<fingerprint>-<commit>`, restored by no key now).
+  It keeps the key just saved and any newer entry of a concurrent run, never touches another repository's,
+  kind's or target's entry, and prunes nothing for a kind whose saved key it cannot list. It logs each deleted
+  key and size and `GET /actions/cache/usage` before and after. The execute job passes the saved keys as job
+  output `saved_cache_keys`; a feature branch, tag, pull request or failed run saves nothing or does not
+  qualify, so nothing is pruned. The job checks out only `scripts/ci`, never the source repository; it is the
+  only job with `actions: write` (the calling jobs of `ci-gradle.yml`, `ci-xcode.yml`,
+  `central-ci-dispatch.yml`, `repository-plan.yml` and `library-package-release.yml` grant it because a
+  called workflow gets at most its caller's permissions). A prune error is a warning and never fails the run.
+
+Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-apple, `develop`):
+
+| Entry | Kept | Size |
+| --- | --- | --- |
+| Android SDK packages (`repository-android-sdk-v1-...`) | 1 per repository and target | 2,497 MB |
+| Gradle dependencies (`...-deps-<fingerprint>`) | 1 per repository and target | 1,288 MB |
+| Gradle build outputs (`...-outputs-<fingerprint>-<commit>`) | 1 per repository and target | 257 MB |
+| Swift compilation (`apple-compilation-v1-...`) | 1 per repository and target | 424 MB |
+| Apple binary artifacts (`apple-binary-artifacts-v1-...`) | 1 per repository and machine | 188 MB |
+| Tailscale (not pruned here) | 1 | 68 MB |
+| Pre-#1219 Gradle full caches | 0 (deleted) | 0 |
+| **Total** | | **about 4.7 GB of 10 GB** |
+
+A repository whose target branch also saves Gradle caches (streamscape-media `main`) adds its own deps and outputs
+entries; a new Gradle or SDK fingerprint replaces its entry instead of adding one.
 
 GitHub cache retention/eviction still applies; a cache miss falls back to normal
 authenticated registry resolution. Apple continues to use its separate native SwiftPM

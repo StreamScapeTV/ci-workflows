@@ -529,6 +529,12 @@ jobs:
     concurrency:
       group: central-ci-${{ needs.request.outputs.validation_concurrency_key }}
       cancel-in-progress: false
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/repository-plan.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -572,6 +578,12 @@ jobs:
     concurrency:
       group: central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}
       cancel-in-progress: false
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/repository-plan.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -629,6 +641,12 @@ jobs:
     concurrency:
       group: central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}
       cancel-in-progress: false
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
     uses: ./.github/workflows/library-package-release.yml
     with:
       request_id: ${{ inputs.request_id }}
