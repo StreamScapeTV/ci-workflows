@@ -285,13 +285,16 @@ jobs:
       # The remote Media package: Xcode and SwiftPM clone it from the private GitHub repository and download its binary
       # artifacts from the private Forgejo generic registry (git.faruqi.dev, over the private network connected above).
       # Both read the native ~/.netrc, so the job's credentials are exposed there for the build and removed in the
-      # cleanup step (the same isolated netrc as repository.yml; see docs/self-hosted-runners.md).
-      - name: Expose private package credentials to native Xcode package resolution
-        id: native_netrc
-        if: ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' }}
+      # cleanup step (the same isolated netrc as repository.yml; see docs/self-hosted-runners.md). Two steps, as in
+      # repository.yml: only the first holds the secrets in its environment, the second runs the helper without them.
+      # Both run only for a source WITHOUT the retired bootstrap helper (the same hashFiles condition, inverted): an old
+      # tag that still ships the helper keeps its materialization above and never gets both.
+      - name: Prepare private package credentials for native Xcode package resolution
+        if: >-
+          ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
         shell: bash
         env:
-          GITHUB_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+          GITHUB_SOURCE_TOKEN: ${{ steps.source.outputs.token || github.token }}
           REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
           REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
         run: |
@@ -309,7 +312,12 @@ jobs:
             printf 'machine git.faruqi.dev\n  login %s\n  password %s\n' "${REGISTRY_USERNAME}" "${REGISTRY_READ_TOKEN}"
           } > "${auth_root}/home/.netrc"
           chmod 600 "${auth_root}/home/.netrc"
-          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" install
+
+      - name: Expose private package credentials to native Xcode package resolution
+        if: >-
+          ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
+        shell: bash
+        run: python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" install
 
       - name: Prepare ephemeral Apple Distribution signing identity
         if: ${{ inputs.test_profile == 'testflight' }}
@@ -601,10 +609,12 @@ jobs:
           rm -rf -- "${release_root}"
           test ! -e "${release_root}"
           auth_root="${RUNNER_TEMP}/central-registry-auth"
+          native_netrc_cleanup_status=0
           if test -f "${auth_root}/native-netrc.json"; then
-            python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" cleanup
+            python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" cleanup || native_netrc_cleanup_status=$?
           fi
           rm -rf -- "${auth_root}"
+          exit "${native_netrc_cleanup_status}"
 
       - name: Restore and delete ephemeral Apple Distribution signing identity
         if: ${{ always() && inputs.test_profile == 'testflight' }}
