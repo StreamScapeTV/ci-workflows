@@ -57,6 +57,7 @@ jobs:
       stages: ${{ steps.validate.outputs.stages }}
       options: ${{ steps.validate.outputs.options }}
       job_stages: ${{ steps.validate.outputs.job_stages }}
+      runner_label: ${{ steps.runner.outputs.runner_label }}
     steps:
       - name: Check out Central CI contract and helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -89,6 +90,22 @@ jobs:
             printf 'job_stages=%s\n' "$(jq -c 'map(select(. != "release"))' <<<"$(jq -c '.stages' <<<"${result}")")"
           } >> "${GITHUB_OUTPUT}"
 
+      # The runs-on label of the stage and release jobs (ci-workflows #1226): options.runner_label, which the agent
+      # runner reads from Agent State (get_ci_runner_label) and sends; an unknown label fails the run. No workflow calls
+      # Agent State. TODO(#1226): while the label is absent, the pre-#1226 default (ubuntu-latest) applies.
+      - name: Resolve runner label
+        id: runner
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          OPTIONS: ${{ inputs.options }}
+        run: |
+          set -Eeuo pipefail
+          resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
+            --repository "${REPOSITORY}" --host-os linux --options "${OPTIONS}")"
+          echo "${resolved}"
+          grep '^runner_label=' <<<"${resolved}" >> "${GITHUB_OUTPUT}"
+
   node:
     needs: plan
     if: ${{ needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
@@ -101,6 +118,7 @@ jobs:
       stages: ${{ needs.plan.outputs.job_stages }}
       top: ${{ inputs.operation }}
       options: ${{ needs.plan.outputs.options }}
+      runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
@@ -123,6 +141,7 @@ jobs:
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stage: release
+      runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
       SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}

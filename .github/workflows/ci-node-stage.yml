@@ -32,6 +32,10 @@ name: Central CI Node stages
         type: string
         required: false
         default: "{}"
+      runner_label:
+        description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
+        type: string
+        required: true
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -60,7 +64,7 @@ permissions:
 jobs:
   stages:
     name: stages
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 120
     steps:
       - name: stage lint requested
@@ -75,6 +79,25 @@ jobs:
         if: ${{ contains(fromJSON(inputs.stages), 'build') }}
         shell: bash
         run: echo "build is part of this request"
+
+      # As repository.yml: an ubuntu-latest-xl label must land on the self-hosted Linux high-capacity runner.
+      - name: Assert reviewed Linux high-capacity runner
+        if: ${{ inputs.runner_label == 'ubuntu-latest-xl' }}
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNER_OS: ${{ runner.os }}
+        run: |
+          set -Eeuo pipefail
+          test "${RUNNER_ENVIRONMENT}" = self-hosted || {
+            echo "linux-high-capacity must execute on a self-hosted runner" >&2
+            exit 1
+          }
+          test "${RUNNER_OS}" = Linux || {
+            echo "linux-high-capacity must execute on Linux" >&2
+            exit 1
+          }
+          echo "linux-high-capacity matched the reviewed ubuntu-latest-xl selector"
 
       - name: Check out Central CI contract and helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

@@ -12,6 +12,10 @@ target, ref) can select a class or a label; the caller only names the repository
 
 ``plan`` writes ``execution_class=<class>`` to ``$GITHUB_OUTPUT``; ``check`` fails when a stage
 job was handed a class that is not the one Central resolves for its repository.
+
+``runner-label`` (ci-workflows #1226) is what the live workflows use: it takes the runner label the agent runner read
+from Agent State (``get_ci_runner_label``) and sent as ``options.runner_label``, checks it against the reviewed labels
+and prints ``runner_label=<label>`` and ``host_class=<class>``. No workflow calls Agent State or the CI mirror.
 """
 from __future__ import annotations
 
@@ -45,10 +49,26 @@ def resolve(repository: str) -> str:
     return REPOSITORY_CLASS.get(name, HOSTED)
 
 
-# Restored repository workflows (repository.yml, maven.yml): host class per repository and OS. Until Agent State
-# serves the per-project runner label again (agent-state-supabase #699, AS#1225), it is the pre-20 Nov default of
-# each OS (linux-hosted, macos-hosted) plus this allow-list for macOS.
+# Runner label of a request job (ci-workflows #1226, owner decision: GitHub workflows never call Agent State or the CI
+# mirror). The agent runner reads get_ci_runner_label(repository, os) from Agent State itself and sends the label in the
+# existing options dispatch input as options.runner_label (a string). The label is the runs-on label (the owner's
+# self-hosted runners carry the same labels). Each reviewed label maps to its OS and the host class the restored
+# workflows expose as CI_HOST_CLASS; any other value is rejected. A known label of the other OS (one request reaches
+# every leg of a multi-OS matrix, e.g. the library-package readiness on macOS and Linux) leaves that leg on the
+# fallback mapping below.
+LABEL_HOST = {
+    "ubuntu-latest": ("linux", "linux-hosted"),
+    "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
+    "macos-latest": ("macos", "macos-hosted"),
+    "macos-latest-xl": ("macos", "macos-high-capacity"),
+}
+RUNNER_LABEL_OPTION = "runner_label"
+
+# Fallback while the agent runner that sends options.runner_label is not deployed everywhere: the pre-#1226 mapping,
+# unchanged (the OS default plus the reviewed macOS allow-list above).
+# TODO(#1226): make options.runner_label required and remove this fallback once the agent runner is deployed.
 REPOSITORY_HOST_CLASS = {"linux": "linux-hosted", "macos": "macos-hosted"}
+CLASS_LABEL = {"linux-hosted": "ubuntu-latest", "macos-hosted": "macos-latest", HIGH_CAPACITY: "macos-latest-xl"}
 
 
 def repository_host_class(repository: str, host_os: str) -> str:
@@ -59,6 +79,34 @@ def repository_host_class(repository: str, host_os: str) -> str:
     return REPOSITORY_HOST_CLASS[host_os]
 
 
+class RunnerLabelError(Exception):
+    pass
+
+
+def runner_label(repository: str, host_os: str, options_raw: str) -> tuple[str, str, str]:
+    """Return (label, host_class, source); source is "options", "fallback" (absent) or "other-os" (label of the other OS)."""
+    if host_os not in REPOSITORY_HOST_CLASS:
+        raise RunnerLabelError("runner OS must be linux or macos")
+    try:
+        options = json.loads(options_raw or "{}")
+    except json.JSONDecodeError:
+        raise RunnerLabelError("options must be one JSON object") from None
+    if not isinstance(options, dict):
+        raise RunnerLabelError("options must be one JSON object")
+    if RUNNER_LABEL_OPTION not in options:
+        host_class = repository_host_class(repository, host_os)
+        return CLASS_LABEL[host_class], host_class, "fallback"
+    label = options[RUNNER_LABEL_OPTION]
+    if not isinstance(label, str) or label not in LABEL_HOST:
+        raise RunnerLabelError(f"options.runner_label {label!r} is not a known runner label "
+                               f"(known: {', '.join(LABEL_HOST)})")
+    label_os, host_class = LABEL_HOST[label]
+    if label_os != host_os:
+        host_class = repository_host_class(repository, host_os)
+        return CLASS_LABEL[host_class], host_class, "other-os"
+    return label, host_class, "options"
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
@@ -67,18 +115,25 @@ def main(argv=None) -> int:
     check = sub.add_parser("check", help="fail unless the class is the one Central resolves for the repository")
     check.add_argument("--repository", required=True)
     check.add_argument("--execution-class", required=True)
-    host = sub.add_parser("repository-host", help="write host_class for a restored repository workflow job")
-    host.add_argument("--repository", required=True)
-    host.add_argument("--host-os", required=True)
+    label = sub.add_parser("runner-label", help="print runner_label and host_class from options.runner_label")
+    label.add_argument("--repository", required=True)
+    label.add_argument("--host-os", required=True)
+    label.add_argument("--options", default="{}", help="the request's options JSON object")
     args = parser.parse_args(argv)
 
-    if args.command == "repository-host":
-        host_class = repository_host_class(args.repository, args.host_os)
-        output = os.environ.get("GITHUB_OUTPUT")
-        if output:
-            with open(output, "a", encoding="utf-8") as handle:
-                handle.write(f"host_class={host_class}\n")
-        print(f"repository host class {host_class}")
+    if args.command == "runner-label":
+        try:
+            found, host_class, source = runner_label(args.repository, args.host_os, args.options)
+        except RunnerLabelError as error:
+            print(f"::error title=CI runner label::{error} ({args.repository} {args.host_os})", file=sys.stderr)
+            return 1
+        if source == "fallback":
+            print(f"options.runner_label is absent: fallback label {found} (temporary, ci-workflows #1226)", file=sys.stderr)
+        elif source == "other-os":
+            print(f"options.runner_label is not a {args.host_os} label: this {args.host_os} job uses the fallback label "
+                  f"{found} (ci-workflows #1226)", file=sys.stderr)
+        print(f"runner_label={found}")
+        print(f"host_class={host_class}")
         return 0
 
     expected = resolve(args.repository)

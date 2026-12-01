@@ -109,6 +109,9 @@ def validate(*, contract: dict, ecosystem: str, request_id: str, repository: str
         _fail("options must be one unambiguous JSON object")
     if not isinstance(options, dict):
         _fail("options must be one JSON object")
+    # options.runner_label (ci-workflows #1226) selects the runs-on label; the plan job checks it with
+    # ci_execution_class.py runner-label, and it never reaches a stage or the product scripts.
+    options.pop("runner_label", None)
 
     semantic = contract.get("semanticInputs") or {}
     fields = dict(semantic.get("fields") or {})

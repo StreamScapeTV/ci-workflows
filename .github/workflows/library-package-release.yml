@@ -3,6 +3,11 @@ name: Library/package release transaction
 "on":
   workflow_call:
     inputs:
+      request_options:
+        description: The broker request's options JSON; only options.runner_label is read here (ci-workflows #1226)
+        type: string
+        required: false
+        default: "{}"
       request_id:
         description: Request id of the agent runner or ci-broker; the S3 log key logs/<project>/<request_id>/ (was the Agent State ci_run_id)
         type: string
@@ -167,6 +172,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
@@ -202,6 +208,7 @@ jobs:
       actions: write
     uses: ./.github/workflows/repository.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
@@ -253,6 +260,7 @@ jobs:
     needs: [plan, apple_swiftpm]
     uses: ./.github/workflows/maven.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
