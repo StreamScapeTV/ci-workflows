@@ -76,9 +76,10 @@ TestFlight `execute` job, macOS), `apple-swiftpm.yml` and `apple-binary.yml` (ma
 have a hosted `resolve_host` job that runs `ci_execution_class.py runner-label` for the route's OS, as `repository.yml`
 does; the release job runs on its `runs_on` output. `central-ci-dispatch.yml` passes `inputs.options` to `apple.yml` and
 `android.yml`, and `library-package-release.yml` passes its `request_options` to `apple-swiftpm.yml`. The rules are the
-same: an unknown label fails, a known label of the other OS leaves the route on its OS default, and an absent label keeps
-the route's old runner (`macos-latest`, or `macos-latest-xl` for streamscape-media, on macOS; `ubuntu-latest` for Play)
-until the label becomes required (TODO #1238). Not reached by the label: the Android `physical_performance` job (owner-
+same: an unknown label fails, and an absent label or a known label of the other OS takes the route's default until the label becomes required (TODO #1238): `ubuntu-latest` for Play, and `macos-latest-xl` for the
+Apple release jobs (`apple.yml`, `apple-swiftpm.yml`, `apple-binary.yml`), the owner's self-hosted Mac, passed as
+`runner-label --fallback-label macos-latest-xl` (owner instruction, #1240), so an Apple release never falls back to a
+GitHub-hosted macOS runner. A label Agent State sends is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
 attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
 
 The Xcode `plan` job resolves the **Central execution class** from the repository being built

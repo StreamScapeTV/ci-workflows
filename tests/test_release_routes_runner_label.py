@@ -24,13 +24,15 @@ ORG = execution.ORGANIZATION
 LISTED = f"{ORG}/" + sorted(n for n, c in execution.REPOSITORY_CLASS.items() if c == execution.HIGH_CAPACITY)[0]
 OTHER = f"{ORG}/example-app"
 
-# workflow -> (route job, host OS, the runner the route had before #1240 for each repository)
+# workflow -> (route job, host OS, the runner the route uses when no usable label arrives, for each repository).
+# The Apple release jobs default to macos-latest-xl, the owner's self-hosted Mac, for every repository (owner, #1240).
 ROUTES = {
-    "apple.yml": ("execute", "macos", {OTHER: "macos-latest", LISTED: "macos-latest-xl"}),
+    "apple.yml": ("execute", "macos", {OTHER: "macos-latest-xl", LISTED: "macos-latest-xl"}),
     "android.yml": ("ci", "linux", {OTHER: "ubuntu-latest", LISTED: "ubuntu-latest"}),
-    "apple-swiftpm.yml": ("publish", "macos", {LISTED: "macos-latest-xl"}),
-    "apple-binary.yml": ("publish", "macos", {OTHER: "macos-latest", LISTED: "macos-latest-xl"}),
+    "apple-swiftpm.yml": ("publish", "macos", {OTHER: "macos-latest-xl", LISTED: "macos-latest-xl"}),
+    "apple-binary.yml": ("publish", "macos", {OTHER: "macos-latest-xl", LISTED: "macos-latest-xl"}),
 }
+APPLE_RELEASE = ("apple.yml", "apple-swiftpm.yml", "apple-binary.yml")
 
 
 def workflow(name: str) -> dict:
@@ -42,9 +44,11 @@ def resolve_step(name: str) -> dict:
 
 
 def pick(name: str, repository: str, options):
-    host_os = re.search(r"--host-os (\w+)", resolve_step(name)["run"]).group(1)
+    run = resolve_step(name)["run"]
+    host_os = re.search(r"--host-os (\w+)", run).group(1)
+    fallback = re.search(r"--fallback-label ([\w-]+)", run)
     raw = options if isinstance(options, str) else json.dumps(options)
-    return execution.runner_label(repository, host_os, raw)
+    return execution.runner_label(repository, host_os, raw, fallback.group(1) if fallback else "")
 
 
 class RouteWiringTests(unittest.TestCase):
@@ -77,6 +81,19 @@ class RouteWiringTests(unittest.TestCase):
         dispatch = workflow("central-ci-dispatch.yml")["jobs"]
         calls = [j for j in dispatch.values() if j.get("uses") == "./.github/workflows/android.yml"]
         self.assertEqual([c["with"]["test_profile"] for c in calls], ["play"])
+
+    def test_the_apple_release_jobs_default_to_the_self_hosted_mac_never_a_hosted_runner(self):
+        for name in APPLE_RELEASE:
+            with self.subTest(workflow=name):
+                self.assertIn("--fallback-label macos-latest-xl)", resolve_step(name)["run"])
+                for repository in (OTHER, LISTED, f"{ORG}/iptv-apple"):
+                    for options in ("{}", {"runner_label": "ubuntu-latest"}, {"runner_label": "ubuntu-latest-xl"}, {"product_target": "x"}):
+                        self.assertEqual(pick(name, repository, options)[0], "macos-latest-xl", (repository, options))
+        # no Apple release job has a hosted macOS label in runs-on, and the only macos-latest-xl source is the default
+        for name in APPLE_RELEASE:
+            self.assertNotRegex((WORKFLOWS / name).read_text(), r"runs-on:[^\n]*macos-latest(?!-xl)")
+        # a label Agent State sends is still used as sent
+        self.assertEqual(pick("apple.yml", OTHER, {"runner_label": "macos-latest"})[:3], ("macos-latest", "macos-hosted", "options"))
 
     def test_callers_pass_the_request_options(self):
         dispatch = workflow("central-ci-dispatch.yml")["jobs"]
