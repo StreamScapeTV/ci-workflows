@@ -40,6 +40,14 @@ class RepositoryExecutionPlanTests(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout)["operation"], "lint")
             self.assertEqual(json.loads(result.stdout)["operatingSystems"], ["linux"])
 
+    def test_quality_uses_one_reviewed_host_with_legacy_or_tracked_plan(self) -> None:
+        for host in ("linux", "macos"):
+            for plan in (None, {"schemaVersion": 1, "operations": {"quality": [host]}}):
+                with self.subTest(host=host, plan=plan):
+                    result = self.run_plan(operation="quality", host_os=host, plan=plan)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["operatingSystems"], [host])
+
     def test_missing_plan_preserves_one_legacy_host_only(self) -> None:
         result = self.run_plan(operation="full", host_os="macos")
         self.assertEqual(result.returncode, 0, result.stderr)

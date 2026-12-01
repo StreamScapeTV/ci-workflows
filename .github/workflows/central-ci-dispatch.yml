@@ -188,7 +188,7 @@ jobs:
           # another request. A shared lane would cancel a running test when a full arrives, and GitHub
           # keeps only one pending job per group, so a third request would be cancelled before it starts.
           ordinary_profiles = {
-              "validation.repository": frozenset(("lint", "build", "test", "full", "ui-test")),
+              "validation.repository": frozenset(("lint", "build", "test", "full", "ui-test", "quality")),
           }
           if is_tag == "false" and profile in ordinary_profiles.get(workflow, ()):
               if lane_pattern.fullmatch(request_id) is None:
@@ -339,8 +339,8 @@ jobs:
               raise SystemExit("validation.repository inputs must be one JSON object") from exc
           if not isinstance(inputs, dict):
               raise SystemExit("validation.repository inputs must be one JSON object")
-          if profile not in {"lint", "build", "test", "full", "ui-test", "device-test"}:
-              raise SystemExit("validation.repository supports only lint, build, test, full, ui-test, or device-test")
+          if profile not in {"lint", "build", "test", "full", "ui-test", "device-test", "quality"}:
+              raise SystemExit("validation.repository supports only lint, build, test, full, ui-test, device-test, or quality")
 
           provider_operation_id = inputs.pop("provider_operation_id", None)
           if provider_operation_id is not None:
@@ -381,6 +381,7 @@ jobs:
               "full": {"product_target"},
               "ui-test": {"product_target", "ui_mode", "test_selectors"},
               "device-test": {"device_platform", "test_selectors"},
+              "quality": set(),
           }[profile]
           if set(semantic) - allowed:
               raise SystemExit("validation.repository semantic_inputs contains an unknown field")
@@ -566,10 +567,10 @@ jobs:
       TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
       REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
       REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+      APPLE_TEAM_ID: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APPLE_TEAM_ID || '' }}
+      APP_STORE_CONNECT_KEY_ID: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+      APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_BASE64: ${{ needs.request.outputs.test_profile == 'device-test' && secrets.APPLE_DEVELOPMENT_P12_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_PASSWORD: ${{ needs.request.outputs.test_profile == 'device-test' && secrets.APPLE_DEVELOPMENT_P12_PASSWORD || '' }}
 

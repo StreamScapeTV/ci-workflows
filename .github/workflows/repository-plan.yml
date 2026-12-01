@@ -290,9 +290,9 @@ jobs:
       BACKUP_S3_REGION: ${{ inputs.operation == 'release' && secrets.BACKUP_S3_REGION || '' }}
       BACKUP_S3_ACCESS_KEY_ID: ${{ inputs.operation == 'release' && secrets.BACKUP_S3_ACCESS_KEY_ID || '' }}
       BACKUP_S3_SECRET_ACCESS_KEY: ${{ inputs.operation == 'release' && secrets.BACKUP_S3_SECRET_ACCESS_KEY || '' }}
-      APPLE_TEAM_ID: ${{ matrix.host_os == 'macos' && secrets.APPLE_TEAM_ID || '' }}
-      APP_STORE_CONNECT_KEY_ID: ${{ matrix.host_os == 'macos' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
-      APP_STORE_CONNECT_ISSUER_ID: ${{ matrix.host_os == 'macos' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
-      APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ matrix.host_os == 'macos' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
+      APPLE_TEAM_ID: ${{ matrix.host_os == 'macos' && inputs.operation != 'quality' && secrets.APPLE_TEAM_ID || '' }}
+      APP_STORE_CONNECT_KEY_ID: ${{ matrix.host_os == 'macos' && inputs.operation != 'quality' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ matrix.host_os == 'macos' && inputs.operation != 'quality' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+      APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ matrix.host_os == 'macos' && inputs.operation != 'quality' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_BASE64: ${{ inputs.operation == 'device-test' && matrix.host_os == 'macos' && secrets.APPLE_DEVELOPMENT_P12_BASE64 || '' }}
       APPLE_DEVELOPMENT_P12_PASSWORD: ${{ inputs.operation == 'device-test' && matrix.host_os == 'macos' && secrets.APPLE_DEVELOPMENT_P12_PASSWORD || '' }}

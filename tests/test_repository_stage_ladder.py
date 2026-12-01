@@ -98,6 +98,8 @@ class StageLadderTests(unittest.TestCase):
             {"host_os": "linux", "lane": "lint", "log_stage": "lint", "log_final": True},
             {"host_os": "linux", "lane": "main", "log_stage": "test", "log_final": True}])
         self.assertEqual(matrix("lint", ["linux"]), [{"host_os": "linux", "lane": "all", "log_stage": "lint", "log_final": True}])
+        for host in ("linux", "macos"):
+            self.assertEqual(matrix("quality", [host]), [{"host_os": host, "lane": "all", "log_stage": "quality", "log_final": True}])
         self.assertEqual(matrix("full", ["macos"]), [{"host_os": "macos", "lane": "all", "log_stage": "full", "log_final": True}])
         self.assertEqual(matrix("full", ["linux"]), [{"host_os": "linux", "lane": "main", "log_stage": "full", "log_final": True}], "full lints and tests itself: one job")
         self.assertEqual([m["lane"] for m in matrix("build", ["linux", "macos"])], ["lint", "main", "all"])
@@ -118,6 +120,22 @@ class StageLadderTests(unittest.TestCase):
         self.assertEqual(caps("lint")["integration_test_fixtures"], "false")
         self.assertEqual(caps("all")["integration_test_fixtures"], "true")
 
+    def test_quality_does_not_get_fixture_or_publication_capabilities(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        step = next(s for s in workflow["jobs"]["execute"]["steps"] if "PY_CAPABILITIES" in s.get("run", ""))
+        for host in ("linux", "macos"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "out"
+                out.write_text("", encoding="utf-8")
+                subprocess.run(["bash", "-c", step["run"]], env={**os.environ, "PARENT": "repository-plan",
+                               "SOURCE_REPOSITORY": "example/app", "OPERATION": "quality",
+                               "STAGE_LADDER": "quality=.ci/quality.sh", "HOST_OS": host,
+                               "LANE": "all", "GITHUB_OUTPUT": str(out)}, check=True)
+                capabilities = _outputs(out)
+                for name in ("integration_test_fixtures", "registry_oci_publish", "apple_physical_device",
+                             "backup_s3_read", "protected_deployed_conformance"):
+                    self.assertEqual(capabilities[name], "false", name)
+
     def test_only_the_main_lane_saves_the_develop_gradle_cache(self) -> None:
         run = self.steps["Resolve bounded Gradle cache identity"]
         self.assertEqual(run["env"]["LANE"], "${{ inputs.lane }}")
@@ -134,6 +152,17 @@ class StageLadderTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 entry = json.loads(CONTRACT.read_text())["adoption"]["fixedEntrypoints"][operation]
                 self.assertEqual(result.outputs["stage_ladder"], f"{operation}={entry}")
+
+    def test_quality_is_one_fixed_report_only_stage_on_both_hosts(self) -> None:
+        for host in ("linux", "macos"):
+            with self.subTest(host=host):
+                result = self.request("quality", host_os=host)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.outputs["stage_ladder"], "quality=.ci/quality.sh")
+                self.assertEqual(json.loads(result.outputs["semantic_inputs_json"])["inputs"], {})
+                self.assertNotEqual(self.request("quality", host_os=host, semantic={"product_target": "App"}).returncode, 0)
+        for lane in ("lint", "main"):
+            self.assertNotEqual(self.request("quality", lane=lane).returncode, 0)
 
     def test_only_the_requested_stage_gets_the_request_inputs(self) -> None:
         result = self.request("ui-test", semantic={"ui_mode": "smoke"})
@@ -231,6 +260,18 @@ class StageLadderTests(unittest.TestCase):
                 self.assertRegex(log, rf"\n{stage} exit=0 seconds=\d+\n")
             self.assertIn("ui-test exit=0", (root / "summary").read_text())
             self.assertIn("stage_results=lint exit=0", (root / "outputs").read_text())
+
+    def test_quality_reported_findings_succeed_but_scanner_failure_is_visible(self) -> None:
+        for exit_code in (0, 2):
+            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                self.make_source(root, {"quality.sh": f"echo findings-reported; exit {exit_code}",
+                                        "build.sh": "echo unexpected-build", "test.sh": "echo unexpected-test"})
+                result, log = self.execute(root, "quality", "quality=.ci/quality.sh")
+                self.assertEqual(result.returncode, exit_code, result.stderr)
+                self.assertIn("findings-reported", log)
+                self.assertNotIn("unexpected-build", log)
+                self.assertNotIn("unexpected-test", log)
 
     def test_lint_below_the_request_does_not_block(self) -> None:
         with tempfile.TemporaryDirectory() as td:

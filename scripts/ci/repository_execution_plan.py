@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-OPERATIONS = ("lint", "build", "test", "full", "ui-test", "device-test", "release")
+OPERATIONS = ("lint", "build", "test", "full", "ui-test", "device-test", "release", "quality")
 OPERATING_SYSTEMS = ("linux", "macos")
 MAX_PLAN_BYTES = 8192
 

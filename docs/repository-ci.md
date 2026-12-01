@@ -1,6 +1,6 @@
 # Repository-owned CI v1
 
-> AS#1225 (owner decisions 149 and 157): the pre-20 Nov workflows `central-ci-dispatch`, `repository-plan`, `repository`, `android`, `apple`, `apple-binary`, `apple-swiftpm`, `maven` and `library-package-release` are restored, without Agent State. The agent runner (via ci-broker) still dispatches only the four entry workflows. `ci-gradle` and `ci-xcode` hand every request to `central-ci-dispatch.yml` (a `workflow_call`); `scripts/ci/central_ci_request.py` derives the route from the request (lint, test, build, full and ui-test go to `validation.repository`; a tag release goes to the repository's release route). The runner is `options.runner_label`, the label the agent runner reads from Agent State (`get_ci_runner_label`) and sends in the dispatch's `options`; `scripts/ci/ci_execution_class.py runner-label` rejects an unknown label, and while the label is absent the pre-#1226 mapping applies (temporary, ci-workflows #1226). No workflow calls Agent State or the CI mirror. There is no Agent State claim, lifecycle, project-state capability grant or progress relay: private access is the source GitHub app plus Tailscale, and sections below that mention Agent State admission or grants are historical. `ci-node` and `ci-python` check the same `options.runner_label` (Linux) in their `plan` job and run their stage and OCI release jobs on it (an `ubuntu-latest-xl` job asserts it landed on a self-hosted Linux runner); the release routes `android`, `apple`, `apple-swiftpm` and `apple-binary` run on the same `options.runner_label` (ci-workflows #1240); see [per-purpose-ci-workflows.md](per-purpose-ci-workflows.md).
+> AS#1225 (owner decisions 149 and 157): the pre-20 Nov workflows `central-ci-dispatch`, `repository-plan`, `repository`, `android`, `apple`, `apple-binary`, `apple-swiftpm`, `maven` and `library-package-release` are restored, without Agent State. The agent runner (via ci-broker) still dispatches only the four entry workflows. `ci-gradle` and `ci-xcode` hand every request to `central-ci-dispatch.yml` (a `workflow_call`); `scripts/ci/central_ci_request.py` derives the route from the request (lint, test, build, full, ui-test and quality go to `validation.repository`; a tag release goes to the repository's release route). The runner is `options.runner_label`, the label the agent runner reads from Agent State (`get_ci_runner_label`) and sends in the dispatch's `options`; `scripts/ci/ci_execution_class.py runner-label` rejects an unknown label, and while the label is absent the pre-#1226 mapping applies (temporary, ci-workflows #1226). No workflow calls Agent State or the CI mirror. There is no Agent State claim, lifecycle, project-state capability grant or progress relay: private access is the source GitHub app plus Tailscale, and sections below that mention Agent State admission or grants are historical. `ci-node` and `ci-python` check the same `options.runner_label` (Linux) in their `plan` job and run their stage and OCI release jobs on it (an `ubuntu-latest-xl` job asserts it landed on a self-hosted Linux runner); the release routes `android`, `apple`, `apple-swiftpm` and `apple-binary` run on the same `options.runner_label` (ci-workflows #1240); see [per-purpose-ci-workflows.md](per-purpose-ci-workflows.md).
 
 Central CI executes fixed tracked repository scripts and owns shared infrastructure. Repositories own toolchain and product commands.
 
@@ -12,13 +12,16 @@ Central CI executes fixed tracked repository scripts and owns shared infrastruct
 | `test` | `.ci/test.sh` |
 | `full` | `.ci/test-full.sh` |
 | `ui-test` | `.ci/test-ui.sh` |
+| `quality` | `.ci/quality.sh` |
 | `release` | `.ci/release.sh` |
+
+`quality` is an independent report-only, non-tag operation with no product semantic inputs. It runs only the fixed quality entrypoint, not the build/test ladder. Findings are reported by the product script; a scanner or tool failure remains a failed operation. Quality receives neither the Apple signing/App Store Connect bundle nor integration-test fixtures or release capabilities.
 
 Each supported entrypoint must be tracked, executable, and regular. Unsupported operations must fail closed in the repository rather than inventing another Central profile.
 
 ## Ordinary branch validation concurrency
 
-Ordinary validation of a repository branch (`lint`, `build`, `test`, `full`, `ui-test`) gets one
+Ordinary validation of a repository branch (`lint`, `build`, `test`, `full`, `ui-test`, `quality`) gets one
 job-level concurrency lane per request (ci-workflows #1231) and never cancels another request: the
 agent runner decides what runs per project and branch and cancels by request id. A shared lane would
 cancel a running `test` when a `full` arrives, and GitHub keeps only one pending job per group, so a
@@ -176,7 +179,7 @@ The frozen v1 non-host capability catalog is:
 - `registry_netrc` — Central configures ephemeral HTTPS package-registry read authentication through the operation's tool defaults.
 - `gradle_maven` — Central configures ephemeral Gradle private-Maven read properties.
 
-For generic Linux `lint`, `build`, `test`, `full` and `ui-test` operations with that
+For generic Linux `lint`, `build`, `test`, `full`, `ui-test` and `quality` operations with that
 capability, Central restores a warm Gradle user home (AS#1229, owner decision 429):
 `caches/modules-2`, `caches/build-cache-1`, `caches/transforms-*`, `caches/jars-*`,
 the Gradle-version directories `caches/<version>/` (transforms, Kotlin DSL and generated
@@ -446,7 +449,7 @@ targets, package coordinates, store metadata and product semantics.
 Provider publication/signing credentials are not caller-selected capability names. Central supplies the
 existing Apple signing/App Store Connect material only through the four fixed `CI_APPLE_*` variables
 documented above for macOS Repository CI and includes those same values in its redaction surface.
-Linux executions receive none of that secret material. Credential presence during macOS validation
+Linux executions receive none of that secret material. Standalone `quality` receives none of that secret material on either host. Credential presence during macOS validation
 does not grant release or publication authority: `.ci/release.sh` remains separately authorized by
 Central and requires an admitted immutable tag. The repository-owned `.ci/release.sh` owns signing,
 archive/export, validation, upload, and product release semantics; Central accepts no caller-selected
