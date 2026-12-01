@@ -53,7 +53,9 @@ def resolve(repository: str) -> str:
 # mirror). The agent runner reads get_ci_runner_label(repository, os) from Agent State itself and sends the label in the
 # existing options dispatch input as options.runner_label (a string). The label is the runs-on label (the owner's
 # self-hosted runners carry the same labels). Each reviewed label maps to its OS and the host class the restored
-# workflows expose as CI_HOST_CLASS; any other value, or a label of the other OS, is rejected.
+# workflows expose as CI_HOST_CLASS; any other value is rejected. A known label of the other OS (one request reaches
+# every leg of a multi-OS matrix, e.g. the library-package readiness on macOS and Linux) leaves that leg on the
+# fallback mapping below.
 LABEL_HOST = {
     "ubuntu-latest": ("linux", "linux-hosted"),
     "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
@@ -82,7 +84,7 @@ class RunnerLabelError(Exception):
 
 
 def runner_label(repository: str, host_os: str, options_raw: str) -> tuple[str, str, str]:
-    """Return (label, host_class, source) for the request; source is "options" or "fallback"."""
+    """Return (label, host_class, source); source is "options", "fallback" (absent) or "other-os" (label of the other OS)."""
     if host_os not in REPOSITORY_HOST_CLASS:
         raise RunnerLabelError("runner OS must be linux or macos")
     try:
@@ -100,7 +102,8 @@ def runner_label(repository: str, host_os: str, options_raw: str) -> tuple[str, 
                                f"(known: {', '.join(LABEL_HOST)})")
     label_os, host_class = LABEL_HOST[label]
     if label_os != host_os:
-        raise RunnerLabelError(f"options.runner_label {label} is not a {host_os} runner label")
+        host_class = repository_host_class(repository, host_os)
+        return CLASS_LABEL[host_class], host_class, "other-os"
     return label, host_class, "options"
 
 
@@ -126,6 +129,9 @@ def main(argv=None) -> int:
             return 1
         if source == "fallback":
             print(f"options.runner_label is absent: fallback label {found} (temporary, ci-workflows #1226)", file=sys.stderr)
+        elif source == "other-os":
+            print(f"options.runner_label is not a {args.host_os} label: this {args.host_os} job uses the fallback label "
+                  f"{found} (ci-workflows #1226)", file=sys.stderr)
         print(f"runner_label={found}")
         print(f"host_class={host_class}")
         return 0

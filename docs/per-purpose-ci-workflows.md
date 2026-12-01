@@ -63,7 +63,9 @@ the existing `options` input as `options.runner_label` (a string); `central-ci-d
 `request_options`. `ci_execution_class.py runner-label --repository <owner/name> --host-os linux|macos --options
 <json>` checks it against the reviewed labels (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->
 `linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` -> `macos-high-capacity`, exposed as
-`CI_HOST_CLASS`) and the job runs on it; an unknown label, or a label of the other OS, fails the run. While the label is
+`CI_HOST_CLASS`) and the job runs on it; an unknown label fails the run. A known label of the other OS (the same options reach every
+leg of a multi-OS matrix, such as the library-package readiness on macOS and Linux) leaves that leg on the fallback
+mapping below, with one log line. While the label is
 absent the pre-#1226 mapping applies unchanged (OS default; streamscape-media on macOS -> `macos-latest-xl`), until the
 runner is deployed and the label becomes required (TODO #1226). `ci_validate_inputs.py` drops `runner_label` from the
 options the stages see. Node and Python pass the plan job's label to `ci-<ecosystem>-stage.yml` and

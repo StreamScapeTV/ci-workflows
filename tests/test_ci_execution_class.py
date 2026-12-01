@@ -168,19 +168,44 @@ class RunnerLabelTests(unittest.TestCase):
         self.assertEqual(self.label({"runner_label": "macos-latest"}, "macos", LISTED_REPOSITORY),
                          ("macos-latest", "macos-hosted", "options"))
 
-    def test_an_unknown_label_or_one_of_the_other_os_is_rejected(self):
+    def test_an_unknown_label_is_rejected(self):
         for value in ("self-hosted", "macos-latest-xxl", "", " ubuntu-latest", "MACOS-LATEST", None, 1,
                       ["macos-latest"], {"label": "macos-latest"}):
             with self.subTest(value=value):
                 self.assertIn("is not a known runner label", self.rejected({"runner_label": value}))
-        self.assertIn("is not a linux runner label", self.rejected({"runner_label": "macos-latest-xl"}, "linux"))
-        self.assertIn("is not a macos runner label", self.rejected({"runner_label": "ubuntu-latest"}, "macos"))
         with self.assertRaises(execution.RunnerLabelError):
             execution.runner_label(HOSTED_REPOSITORY, "macos", "[]")
         with self.assertRaises(execution.RunnerLabelError):
             execution.runner_label(HOSTED_REPOSITORY, "macos", "{not json")
         with self.assertRaises(execution.RunnerLabelError):
             execution.runner_label(HOSTED_REPOSITORY, "windows", "{}")
+
+    def test_a_known_label_of_the_other_os_falls_back_for_that_leg(self):
+        cases = {
+            ("macos-latest-xl", HOSTED_REPOSITORY, "linux"): ("ubuntu-latest", "linux-hosted"),
+            ("macos-latest", LISTED_REPOSITORY, "linux"): ("ubuntu-latest", "linux-hosted"),
+            ("ubuntu-latest-xl", LISTED_REPOSITORY, "macos"): ("macos-latest-xl", "macos-high-capacity"),
+            ("ubuntu-latest", HOSTED_REPOSITORY, "macos"): ("macos-latest", "macos-hosted"),
+        }
+        for (label, repository, host_os), (fallback, host_class) in cases.items():
+            with self.subTest(label=label, host_os=host_os):
+                self.assertEqual(self.label({"runner_label": label}, host_os, repository), (fallback, host_class, "other-os"))
+
+    def test_multi_os_release_readiness_uses_the_label_on_its_os_and_falls_back_on_the_other(self):
+        # library-package-release.yml readiness runs a fixed macOS and Linux matrix with the same request options.
+        readiness = workflow("library-package-release.yml")["jobs"]["readiness"]
+        self.assertEqual(readiness["with"]["request_options"], "${{ inputs.request_options }}")
+        self.assertEqual(readiness["with"]["host_os"], "${{ matrix.host_os }}")
+        options = '{"runner_label": "macos-latest-xl"}'
+        legs = {host_os: execution.runner_label(LISTED_REPOSITORY, host_os, options) for host_os in ("macos", "linux")}
+        self.assertEqual(legs["macos"], ("macos-latest-xl", "macos-high-capacity", "options"))
+        self.assertEqual(legs["linux"], ("ubuntu-latest", "linux-hosted", "other-os"))
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = execution.main(["runner-label", "--repository", LISTED_REPOSITORY, "--host-os", "linux", "--options", options])
+        self.assertEqual((code, out.getvalue()), (0, "runner_label=ubuntu-latest\nhost_class=linux-hosted\n"))
+        self.assertEqual(err.getvalue().count("\n"), 1)
+        self.assertIn("is not a linux label", err.getvalue())
 
     def test_an_absent_label_falls_back_to_the_pre_1226_mapping(self):
         # TODO(#1226): this fallback goes once the agent runner always sends options.runner_label.
