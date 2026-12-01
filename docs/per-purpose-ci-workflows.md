@@ -71,6 +71,16 @@ runner is deployed and the label becomes required (TODO #1226). `ci_validate_inp
 options the stages see. Node and Python pass the plan job's label to `ci-<ecosystem>-stage.yml` and
 `ci-oci-release-stage.yml` as `runner_label`.
 
+The release routes take the label too (ci-workflows #1240): `android.yml` (the Play `ci` job, Linux), `apple.yml` (the
+TestFlight `execute` job, macOS), `apple-swiftpm.yml` and `apple-binary.yml` (macOS) each declare `request_options` and
+have a hosted `resolve_host` job that runs `ci_execution_class.py runner-label` for the route's OS, as `repository.yml`
+does; the release job runs on its `runs_on` output. `central-ci-dispatch.yml` passes `inputs.options` to `apple.yml` and
+`android.yml`, and `library-package-release.yml` passes its `request_options` to `apple-swiftpm.yml`. The rules are the
+same: an unknown label fails, a known label of the other OS leaves the route on its OS default, and an absent label keeps
+the route's old runner (`macos-latest`, or `macos-latest-xl` for streamscape-media, on macOS; `ubuntu-latest` for Play)
+until the label becomes required (TODO #1238). Not reached by the label: the Android `physical_performance` job (owner-
+attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
+
 The Xcode `plan` job resolves the **Central execution class** from the repository being built
 (`scripts/ci/ci_execution_class.py`, a reviewed allow-list) and passes it as `execution_class` to
 `ci-xcode-stage.yml` and `ci-xcode-release-stage.yml`, which map it to fixed `runs-on` labels:

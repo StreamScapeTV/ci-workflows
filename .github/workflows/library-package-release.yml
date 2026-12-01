@@ -237,6 +237,7 @@ jobs:
     needs: [plan, release_prepare]
     uses: ./.github/workflows/apple-swiftpm.yml
     with:
+      request_options: ${{ inputs.request_options }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
