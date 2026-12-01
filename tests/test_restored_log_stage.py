@@ -91,10 +91,11 @@ class RestoredLogStageTests(unittest.TestCase):
         plan = load("repository-plan.yml")
         self.assertEqual(plan["jobs"]["plan"]["outputs"]["single_os"], "${{ steps.plan.outputs.single_os }}")
         execute = plan["jobs"]["execute"]["with"]
-        self.assertEqual(execute["log_stage"], "${{ inputs.operation }}")
-        self.assertEqual(execute["log_final_name"], "${{ needs.plan.outputs.single_os == 'true' }}")
+        # ci-workflows #1234: each matrix child names its log folder (lint for the parallel lint job) and whether it is final.log
+        self.assertEqual(execute["log_stage"], "${{ matrix.log_stage }}")
+        self.assertEqual(execute["log_final_name"], "${{ matrix.log_final }}")
         script = next(step["run"] for step in plan["jobs"]["plan"]["steps"] if step.get("id") == "plan")
-        self.assertIn("""printf 'single_os=%s\\n' "$(jq -r 'length == 1' <<<"${os_json}")\"""", script)
+        self.assertIn("""single_os="$(jq -r 'length == 1' <<<"${os_json}")\"""", script)
         for operating_systems, single in ((["macos"], "true"), (["linux"], "true"), (["macos", "linux"], "false")):
             result = subprocess.run(
                 ["jq", "-r", "length == 1"], input=json.dumps(operating_systems), text=True, capture_output=True, check=True

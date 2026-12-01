@@ -69,7 +69,13 @@ class AppleDependencyCacheTests(unittest.TestCase):
                     self.assertEqual(identity['working-directory'], 'source')
                 self.assertEqual(restore['with'], save['with'])
                 self.assertIn(f'steps.{command_step}.outcome', save['if'])
-                self.assertIn('github.event.repository.default_branch', save['if'])
+                if name == 'repository.yml':
+                    # ci-workflows #1234: the source's integration branch saves (every dispatch runs on ci-workflows main)
+                    self.assertIn("(inputs.ref == 'develop' || inputs.ref == 'main')", save['if'])
+                    self.assertIn('!inputs.source_is_tag', save['if'])
+                    self.assertNotIn('github.event.repository.default_branch', save['if'])
+                else:
+                    self.assertIn('github.event.repository.default_branch', save['if'])
                 self.assertIn("github.event_name != 'pull_request'", save['if'])
                 self.assertNotIn('bootstrap-streamscape-media', identity['run'])
                 self.assertNotIn('Vendor/', restore['with']['path'])
