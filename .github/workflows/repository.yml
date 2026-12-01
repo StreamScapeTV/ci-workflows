@@ -506,7 +506,10 @@ jobs:
               if lane == "lint":
                   ladder = ["lint"]
               elif lane == "main":
-                  ladder = [stage for stage in ladder if stage != "lint" or operation == "lint"]
+                  # full runs every test and lint itself (.ci/test-full.sh): after build it needs no separate test stage
+                  main = {"lint": ["lint"], "build": ["build"], "test": ["build", "test"], "full": ["build", "full"],
+                          "ui-test": ["build", "test", "ui-test"]}
+                  ladder = main[operation]
           elif lane != "all":
               raise SystemExit("repository CI stage lanes apply only to a Linux validation request of repository-plan")
           pairs = []
@@ -678,6 +681,7 @@ jobs:
         shell: bash
         env:
           PARENT: ${{ inputs.parent }}
+          LANE: ${{ inputs.lane }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           OPERATION: ${{ inputs.operation }}
           STAGE_LADDER: ${{ steps.source_identity.outputs.stage_ladder }}
@@ -692,7 +696,9 @@ jobs:
           operation = os.environ.get("OPERATION", "")
           host_os = os.environ.get("HOST_OS", "")
           repository = os.environ.get("SOURCE_REPOSITORY", "")
-          stages = {entry.partition("=")[0] for entry in os.environ.get("STAGE_LADDER", "").split()} | {operation}
+          stages = {entry.partition("=")[0] for entry in os.environ.get("STAGE_LADDER", "").split()}
+          if os.environ.get("LANE", "all") != "lint":  # the lint job (#1234) gets only what lint needs
+              stages |= {operation}
           enabled = {"private_network", "github_git", "registry_netrc", "gradle_maven"}
           if stages & {"test", "full", "ui-test"} and parent != "library-package":
               enabled.add("integration_test_fixtures")
@@ -1157,7 +1163,7 @@ jobs:
           id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage || inputs.operation }}
           file_path: ${{ runner.temp }}/central-repository-ci-log-checkpoint-seed.txt
-          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.operation, needs.resolve_host.outputs.host_os) }}
+          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.lane == 'lint' && 'lint' || inputs.operation, needs.resolve_host.outputs.host_os) }}
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
@@ -2224,7 +2230,7 @@ jobs:
           id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage || inputs.operation }}
           file_path: ${{ runner.temp }}/central-repository-ci.log
-          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.operation, needs.resolve_host.outputs.host_os) }}
+          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.lane == 'lint' && 'lint' || inputs.operation, needs.resolve_host.outputs.host_os) }}
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
@@ -2243,7 +2249,7 @@ jobs:
           id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage || inputs.operation }}
           file_path: ${{ steps.evidence.outputs.archive }}
-          file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}-evidence.zip
+          file_name: ${{ github.run_id }}-${{ github.run_attempt }}-repository-${{ inputs.lane == 'lint' && 'lint' || inputs.operation }}-${{ needs.resolve_host.outputs.host_os }}-evidence.zip
           content_type: application/zip
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}

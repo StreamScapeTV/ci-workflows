@@ -150,11 +150,15 @@ A `repository-plan` request on Linux (hosted Gradle) runs the stages below its o
 first, in the agent runner's order: `lint < build < test < full, ui-test` (ci-workflows
 #1234, owner 1 Dec 2026: build first, and test, full and ui-test reuse its output in the
 same job; nothing is built twice and no output moves between stages through the GitHub
-cache). For a `test`, `build`, `full` or `ui-test` request the plan runs two jobs: lane
-`lint` runs only `.ci/lint.sh`, in parallel on its own runner, with its log in the
-`lint/` folder of the request; lane `main` runs `build < test < full / ui-test` in one
-job. A `lint` request and every non-Linux child run all their stages in one job (lane
-`all`). Only lane `main` (or `all`) saves the develop Gradle cache.
+cache). For a `test`, `build` or `ui-test` request the plan runs two jobs: lane `lint`
+runs only `.ci/lint.sh`, in parallel on its own runner, with its log in the `lint/`
+folder of the request (`agent-runner ci logs <id> --stage lint`; a lint failure is
+reported there and never fails the request); lane `main` runs `build < test < ui-test`
+in one job. A `full` request is one job, `build` then `full`: `.ci/test-full.sh` runs
+the tests and lint itself, so a separate test stage or lint job would repeat them. A
+`lint` request and every non-Linux child run all their stages in one job (lane `all`).
+Only lane `main` (or `all`) saves the develop Gradle cache; the lint job gets no test
+fixtures.
 Each stage runs its own fixed `.ci` entrypoint with `CI_OPERATION` set to that stage;
 only the requested operation receives the request's semantic inputs. The first red
 stage fails the request with its status, except `lint` below the requested operation,

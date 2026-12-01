@@ -68,7 +68,7 @@ class StageLadderTests(unittest.TestCase):
         main = {
             "build": "build=.ci/build.sh",
             "test": "build=.ci/build.sh test=.ci/test.sh",
-            "full": "build=.ci/build.sh test=.ci/test.sh full=.ci/test-full.sh",
+            "full": "build=.ci/build.sh full=.ci/test-full.sh",
             "ui-test": "build=.ci/build.sh test=.ci/test.sh ui-test=.ci/test-ui.sh",
             "lint": "lint=.ci/lint.sh",
         }
@@ -99,10 +99,24 @@ class StageLadderTests(unittest.TestCase):
             {"host_os": "linux", "lane": "main", "log_stage": "test", "log_final": True}])
         self.assertEqual(matrix("lint", ["linux"]), [{"host_os": "linux", "lane": "all", "log_stage": "lint", "log_final": True}])
         self.assertEqual(matrix("full", ["macos"]), [{"host_os": "macos", "lane": "all", "log_stage": "full", "log_final": True}])
+        self.assertEqual(matrix("full", ["linux"]), [{"host_os": "linux", "lane": "main", "log_stage": "full", "log_final": True}], "full lints and tests itself: one job")
         self.assertEqual([m["lane"] for m in matrix("build", ["linux", "macos"])], ["lint", "main", "all"])
         self.assertEqual([m["log_final"] for m in matrix("build", ["linux", "macos"])], [True, False, False])
         execute = plan["jobs"]["execute"]["with"]
         self.assertEqual((execute["lane"], execute["log_stage"], execute["log_final_name"]), ("${{ matrix.lane }}", "${{ matrix.log_stage }}", "${{ matrix.log_final }}"))
+
+    def test_the_lint_job_gets_only_the_capabilities_lint_needs(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        step = next(s for s in workflow["jobs"]["execute"]["steps"] if "PY_CAPABILITIES" in s.get("run", ""))
+        self.assertEqual(step["env"]["LANE"], "${{ inputs.lane }}")
+        def caps(lane: str) -> dict[str, str]:
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "out"; out.write_text("", encoding="utf-8")
+                subprocess.run(["bash", "-c", step["run"]], env={**os.environ, "PARENT": "repository-plan", "SOURCE_REPOSITORY": "example/app",
+                               "OPERATION": "test", "STAGE_LADDER": "lint=.ci/lint.sh", "HOST_OS": "linux", "LANE": lane, "GITHUB_OUTPUT": str(out)}, check=True)
+                return _outputs(out)
+        self.assertEqual(caps("lint")["integration_test_fixtures"], "false")
+        self.assertEqual(caps("all")["integration_test_fixtures"], "true")
 
     def test_only_the_main_lane_saves_the_develop_gradle_cache(self) -> None:
         run = self.steps["Resolve bounded Gradle cache identity"]

@@ -210,14 +210,17 @@ jobs:
           selection="$(python3 central-ci/scripts/ci/repository_execution_plan.py "${args[@]}")"
           os_json="$(jq -c '.operatingSystems' <<<"${selection}")"
           single_os="$(jq -r 'length == 1' <<<"${os_json}")"
-          # ci-workflows #1234 (owner, 1 Dec 2026): a Linux test, build, full or ui-test request runs lint as its
-          # own job in parallel (lane lint, log folder lint) and build < test < full / ui-test in one job (lane
-          # main); every other child runs all its stages in one job (lane all).
+          # ci-workflows #1234 (owner, 1 Dec 2026): a Linux test, build or ui-test request runs lint as its own job
+          # in parallel (lane lint, log folder lint) and build < test < ui-test in one job (lane main); a Linux full
+          # request is one job, build then full (full runs the tests and lint itself); every other child runs all
+          # its stages in one job (lane all).
           matrix="$(jq -cn --argjson operating_systems "${os_json}" --arg operation "${OPERATION}" --argjson single "${single_os}" '
             {include: [ $operating_systems[] as $os
-              | if $os == "linux" and ($operation | IN("test", "build", "full", "ui-test"))
+              | if $os == "linux" and ($operation | IN("test", "build", "ui-test"))
                 then {host_os: $os, lane: "lint", log_stage: "lint", log_final: true},
                      {host_os: $os, lane: "main", log_stage: $operation, log_final: $single}
+                elif $os == "linux" and $operation == "full"
+                then {host_os: $os, lane: "main", log_stage: $operation, log_final: $single}
                 else {host_os: $os, lane: "all", log_stage: $operation, log_final: $single}
                 end ]}')"
           {

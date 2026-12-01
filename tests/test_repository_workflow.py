@@ -1327,7 +1327,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         # final.log when the child is the stage's only log producer, an OS-distinct name otherwise.
         stable_name = (
             "${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', "
-            "github.run_id, github.run_attempt, inputs.operation, needs.resolve_host.outputs.host_os) }}"
+            "github.run_id, github.run_attempt, inputs.lane == 'lint' && 'lint' || inputs.operation, needs.resolve_host.outputs.host_os) }}"
         )
         self.assertEqual(seed["with"]["file_name"], stable_name)
         self.assertEqual(final_upload["with"]["file_name"], stable_name)
