@@ -283,6 +283,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
             adoption["fixedEntrypoints"],
             {
                 "lint": ".ci/lint.sh",
+                "quality": ".ci/quality.sh",
                 "build": ".ci/build.sh",
                 "test": ".ci/test.sh",
                 "full": ".ci/test-full.sh",
@@ -855,7 +856,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
         identity = by_name["Resolve bounded Gradle cache identity"]
-        self.assertIn('contains(fromJSON(\'["lint","build","test","full","ui-test"]\'), inputs.operation)', identity["if"])
+        self.assertIn('contains(fromJSON(\'["lint","build","test","full","ui-test","quality"]\'), inputs.operation)', identity["if"])
         self.assertIn("needs.resolve_host.outputs.host_os == 'linux'", identity["if"])
         self.assertIn("steps.capabilities.outputs.gradle_maven == 'true'", identity["if"])
         self.assertEqual(
