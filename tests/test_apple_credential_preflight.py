@@ -527,6 +527,57 @@ class CredentialPreflightTests(unittest.TestCase):
         self.assertIn("PREFLIGHT_FAILED_CHECK=os_error OSError",out.getvalue())
         self.assertNotIn("/secret/path",out.getvalue())
 
+    def test_failed_codesign_probe_names_a_fixed_cause_and_never_prints_provider_text(self):
+        import subprocess
+        fingerprint=SIGNING_CERT_FINGERPRINT
+        name=SIGNING_CERT_NAME
+        original="/Users/runner/login.keychain-db"
+        cases=(
+            ("clang",None,"xcrun: error: invalid active developer path /Users/x/secret","COMPILE_FAILED"),
+            ("codesign",None,"/p: errSecInternalComponent private-value","SIGN_INTERNAL_COMPONENT"),
+            ("codesign",None,"The specified item could not be found: no identity found","SIGN_NO_IDENTITY"),
+            ("codesign",None,"User interaction is not allowed.","SIGN_NEEDS_INTERACTION"),
+            ("codesign",None,"something else entirely private-value","SIGN_FAILED"),
+            ("codesign","timeout","","SIGN_TIMEOUT"),
+        )
+        for which,mode,stderr,token in cases:
+            with tempfile.TemporaryDirectory() as td:
+                root=Path(td)
+                pre=preflight.Preflight(root)
+                pre._secure_root()
+                def fake_run(args,**kwargs):
+                    class R: pass
+                    r=R(); r.stdout=b""; r.stderr=b""; r.returncode=0
+                    if args[:2]==["security","list-keychains"] and len(args)==4:
+                        r.stdout=f'"{original}"\n'.encode()
+                    elif args[:2]==["security","default-keychain"] and len(args)==4:
+                        r.stdout=f'"{original}"\n'.encode()
+                    elif args[:2]==["security","create-keychain"]:
+                        Path(args[-1]).write_bytes(b"keychain")
+                    elif args[:2]==["security","delete-keychain"]:
+                        Path(args[-1]).unlink()
+                    elif args[:3]==["security","find-identity","-p"] or args[:3]==["security","find-identity","-v"]:
+                        r.stdout=(f'  1) {fingerprint} "{name}"\n1 valid identity found\n').encode()
+                    elif args[:2]==["security","find-certificate"]:
+                        r.stdout=SIGNING_CERT_PEM
+                    elif args[:2]==["xcrun","clang"]:
+                        Path(args[-1]).write_bytes(b"mach-o")
+                        if which=="clang":
+                            r.returncode=1; r.stderr=stderr.encode()
+                    elif args[:2]==["codesign","--force"] and which=="codesign":
+                        if mode=="timeout":
+                            raise subprocess.TimeoutExpired(args,45)
+                        r.returncode=1; r.stderr=stderr.encode()
+                    return r
+                with patch.object(preflight.subprocess,"run",side_effect=fake_run):
+                    with self.assertRaises(preflight.PreflightFailure) as caught:
+                        pre._p12("ABCDE12345",b"\x30"+b"a"*63,"private-password")
+                    pre.cleanup()
+                self.assertEqual((caught.exception.stage,caught.exception.code),("CODESIGN",token))
+                self.assertNotIn("secret",str(caught.exception)); self.assertNotIn("private-value",str(caught.exception))
+                self.assertNotIn("private-value",repr(pre.status))
+        self.assertTrue({"COMPILE_FAILED","SIGN_INTERNAL_COMPONENT","SIGN_NO_IDENTITY","SIGN_NEEDS_INTERACTION","SIGN_TIMEOUT"}<=preflight.SAFE_RESULTS)
+
 
 if __name__=="__main__":
     unittest.main()

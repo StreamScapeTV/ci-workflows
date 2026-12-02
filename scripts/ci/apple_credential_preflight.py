@@ -35,13 +35,29 @@ STAGES = (
 SAFE_RESULTS = frozenset((
     "PASS", "NOT_APPLICABLE", "MISSING", "INVALID_P12", "IMPORT_FAILED", "NO_PRIVATE_KEY",
     "AMBIGUOUS", "WRONG_TYPE", "WRONG_TEAM", "READ_FAILED", "CERT_INVALID", "NO_VALID_IDENTITY",
-    "SIGN_FAILED", "VERIFY_FAILED", "KEYCHAIN_SETUP_FAILED", "INVALID_KEY", "INVALID_JWT", "UNAUTHORIZED_401",
+    "SIGN_FAILED", "VERIFY_FAILED",
+    "COMPILE_FAILED", "SIGN_INTERNAL_COMPONENT", "SIGN_NO_IDENTITY", "SIGN_NEEDS_INTERACTION", "SIGN_TIMEOUT", "KEYCHAIN_SETUP_FAILED", "INVALID_KEY", "INVALID_JWT", "UNAUTHORIZED_401",
     "FORBIDDEN_403", "NETWORK_ERROR", "HTTP_ERROR", "BAD_RESPONSE", "NOT_VISIBLE",
     "UNEXPECTED_FAILURE", "CLEANUP_FAILED",
     *signing.TRUST_DIAGNOSTICS,
 ))
 MAX_P8_BYTES = 16 * 1024
 API_URL = "https://api.appstoreconnect.apple.com/v1/certificates"
+
+
+# Fixed causes of a failed command, chosen by these Apple message fragments; the message text itself is never kept or printed.
+_SIGN_CAUSES = (
+    ("errSecInternalComponent", "SIGN_INTERNAL_COMPONENT"),
+    ("no identity found", "SIGN_NO_IDENTITY"),
+    ("User interaction is not allowed", "SIGN_NEEDS_INTERACTION"),
+)
+
+
+class CommandFailed(RuntimeError):
+    """A private command failed; .cause is one fixed safe token (SAFE_RESULTS), never provider text."""
+    def __init__(self, message: str, cause: str = "SIGN_FAILED"):
+        super().__init__(message)
+        self.cause = cause
 
 
 class PreflightFailure(Exception):
@@ -60,10 +76,14 @@ def _call(arguments: list[str], *, input_bytes: bytes | None = None,
             arguments, input=input_bytes, env=env, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, timeout=timeout, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("private command unavailable") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise CommandFailed("private command unavailable", "SIGN_TIMEOUT") from exc
+    except OSError as exc:
+        raise CommandFailed("private command unavailable") from exc
     if result.returncode:
-        raise RuntimeError("private command unsuccessful")
+        text = result.stderr.decode("utf-8", "replace")
+        cause = next((token for fragment, token in _SIGN_CAUSES if fragment in text), "SIGN_FAILED")
+        raise CommandFailed("private command unsuccessful", cause)
     return result.stdout
 
 
@@ -303,9 +323,12 @@ class Preflight:
         _write_secret(source,b"int main(void) { return 0; }\n",limit=1000)
         try:
             _call(["xcrun","clang",str(source),"-o",str(binary)])
-            _call(["codesign","--force","--sign",valid[0][0],"--timestamp=none",str(binary)])
         except RuntimeError:
-            raise PreflightFailure("CODESIGN","SIGN_FAILED") from None
+            raise PreflightFailure("CODESIGN","COMPILE_FAILED") from None
+        try:
+            _call(["codesign","--force","--sign",valid[0][0],"--timestamp=none",str(binary)])
+        except RuntimeError as exc:
+            raise PreflightFailure("CODESIGN",getattr(exc,"cause","SIGN_FAILED")) from None
         self._stage("CODESIGN","PASS")
         try:
             _call(["codesign","--verify","--strict",str(binary)])
