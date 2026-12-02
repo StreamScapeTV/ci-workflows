@@ -24,13 +24,12 @@ ORG = execution.ORGANIZATION
 LISTED = f"{ORG}/" + sorted(n for n, c in execution.REPOSITORY_CLASS.items() if c == execution.HIGH_CAPACITY)[0]
 OTHER = f"{ORG}/example-app"
 
-# workflow -> (route job, host OS, the runner the route uses when no usable label arrives, for each repository).
-# The Apple release jobs default to macos-latest-xl, the owner's self-hosted Mac, for every repository (owner, #1240).
+# workflow -> (route job, host OS, the OS default a known label of the other OS gives, #1238).
 ROUTES = {
-    "apple.yml": ("execute", "macos", {OTHER: "macos-latest-xl", LISTED: "macos-latest-xl"}),
-    "android.yml": ("ci", "linux", {OTHER: "ubuntu-latest", LISTED: "ubuntu-latest"}),
-    "apple-swiftpm.yml": ("publish", "macos", {OTHER: "macos-latest-xl", LISTED: "macos-latest-xl"}),
-    "apple-binary.yml": ("publish", "macos", {OTHER: "macos-latest-xl", LISTED: "macos-latest-xl"}),
+    "apple.yml": ("execute", "macos", "macos-latest"),
+    "android.yml": ("ci", "linux", "ubuntu-latest"),
+    "apple-swiftpm.yml": ("publish", "macos", "macos-latest"),
+    "apple-binary.yml": ("publish", "macos", "macos-latest"),
 }
 APPLE_RELEASE = ("apple.yml", "apple-swiftpm.yml", "apple-binary.yml")
 
@@ -43,12 +42,11 @@ def resolve_step(name: str) -> dict:
     return next(s for s in workflow(name)["jobs"]["resolve_host"]["steps"] if s.get("id") == "host")
 
 
-def pick(name: str, repository: str, options):
+def pick(name: str, options):
     run = resolve_step(name)["run"]
     host_os = re.search(r"--host-os (\w+)", run).group(1)
-    fallback = re.search(r"--fallback-label ([\w-]+)", run)
     raw = options if isinstance(options, str) else json.dumps(options)
-    return execution.runner_label(repository, host_os, raw, fallback.group(1) if fallback else "")
+    return execution.runner_label(host_os, raw)
 
 
 class RouteWiringTests(unittest.TestCase):
@@ -82,18 +80,18 @@ class RouteWiringTests(unittest.TestCase):
         calls = [j for j in dispatch.values() if j.get("uses") == "./.github/workflows/android.yml"]
         self.assertEqual([c["with"]["test_profile"] for c in calls], ["play"])
 
-    def test_the_apple_release_jobs_default_to_the_self_hosted_mac_never_a_hosted_runner(self):
-        for name in APPLE_RELEASE:
+    def test_no_route_has_a_fallback_runner(self):
+        for name in ROUTES:
             with self.subTest(workflow=name):
-                self.assertIn("--fallback-label macos-latest-xl)", resolve_step(name)["run"])
-                for repository in (OTHER, LISTED, f"{ORG}/iptv-apple"):
-                    for options in ("{}", {"runner_label": "ubuntu-latest"}, {"runner_label": "ubuntu-latest-xl"}, {"product_target": "x"}):
-                        self.assertEqual(pick(name, repository, options)[0], "macos-latest-xl", (repository, options))
-        # no Apple release job has a hosted macOS label in runs-on, and the only macos-latest-xl source is the default
-        for name in APPLE_RELEASE:
-            self.assertNotRegex((WORKFLOWS / name).read_text(), r"runs-on:[^\n]*macos-latest(?!-xl)")
-        # a label Agent State sends is still used as sent
-        self.assertEqual(pick("apple.yml", OTHER, {"runner_label": "macos-latest"})[:3], ("macos-latest", "macos-hosted", "options"))
+                self.assertNotIn("--fallback-label", (WORKFLOWS / name).read_text())
+                self.assertNotIn("TODO(#1238)", (WORKFLOWS / name).read_text())
+
+    def test_a_known_label_is_used_as_sent(self):
+        for name, (_, host_os, _) in ROUTES.items():
+            for label in ("macos-latest", "macos-latest-xl", "ubuntu-latest", "ubuntu-latest-xl"):
+                if execution.LABEL_HOST[label][0] == host_os:
+                    with self.subTest(workflow=name, label=label):
+                        self.assertEqual(pick(name, {"runner_label": label, "product_target": "x"})[0], label)
 
     def test_callers_pass_the_request_options(self):
         dispatch = workflow("central-ci-dispatch.yml")["jobs"]
@@ -122,27 +120,24 @@ class RouteRunnerTests(unittest.TestCase):
         self.assertEqual(pick("apple.yml", OTHER, {"runner_label": "macos-latest-xl"})[0], "macos-latest-xl")
 
     def test_a_known_label_of_the_other_os_falls_back_to_the_routes_os_default(self):
-        for name, (_, host_os, old) in ROUTES.items():
+        for name, (_, host_os, default) in ROUTES.items():
             other = "ubuntu-latest-xl" if host_os == "macos" else "macos-latest-xl"
-            for repository, runner in old.items():
-                with self.subTest(workflow=name, repository=repository):
-                    self.assertEqual(pick(name, repository, {"runner_label": other}),
-                                     (runner, execution.LABEL_HOST[runner][1], "other-os"))
+            with self.subTest(workflow=name):
+                self.assertEqual(pick(name, {"runner_label": other}),
+                                 (default, execution.LABEL_HOST[default][1], "other-os"))
 
     def test_an_unknown_label_fails_the_route(self):
         for name in ROUTES:
             for value in ("self-hosted", "macos-latest-big", "", None, 7):
                 with self.subTest(workflow=name, value=value), self.assertRaises(execution.RunnerLabelError):
-                    pick(name, OTHER, {"runner_label": value})
+                    pick(name, {"runner_label": value})
 
-    def test_an_absent_label_keeps_the_runner_the_route_had_before(self):
-        # TODO(#1238): the fallback goes when options.runner_label becomes required.
-        for name, (_, _, old) in ROUTES.items():
-            for repository, runner in old.items():
-                for options in ({}, "", {"product_target": "x"}):
-                    with self.subTest(workflow=name, repository=repository, options=options):
-                        self.assertEqual(pick(name, repository, options),
-                                         (runner, execution.LABEL_HOST[runner][1], "fallback"))
+    def test_an_absent_label_fails_the_route(self):
+        for name in ROUTES:
+            for options in ({}, "", {"product_target": "x"}):
+                with self.subTest(workflow=name, options=options), self.assertRaises(execution.RunnerLabelError) as caught:
+                    pick(name, options)
+                self.assertIn("options.runner_label is required", str(caught.exception))
 
 
 if __name__ == "__main__":
