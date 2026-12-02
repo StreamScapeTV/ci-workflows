@@ -530,3 +530,30 @@ class CredentialPreflightTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+    def test_failed_codesign_probe_names_a_fixed_cause_and_never_prints_provider_text(self):
+        cases=(
+            (("clang","xcrun: error: invalid active developer path /Users/x/secret"),"COMPILE_FAILED"),
+            (("codesign","/p: errSecInternalComponent token-abc"),"SIGN_INTERNAL_COMPONENT"),
+            (("codesign","The specified item could not be found: no identity found"),"SIGN_NO_IDENTITY"),
+            (("codesign","User interaction is not allowed."),"SIGN_NEEDS_INTERACTION"),
+            (("codesign","something else entirely private-value"),"SIGN_FAILED"),
+        )
+        for (which,stderr),token in cases:
+            def fake_run(args,**kwargs):
+                class R: pass
+                r=R(); r.stdout=b""; r.stderr=b""; r.returncode=0
+                if (which=="clang" and args[:2]==["xcrun","clang"]) or (which=="codesign" and args[:2]==["codesign","--force"]):
+                    r.returncode=1; r.stderr=stderr.encode()
+                return r
+            with patch.object(preflight.subprocess,"run",side_effect=fake_run):
+                with self.assertRaises(preflight.CommandFailed) as caught:
+                    preflight._call(["xcrun","clang"] if which=="clang" else ["codesign","--force"])
+            self.assertEqual(caught.exception.cause,token)
+            self.assertNotIn("secret",str(caught.exception)); self.assertNotIn("private-value",str(caught.exception))
+        import subprocess
+        with patch.object(preflight.subprocess,"run",side_effect=subprocess.TimeoutExpired("codesign",45)):
+            with self.assertRaises(preflight.CommandFailed) as caught:
+                preflight._call(["codesign","--force"])
+        self.assertEqual(caught.exception.cause,"SIGN_TIMEOUT")
+        self.assertTrue({"COMPILE_FAILED","SIGN_INTERNAL_COMPONENT","SIGN_NO_IDENTITY","SIGN_NEEDS_INTERACTION","SIGN_TIMEOUT"}<=preflight.SAFE_RESULTS)
