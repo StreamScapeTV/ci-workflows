@@ -150,6 +150,7 @@ jobs:
           DIRECT_CALLER: ${{ inputs.repository == '' && inputs.ref == '' }}
           CALLER_SHA: ${{ github.sha }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Resolve observed source SHA"
           set -Eeuo pipefail
           source_sha="$(git rev-parse HEAD)"
           [[ "${source_sha}" =~ ^[0-9A-Fa-f]{40}$ ]] || exit 2
@@ -168,9 +169,7 @@ jobs:
           CI_APPLE_BINARY_PACKAGE_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
           CI_APPLE_BINARY_PACKAGE_READ_TOKEN: ${{ secrets.PACKAGE_READ_TOKEN }}
         run: |
-          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
-            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage apple-binary --step "Validate fixed Apple package credentials" -- bash -e -o pipefail "$0"
-          fi
+          source "${CI_STEP_LOG_SH}" apple-binary "Validate fixed Apple package credentials"
           set -Eeuo pipefail
           for name in CI_APPLE_BINARY_PACKAGE_USERNAME CI_APPLE_BINARY_PACKAGE_TOKEN CI_APPLE_BINARY_PACKAGE_READ_TOKEN; do
             value="${!name-}"
@@ -189,6 +188,7 @@ jobs:
       - name: Validate fixed Apple binary wrapper
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Validate fixed Apple binary wrapper"
           set -Eeuo pipefail
           wrapper="scripts/ci/run-apple-binary-publication.sh"
           test -f "${wrapper}" || {
@@ -243,6 +243,7 @@ jobs:
           EVIDENCE_DIR: ${{ runner.temp }}/apple-binary-publication-evidence
           RESULT_FILE: ${{ runner.temp }}/apple-binary-publication-result.json
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Validate generic Apple binary publication evidence"
           set -Eeuo pipefail
           archive="${EVIDENCE_DIR}/publication.zip"
           manifest="${EVIDENCE_DIR}/manifest.json"
@@ -311,6 +312,7 @@ jobs:
         with:
           stage: apple-binary
           github_token: ${{ github.token }}
+          job_id: ${{ job.check_run_id }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

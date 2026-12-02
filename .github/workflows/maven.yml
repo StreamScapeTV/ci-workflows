@@ -201,6 +201,7 @@ jobs:
           CALLER_SHA: ${{ github.sha }}
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
+          source "${CI_STEP_LOG_SH}" maven "Resolve observed source SHA"
           set -Eeuo pipefail
           source_sha="$(git rev-parse HEAD)"
           [[ "${source_sha}" =~ ^[0-9A-Fa-f]{40}$ ]] || exit 2
@@ -224,9 +225,7 @@ jobs:
         env:
           CI_MAVEN_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
-          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
-            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage maven --step "Validate Maven release context" -- bash -e -o pipefail "$0"
-          fi
+          source "${CI_STEP_LOG_SH}" maven "Validate Maven release context"
           set -Eeuo pipefail
           [[ "${CI_MAVEN_BUILD_NUMBER}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || {
             echo "build_number must be one non-empty bounded release identifier" >&2
@@ -240,9 +239,7 @@ jobs:
           CI_MAVEN_PUBLISH_TOKEN: ${{ secrets.MAVEN_PUBLISH_TOKEN }}
           CI_MAVEN_READ_TOKEN: ${{ secrets.MAVEN_READ_TOKEN }}
         run: |
-          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
-            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage maven --step "Validate fixed Maven publication credentials" -- bash -e -o pipefail "$0"
-          fi
+          source "${CI_STEP_LOG_SH}" maven "Validate fixed Maven publication credentials"
           set -Eeuo pipefail
           for name in CI_MAVEN_PUBLISH_USERNAME CI_MAVEN_PUBLISH_TOKEN CI_MAVEN_READ_TOKEN; do
             value="${!name-}"
@@ -270,6 +267,7 @@ jobs:
         env:
           CI_MAVEN_RUNNER_OS: ${{ runner.os }}
         run: |
+          source "${CI_STEP_LOG_SH}" maven "Resolve modern Bash for Maven publication"
           set -Eeuo pipefail
           if test "${CI_MAVEN_RUNNER_OS}" != macOS; then
             printf 'executable=bash\n' >> "${GITHUB_OUTPUT}"
@@ -306,6 +304,7 @@ jobs:
       - name: Validate fixed Maven wrapper
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" maven "Validate fixed Maven wrapper"
           set -Eeuo pipefail
           wrapper="scripts/ci/run-maven-publication.sh"
           test -f "${wrapper}" || {
@@ -361,6 +360,7 @@ jobs:
           EVIDENCE_DIR: ${{ runner.temp }}/maven-publication-evidence
           RESULT_FILE: ${{ runner.temp }}/maven-publication-result.json
         run: |
+          source "${CI_STEP_LOG_SH}" maven "Validate optional immutable publication evidence"
           set -Eeuo pipefail
           archive="${EVIDENCE_DIR}/publication.zip"
           manifest="${EVIDENCE_DIR}/manifest.json"
@@ -448,6 +448,7 @@ jobs:
         with:
           stage: maven
           github_token: ${{ github.token }}
+          job_id: ${{ job.check_run_id }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

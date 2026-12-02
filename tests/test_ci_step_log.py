@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -78,6 +81,46 @@ class StepLogTests(unittest.TestCase):
         self.assertNotIn(SECRET, text)
         self.assertEqual(text.count('***'), 2)
 
+    def test_summary_deletes_the_unscrubbed_records_file(self):
+        helper('run', '--stage', 'apple', '--step', 's', '--', 'bash', '-c', 'echo ' + SECRET + '; exit 1', log=self.log)
+        records = self.log.with_name(self.log.name + '.steps.jsonl')
+        self.assertTrue(records.exists())
+        helper('summary', '--stage', 'apple', log=self.log)
+        self.assertFalse(records.exists())
+
+
+class ApiStepsTests(unittest.TestCase):
+    JOBS = {'jobs': [
+        {'id': 11, 'name': 'execute (a)', 'status': 'in_progress',
+         'steps': [{'name': 'x', 'conclusion': 'failure'}]},
+        {'id': 22, 'name': 'execute (b)', 'status': 'in_progress',
+         'steps': [{'name': 'y', 'conclusion': 'success'}, {'name': 'z', 'conclusion': 'failure'}]},
+        {'id': 33, 'name': 'execute (c)', 'status': 'in_progress', 'steps': [{'name': 'w', 'conclusion': 'failure'}]},
+    ]}
+
+    def call(self, job_id, urlopen):
+        sys.path.insert(0, str(ROOT / 'scripts/ci'))
+        import ci_step_log
+        with mock.patch.object(ci_step_log.urllib.request, 'urlopen', urlopen):
+            return ci_step_log.api_steps('tok', 'o/r', '1', job_id)
+
+    def test_matrix_selects_only_the_jobs_own_steps(self):
+        def urlopen(request, timeout=0):
+            self.assertIn('/actions/runs/1/jobs', request.full_url)
+            return io.BytesIO(json.dumps(self.JOBS).encode())
+        self.assertEqual(self.call('22', urlopen), [('y', 'success'), ('z', 'failure')])
+        self.assertEqual(self.call('33', urlopen), [('w', 'failure')])
+
+    def test_unknown_or_missing_job_id_yields_nothing_not_a_guess(self):
+        urlopen = lambda request, timeout=0: io.BytesIO(json.dumps(self.JOBS).encode())
+        self.assertEqual(self.call('99', urlopen), [])
+        self.assertEqual(self.call('', urlopen), [])
+
+    def test_api_error_returns_empty(self):
+        def urlopen(request, timeout=0):
+            raise OSError('boom')
+        self.assertEqual(self.call('22', urlopen), [])
+
 
 class WorkflowWiringTests(unittest.TestCase):
     def test_summary_runs_always_before_scrub_and_upload_in_each_job(self):
@@ -93,35 +136,56 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertLess(names.index('Scrub configured CI secrets from private log'),
                             names.index('Upload CI log to S3'), name)
 
-    def test_apple_signing_step_runs_under_the_step_log_wrapper(self):
-        steps = {s.get('name'): s for s in yaml.safe_load(
-            (ROOT / '.github/workflows/apple.yml').read_text())['jobs']['execute']['steps']}
-        run = steps['Prepare ephemeral Apple Distribution signing identity']['run']
-        self.assertIn('"${CI_STEP_LOG_PY}" run --stage apple', run)
-        self.assertIn('--step "Prepare ephemeral Apple Distribution signing identity"', run)
+    ALLOWED_UNWRAPPED = {
+        # the product lane steps write their own command output into $CI_LOG (run_logged) and checkpoint it
+        'Run fixed Apple lane', 'Run fixed Android profile', 'Run fixed Maven publication profile',
+        'Run fixed Apple binary publication profile',
+        # appends to the log itself
+        'Record native Apple dependency cache',
+    }
 
-    def test_wrapper_prelude_reexecs_the_step_script_and_logs_the_failure(self):
-        steps = {s.get('name'): s for s in yaml.safe_load(
-            (ROOT / '.github/workflows/apple.yml').read_text())['jobs']['execute']['steps']}
-        body = steps['Prepare ephemeral Apple Distribution signing identity']['run']
-        prelude = body.split('set -Eeuo pipefail', 1)[0] + 'echo signing broke >&2\nexit 9\n'
+    def jobs(self):
+        for name, job in (('apple', 'execute'), ('android', 'ci'), ('maven', 'publish'),
+                          ('apple-binary', 'publish'), ('apple-swiftpm', 'publish')):
+            yield name, yaml.safe_load((ROOT / f'.github/workflows/{name}.yml').read_text())['jobs'][job]['steps']
+
+    def test_every_run_step_before_the_summary_is_wrapped_or_allow_listed(self):
+        for name, steps in self.jobs():
+            names = [s.get('name') for s in steps]
+            lo, hi = names.index('Enable per-step CI log sections'), names.index('Write CI log failure summary')
+            wrapped = 0
+            for step in steps[lo + 1:hi]:
+                if 'run' not in step or step['name'] in self.ALLOWED_UNWRAPPED:
+                    continue
+                first = step['run'].lstrip().splitlines()[0]
+                self.assertEqual(first, f'source "${{CI_STEP_LOG_SH}}" {name} "{step["name"]}"', (name, step['name']))
+                wrapped += 1
+            self.assertGreater(wrapped, 0, name)
+
+    def test_shared_prelude_runs_the_step_script_under_the_wrapper_and_logs_the_failure(self):
         with tempfile.TemporaryDirectory() as td:
             log = Path(td) / 'ci.log'
             log.write_text('')
             script = Path(td) / 'step.sh'
-            script.write_text(prelude)
+            script.write_text(f'source "${{CI_STEP_LOG_SH}}" apple "Prepare signing"\necho signing broke >&2\nexit 9\n')
             r = subprocess.run(['bash', '-e', '-o', 'pipefail', str(script)], capture_output=True, text=True,
-                               env={**os.environ, 'CI_LOG': str(log), 'CI_STEP_LOG_PY': str(HELPER)}, timeout=30)
+                               env={**os.environ, 'CI_LOG': str(log), 'CI_STEP_LOG_PY': str(HELPER),
+                                    'CI_STEP_LOG_SH': str(HELPER.with_suffix('.sh'))}, timeout=30)
             self.assertEqual(r.returncode, 9, r.stderr)
             text = log.read_text()
-            self.assertIn('===== apple/Prepare ephemeral Apple Distribution signing identity =====', text)
+            self.assertIn('===== apple/Prepare signing =====', text)
             self.assertIn('signing broke', text)
             self.assertIn('exit=9', text)
+
+    def test_summary_step_passes_the_jobs_own_id(self):
+        for name, steps in self.jobs():
+            step = next(s for s in steps if s.get('name') == 'Write CI log failure summary')
+            self.assertEqual(step['with']['job_id'], '${{ job.check_run_id }}', name)
 
     def test_actions_expose_the_helper(self):
         for action in ('ci-step-log', 'ci-failure-summary'):
             text = (ROOT / f'actions/{action}/action.yml').read_text()
-            self.assertIn('scripts/ci/ci_step_log.py', text)
+            self.assertIn('ci_step_log', text)
             self.assertTrue(yaml.safe_load(text)['runs']['using'] == 'composite')
 
 

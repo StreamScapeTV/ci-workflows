@@ -12,7 +12,7 @@ so one section is cut by its stable header. The result is also recorded in ``$CI
 
 ``summary --stage S`` appends ``## failure summary`` to ``$CI_LOG``: every step that did not succeed (from the
 records and, best effort, the job's own steps read with the job token) with its exit code, and for the first
-failed step the last 60 lines of its captured output. The existing scrubber then runs over the whole log.
+failed step the last 60 lines of its captured output. The existing scrubber then runs over the whole log; the unscrubbed records file is deleted after use.
 """
 from __future__ import annotations
 
@@ -68,9 +68,9 @@ def run_step(stage: str, step: str, command: list, log: Path) -> int:
     return code
 
 
-def api_steps(token: str, repository: str, run_id: str, job: str) -> list:
-    """Best effort: [(name, conclusion)] of this job's steps; any failure yields []."""
-    if not (token and repository and run_id):
+def api_steps(token: str, repository: str, run_id: str, job_id: str) -> list:
+    """Best effort: [(name, conclusion)] of the job whose id is job_id; no id, no match or any failure yields []."""
+    if not (token and repository and run_id and job_id):
         return []
     try:
         url = f"https://api.github.com/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100"
@@ -78,7 +78,7 @@ def api_steps(token: str, repository: str, run_id: str, job: str) -> list:
                                                        "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(request, timeout=20) as response:
             jobs = json.load(response)["jobs"]
-        mine = [j for j in jobs if j.get("name") == job] or [j for j in jobs if j.get("status") == "in_progress"]
+        mine = [j for j in jobs if str(j.get("id")) == str(job_id)]
         return [(s["name"], s.get("conclusion")) for s in mine[0]["steps"]] if mine else []
     except Exception:
         return []
@@ -123,9 +123,10 @@ def main(argv: list) -> int:
             parser.error("run needs a command after --")
         return run_step(args.stage, args.step, command, log)
     api = api_steps(os.environ.get("GITHUB_TOKEN", ""), os.environ.get("GITHUB_REPOSITORY", ""),
-                    os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("CI_JOB_NAME", ""))
+                    os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("CI_JOB_ID", ""))
     with log.open("a") as out:
         out.write(summarize(args.stage, log, api))
+    records_path(log).unlink(missing_ok=True)  # the unscrubbed tails now live only in the log, which is scrubbed
     return 0
 
 
