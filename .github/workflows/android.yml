@@ -416,6 +416,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Connect to private Git service
         uses: StreamScapeTV/ci-workflows/actions/private-git@main
         env:
@@ -626,6 +629,9 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
         run: |
+          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
+            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage android --step "Prepare fixed Google Play draft release context" -- bash -e -o pipefail "$0"
+          fi
           set -Eeuo pipefail
           [[ "${BUILD_NUMBER}" =~ ^[1-9][0-9]{0,9}$ ]] || {
             echo "Google Play build_number must be a positive decimal Android versionCode" >&2
@@ -708,6 +714,9 @@ jobs:
           SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
           SOURCE_TOKEN: ${{ steps.source.outputs.token || github.token }}
         run: |
+          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
+            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage android --step "Preflight tag-driven Android post-publication bump" -- bash -e -o pipefail "$0"
+          fi
           set -Eeuo pipefail
           [[ "${SOURCE_REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]] || {
             echo "Tag-driven Android release requires one bounded StreamScapeTV repository" >&2
@@ -1078,6 +1087,13 @@ jobs:
           } >> "${CI_LOG}"
           measure_bytes gradle_wrapper "${HOME}/.gradle/wrapper"
           measure_bytes gradle_modules "${HOME}/.gradle/caches/modules-2"
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: android
+          github_token: ${{ github.token }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

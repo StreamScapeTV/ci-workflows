@@ -126,6 +126,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Validate GitHub tag request
         id: request
         shell: bash
@@ -288,6 +291,9 @@ jobs:
           CI_PACKAGE_USERNAME: ${{ secrets.PACKAGE_PUBLISH_USERNAME }}
           CI_PACKAGE_PUBLISH_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
         run: |
+          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
+            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage apple-swiftpm --step "Validate fixed private package publication credentials" -- bash -e -o pipefail "$0"
+          fi
           set -Eeuo pipefail
           for name in CI_PACKAGE_USERNAME CI_PACKAGE_PUBLISH_TOKEN; do
             test -n "${!name-}" || {
@@ -653,6 +659,13 @@ jobs:
             exit 1
           fi
           printf 'Two fresh GitHub-tagged SwiftPM/Xcode consumers accepted.\n' >>"${CI_LOG}"
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: apple-swiftpm
+          github_token: ${{ github.token }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

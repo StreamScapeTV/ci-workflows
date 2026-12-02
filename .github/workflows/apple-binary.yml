@@ -122,6 +122,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Prepare source token
         id: source
         if: ${{ inputs.repository != '' }}
@@ -165,6 +168,9 @@ jobs:
           CI_APPLE_BINARY_PACKAGE_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
           CI_APPLE_BINARY_PACKAGE_READ_TOKEN: ${{ secrets.PACKAGE_READ_TOKEN }}
         run: |
+          if [ -z "${CI_STEP_LOG_ACTIVE:-}" ] && [ -f "${CI_STEP_LOG_PY:-}" ]; then
+            exec env CI_STEP_LOG_ACTIVE=1 python3 "${CI_STEP_LOG_PY}" run --stage apple-binary --step "Validate fixed Apple package credentials" -- bash -e -o pipefail "$0"
+          fi
           set -Eeuo pipefail
           for name in CI_APPLE_BINARY_PACKAGE_USERNAME CI_APPLE_BINARY_PACKAGE_TOKEN CI_APPLE_BINARY_PACKAGE_READ_TOKEN; do
             value="${!name-}"
@@ -298,6 +304,13 @@ jobs:
           printf 'publication_id=%s\n' "${publication_id}" >> "${GITHUB_OUTPUT}"
           printf 'archive_sha256=%s\n' "${archive_sha256}" >> "${GITHUB_OUTPUT}"
           printf 'manifest_sha256=%s\n' "${manifest_sha256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: apple-binary
+          github_token: ${{ github.token }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub
