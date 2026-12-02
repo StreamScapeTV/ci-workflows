@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -478,6 +479,23 @@ class CredentialPreflightTests(unittest.TestCase):
             self.assertEqual(preflight.main(["distribution-setup"]),2)
         self.assertIn("PREFLIGHT_FAILED_CHECK=distribution signing request is not approved: repository",output.getvalue())
 
+    def test_main_prints_os_error_and_exception_type(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env={"GITHUB_REPOSITORY":"StreamScapeTV/ci-workflows","RUNNER_OS":"macOS","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_TEMP":os.path.realpath(temp_dir)}
+            self._check_unexpected_errors(env)
+
+    def _check_unexpected_errors(self,env):
+        for raised,expected in (
+            (PermissionError(13,"Permission denied","/tmp/central-ci.lock"),"PREFLIGHT_FAILED_CHECK=os_error PermissionError errno=13 Permission denied"),
+            (ValueError("secret-looking text"),"PREFLIGHT_FAILED_CHECK=ValueError"),
+        ):
+            output=io.StringIO()
+            with patch.dict(preflight.os.environ,env,clear=True),patch.object(preflight.signing,"acquire_fence",side_effect=raised),redirect_stdout(output):
+                self.assertEqual(preflight.main(["distribution-setup"]),2)
+            self.assertIn(expected,output.getvalue())
+            self.assertNotIn("secret-looking text",output.getvalue())
+            self.assertNotIn("/tmp/central-ci.lock",output.getvalue())
+
 
     def test_no_default_keychain_is_saved_as_none_and_not_restored(self):
         calls=[]
@@ -506,7 +524,7 @@ class CredentialPreflightTests(unittest.TestCase):
         out=io.StringIO()
         with patch.object(preflight,"_admission",side_effect=OSError("/secret/path")),redirect_stdout(out):
             self.assertEqual(preflight.main(["run"]),2)
-        self.assertIn("PREFLIGHT_FAILED_CHECK=OSError",out.getvalue())
+        self.assertIn("PREFLIGHT_FAILED_CHECK=os_error OSError",out.getvalue())
         self.assertNotIn("/secret/path",out.getvalue())
 
 

@@ -541,8 +541,11 @@ def main(argv: list[str]|None=None) -> int:
     except (RuntimeError,OSError,ValueError,signing.DeviceError) as exc:
         print("PREFLIGHT_CLEANUP_OR_ADMISSION=FAIL")
         # Messages of these errors are fixed check names, never credential values.
-        if isinstance(exc,RuntimeError):
+        if isinstance(exc,(RuntimeError,signing.DeviceError)):
             print(f"PREFLIGHT_FAILED_CHECK={exc}")
+        elif isinstance(exc,OSError):
+            # An OS error names the failed call (errno and its text), never a credential; the file path is not printed.
+            print(f"PREFLIGHT_FAILED_CHECK=os_error {type(exc).__name__} errno={exc.errno} {exc.strerror}")
         else:
             # Other exception messages may carry paths or values: print the class only.
             print(f"PREFLIGHT_FAILED_CHECK={type(exc).__name__}")
