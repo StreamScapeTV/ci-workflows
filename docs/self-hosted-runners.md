@@ -8,9 +8,8 @@ machine, done by hand by the owner; no repository script installs it.
 
 A self-hosted runner runs each job as the user it is installed for, with that user's files and credentials; GitHub
 isolates only its hosted runners. On 1 Dec 2026 the macOS runners still ran as the owner: a macOS job's
-`central-registry-auth` step links the native `~/.netrc` to the job's GitHub App token (`scripts/ci/repository_macos_netrc.py`;
-Xcode and Foundation read the account's home, not `$HOME`), so while a job ran, every HTTPS git push of the owner and of
-local agents used the job token and failed with `403 Write access to repository not granted`.
+`central-registry-auth` step linked the native `~/.netrc` to the job's GitHub App token (Xcode and Foundation read the account's home, not `$HOME`), so while a job ran, every HTTPS git push of the owner and of
+local agents used the job token and failed with `403 Write access to repository not granted`. Since ci-workflows #1241 `scripts/ci/repository_macos_netrc.py` writes no `~/.netrc`: it gives git the credential per job through environment variables.
 
 Under a dedicated user, job credentials, keychains and tool state land in that user's home. Caches (Xcode DerivedData,
 SwiftPM, Gradle, Docker layers, simulator devices) also live there: they stay on the machine and persist between jobs,
@@ -80,3 +79,12 @@ steps into the runner user's home; nothing is read from the owner's home.
   rename the `.plist.bak` files back and load them with `launchctl bootstrap gui/$(id -u) <plist>`; remove the ACL with
   `sudo chmod -a "user:ghrunner allow search" ~/Library`.
 - Linux: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`, then `./config.sh remove --token <removal token>` as `ghrunner`.
+
+## Apple Distribution signing on the owner's Mac
+
+`scripts/ci/apple_credential_preflight.py distribution-setup` and `distribution-cleanup` (the TestFlight signing step of
+`apple.yml`) are admitted for `StreamScapeTV/ci-workflows` on macOS, on a github-hosted runner or on a self-hosted runner
+whose resolved label (`CI_APPLE_RUNNER_LABEL`, set by `apple.yml` from `resolve_host`) is `macos-latest-xl`, the owner's
+Mac (ci-workflows #1274). Any other repository, OS, runner environment or label is refused. A refusal prints
+`PREFLIGHT_FAILED_CHECK=<check>` (`repository`, `runner_os`, `runner_environment`, `runner_label`), never a credential
+value. The runner account (`ghrunner`) also needs a default (login) keychain for the private signing keychain.

@@ -1,14 +1,10 @@
 import importlib.util
-import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-
-import yaml
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,137 +14,136 @@ spec = importlib.util.spec_from_file_location(
 netrc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(netrc)
 
+NETRC = (
+    "machine github.com\n  login x-access-token\n  password ghs_synthetic\n"
+    "machine git.example.invalid\n  login reader\n  password registry_synthetic\n"
+)
 
-class MacosNetrcTests(unittest.TestCase):
+
+class MacosGitCredentialTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.auth = self.root / "auth"
-        (self.auth / "home").mkdir(parents=True)
-        self.source = self.auth / "home/.netrc"
-        self.source.write_text("machine example.invalid login synthetic password synthetic\n")
-        self.source.chmod(0o600)
-        self.home = self.root / "native-home"
+        self.home = self.root / "home"
         self.home.mkdir()
-        self.destination = self.home / ".netrc"
-        self.native = patch.object(
-            netrc.subprocess, "run",
-            return_value=subprocess.CompletedProcess([], 0, str(self.home) + "\n", ""),
-        )
-        self.native.start()
-        self.addCleanup(self.native.stop)
 
-    def test_install_and_idempotent_cleanup(self):
-        netrc.install(self.auth, self.home)
-        self.assertTrue(self.destination.is_symlink())
-        self.assertEqual(self.destination.read_text(), self.source.read_text())
-        self.assertEqual(self.source.stat().st_mode & 0o777, 0o600)
-        netrc.cleanup(self.auth)
-        netrc.cleanup(self.auth)
-        self.assertFalse(os.path.lexists(self.destination))
-        self.assertTrue(self.source.exists())
+    def job(self, name):
+        auth = self.root / name / "central-registry-auth"
+        (auth / "home").mkdir(parents=True)
+        source = auth / "home/.netrc"
+        source.write_text(NETRC)
+        source.chmod(0o600)
+        env = self.root / name / "github_env"
+        env.write_text("")
+        return auth, env
 
-    def test_existing_entries_survive_failed_install_and_cleanup(self):
-        for kind in ("file", "directory", "dangling", "matching-link"):
-            with self.subTest(kind=kind):
-                if kind == "file":
-                    self.destination.write_text("existing")
-                elif kind == "directory":
-                    self.destination.mkdir()
-                else:
-                    self.destination.symlink_to(
-                        self.source if kind == "matching-link" else self.root / "absent"
-                    )
-                with self.assertRaises(FileExistsError):
-                    netrc.install(self.auth, self.home)
-                netrc.cleanup(self.auth)
-                self.assertTrue(os.path.lexists(self.destination))
-                if kind == "directory":
-                    self.destination.rmdir()
-                else:
-                    self.destination.unlink()
+    def env_of(self, path):
+        return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
-    def test_stale_link_of_a_killed_job_is_replaced_on_a_persistent_runner(self):
-        stale = self.root / "old-run-temp/central-registry-auth/native-netrc-abc123"
-        self.destination.symlink_to(stale)
-        netrc.install(self.auth, self.home)
-        self.assertTrue(self.destination.is_symlink())
-        self.assertNotEqual(os.readlink(self.destination), str(stale))
-        self.assertEqual(self.destination.read_text(), self.source.read_text())
-        netrc.cleanup(self.auth)
-        self.assertFalse(os.path.lexists(self.destination))
+    def use_home(self):
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        expand = mock.patch("os.path.expanduser", lambda p: str(self.home) + p[1:] if p.startswith("~") else p)
+        expand.start()
+        self.addCleanup(expand.stop)
 
-    def test_live_link_of_a_concurrent_job_is_never_removed(self):
-        other = self.root / "other-run-temp/central-registry-auth"
-        other.mkdir(parents=True)
-        live = other / "native-netrc-live"
-        live.write_text("machine example.invalid\n")
-        self.destination.symlink_to(live)
-        with self.assertRaises(FileExistsError):
-            netrc.install(self.auth, self.home)
-        self.assertEqual(os.readlink(self.destination), str(live))
+    def test_git_uses_the_exported_environment_and_not_the_home(self):
+        self.use_home()
+        auth, env = self.job("a")
+        netrc.install(auth, env)
+        values = self.env_of(env)
+        git_env = {k: v for k, v in values.items() if k.startswith("GIT_")}
+        git_env.update({"HOME": str(self.home), "PATH": os.environ["PATH"]})
 
-    def test_native_home_directory_alias_is_accepted(self):
-        alias = self.root / "native-alias"
-        alias.symlink_to(self.home, target_is_directory=True)
-        netrc.install(self.auth, alias)
-        self.assertTrue(self.destination.is_symlink())
-        netrc.cleanup(self.auth)
-        self.assertFalse(os.path.lexists(self.destination))
+        def fill(host):
+            return subprocess.run(["git", "credential", "fill"], env=git_env,
+                                  input=f"protocol=https\nhost={host}\n\n",
+                                  capture_output=True, text=True)
 
-    def test_changed_entry_is_preserved(self):
-        for kind in ("file", "retargeted"):
-            with self.subTest(kind=kind):
-                netrc.install(self.auth, self.home)
-                self.destination.unlink()
-                if kind == "file":
-                    self.destination.write_text("replacement")
-                else:
-                    self.destination.symlink_to(self.root / "unrelated")
-                with self.assertRaisesRegex(ValueError, "entry changed"):
-                    netrc.cleanup(self.auth)
-                self.assertTrue(os.path.lexists(self.destination))
-                self.destination.unlink()
-                netrc.cleanup(self.auth)
+        ok = fill("github.com")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("username=x-access-token\n", ok.stdout)
+        self.assertIn("password=ghs_synthetic\n", ok.stdout)
+        other = fill("other.invalid")
+        self.assertNotIn("password=ghs_synthetic", other.stdout)
+        self.assertNotIn("registry_synthetic", other.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
 
-    def test_native_home_mismatch_and_public_credentials_refused(self):
-        with self.assertRaisesRegex(ValueError, "native macOS home"):
-            netrc.install(self.auth, self.root)
-        self.source.chmod(0o644)
+    def test_install_exports_git_environment_and_never_touches_the_home(self):
+        self.use_home()
+        auth, env = self.job("a")
+        netrc.install(auth, env)
+        values = self.env_of(env)
+        self.assertEqual(values["GIT_CONFIG_NOSYSTEM"], "1")
+        self.assertEqual(values["GIT_TERMINAL_PROMPT"], "0")
+        self.assertEqual(values["GIT_CONFIG_VALUE_0"], "")
+        helper = Path(values["GIT_CONFIG_VALUE_1"])
+        self.assertEqual(helper.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(self.home.iterdir()), [])
+        out = subprocess.run([str(helper), "get"], input="protocol=https\nhost=github.com\n\n",
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, "username=x-access-token\npassword=ghs_synthetic\n")
+        for other in ("protocol=http\nhost=github.com\n\n", "protocol=https\nhost=other.invalid\n\n"):
+            self.assertEqual(subprocess.run([str(helper), "get"], input=other,
+                             capture_output=True, text=True).stdout, "")
+
+    def test_two_jobs_on_one_runner_user_do_not_collide_and_clean_up_independently(self):
+        self.use_home()
+        a, env_a = self.job("a")
+        b, env_b = self.job("b")
+        netrc.install(a, env_a)
+        netrc.install(b, env_b)
+        self.assertNotEqual(self.env_of(env_a)["GIT_CONFIG_GLOBAL"], self.env_of(env_b)["GIT_CONFIG_GLOBAL"])
+        netrc.cleanup(a)
+        self.assertFalse((a / netrc.DIRECTORY).exists())
+        self.assertTrue((b / netrc.DIRECTORY).exists())
+        netrc.cleanup(b)
+        self.assertFalse((b / netrc.DIRECTORY).exists())
+        self.assertFalse(os.path.lexists(self.home / ".netrc"))
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_cleanup_is_idempotent_and_recovers_an_interrupted_install(self):
+        auth, env = self.job("a")
+        netrc.cleanup(auth)
+        original = Path.write_text
+
+        def failing(path, data, *args, **kwargs):
+            if path.name == "git-credential-job":
+                raise KeyboardInterrupt()
+            return original(path, data, *args, **kwargs)
+
+        Path.write_text = failing
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                netrc.install(auth, env)
+        finally:
+            Path.write_text = original
+        self.assertTrue((auth / netrc.DIRECTORY / "credentials").exists())
+        netrc.cleanup(auth)
+        netrc.cleanup(auth)
+        self.assertFalse((auth / netrc.DIRECTORY).exists())
+        self.assertFalse((auth / netrc.MARKER).exists())
+        self.assertEqual(env.read_text(), "")
+
+    def test_public_or_empty_credentials_are_refused(self):
+        auth, env = self.job("a")
+        (auth / "home/.netrc").chmod(0o644)
         with self.assertRaisesRegex(ValueError, "private regular file"):
-            netrc.install(self.auth, self.home)
-        self.assertFalse(os.path.lexists(self.destination))
+            netrc.install(auth, env)
+        (auth / "home/.netrc").chmod(0o600)
+        (auth / "home/.netrc").write_text("")
+        with self.assertRaisesRegex(ValueError, "no credential"):
+            netrc.install(auth, env)
+        self.assertFalse((auth / netrc.DIRECTORY).exists())
 
-    def test_marker_failure_removes_new_link(self):
-        with patch.object(netrc.json, "dump", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                netrc.install(self.auth, self.home)
-        self.assertFalse(os.path.lexists(self.destination))
-
-    def test_interrupted_install_after_link_is_recovered(self):
-        create_link = Path.symlink_to
-
-        def interrupted(destination, source):
-            create_link(destination, source)
-            raise KeyboardInterrupt()
-
-        with patch.object(Path, "symlink_to", interrupted):
-            with self.assertRaises(KeyboardInterrupt):
-                netrc.install(self.auth, self.home)
-        owned = json.loads((self.auth / "native-netrc.json").read_text())
-        self.assertTrue(self.destination.is_symlink())
-        netrc.cleanup(self.auth)
-        self.assertFalse(os.path.lexists(self.destination))
-        self.assertFalse(Path(owned["source"]).exists())
-
-    def test_interrupted_install_before_link_does_not_touch_native_home(self):
-        with patch.object(Path, "symlink_to", side_effect=KeyboardInterrupt()):
-            with self.assertRaises(KeyboardInterrupt):
-                netrc.install(self.auth, self.home)
-        netrc.cleanup(self.auth)
-        self.assertFalse(os.path.lexists(self.destination))
-
+    def test_cleanup_refuses_a_foreign_marker(self):
+        auth, _ = self.job("a")
+        (auth / netrc.MARKER).write_text(str(self.home))
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            netrc.cleanup(auth)
+        self.assertTrue(self.home.exists())
 
 
 if __name__ == "__main__":

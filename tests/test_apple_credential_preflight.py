@@ -458,5 +458,26 @@ class CredentialPreflightTests(unittest.TestCase):
                     preflight._admission()
 
 
+    def test_distribution_admission_accepts_owner_self_hosted_mac_only(self):
+        base={"GITHUB_REPOSITORY":"StreamScapeTV/ci-workflows","RUNNER_OS":"macOS","RUNNER_ENVIRONMENT":"self-hosted","CI_APPLE_RUNNER_LABEL":"macos-latest-xl"}
+        with tempfile.TemporaryDirectory() as td:
+            base["RUNNER_TEMP"]=td
+            with patch.dict(preflight.os.environ,base,clear=True):
+                self.assertEqual(preflight._distribution_admission(),Path(td))
+            with patch.dict(preflight.os.environ,{**base,"RUNNER_ENVIRONMENT":"github-hosted","CI_APPLE_RUNNER_LABEL":""},clear=True):
+                self.assertEqual(preflight._distribution_admission(),Path(td))
+            for key,value,check in (("GITHUB_REPOSITORY","Other/repo","repository"),("RUNNER_OS","Linux","runner_os"),
+                    ("RUNNER_ENVIRONMENT","other","runner_environment"),("CI_APPLE_RUNNER_LABEL","other-mac","runner_label")):
+                with patch.dict(preflight.os.environ,{**base,key:value},clear=True),self.assertRaises(RuntimeError) as ctx:
+                    preflight._distribution_admission()
+                self.assertIn(check,str(ctx.exception))
+
+    def test_main_prints_failed_check_name(self):
+        output=io.StringIO()
+        with patch.dict(preflight.os.environ,{"GITHUB_REPOSITORY":"Other/repo"},clear=True),redirect_stdout(output):
+            self.assertEqual(preflight.main(["distribution-setup"]),2)
+        self.assertIn("PREFLIGHT_FAILED_CHECK=distribution signing request is not approved: repository",output.getvalue())
+
+
 if __name__=="__main__":
     unittest.main()

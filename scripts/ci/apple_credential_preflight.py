@@ -450,11 +450,22 @@ def _admission() -> Path:
     return root
 
 
+OWNER_MAC_RUNNER_LABEL = "macos-latest-xl"
+
+
 def _distribution_admission() -> Path:
-    if (os.environ.get("GITHUB_REPOSITORY") != "StreamScapeTV/ci-workflows"
-            or os.environ.get("RUNNER_OS") != "macOS"
-            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
-        raise RuntimeError("distribution signing request is not approved")
+    """Admit github-hosted macOS, or the owner's self-hosted Mac (label macos-latest-xl) for ci-workflows only."""
+    environment = os.environ.get("RUNNER_ENVIRONMENT")
+    checks = (
+        ("repository", os.environ.get("GITHUB_REPOSITORY") == "StreamScapeTV/ci-workflows"),
+        ("runner_os", os.environ.get("RUNNER_OS") == "macOS"),
+        ("runner_environment", environment in ("github-hosted", "self-hosted")),
+        ("runner_label", environment != "self-hosted"
+            or os.environ.get("CI_APPLE_RUNNER_LABEL") == OWNER_MAC_RUNNER_LABEL),
+    )
+    for name, ok in checks:
+        if not ok:
+            raise RuntimeError(f"distribution signing request is not approved: {name}")
     root = Path(os.environ.get("RUNNER_TEMP", ""))
     if not root.is_absolute() or not root.is_dir() or root.is_symlink():
         raise RuntimeError("distribution signing runner temp invalid")
@@ -523,8 +534,11 @@ def main(argv: list[str]|None=None) -> int:
         finally:
             fcntl.flock(fence,fcntl.LOCK_UN)
             os.close(fence)
-    except (RuntimeError,OSError,ValueError,signing.DeviceError):
+    except (RuntimeError,OSError,ValueError,signing.DeviceError) as exc:
         print("PREFLIGHT_CLEANUP_OR_ADMISSION=FAIL")
+        # Messages of these errors are fixed check names, never credential values.
+        if isinstance(exc,RuntimeError):
+            print(f"PREFLIGHT_FAILED_CHECK={exc}")
         return 2
 
 

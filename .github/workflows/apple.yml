@@ -281,8 +281,9 @@ jobs:
 
       # The remote Media package: Xcode and SwiftPM clone it from the private GitHub repository and download its binary
       # artifacts from the private Forgejo generic registry (git.faruqi.dev, over the private network connected above).
-      # Both read the native ~/.netrc, so the job's credentials are exposed there for the build and removed in the
-      # cleanup step (the same isolated netrc as repository.yml; see docs/self-hosted-runners.md). Two steps, as in
+      # Both use native git, so the job's credentials go to per-job git environment variables (GIT_CONFIG_GLOBAL and a
+      # credential helper; nothing is written to ~/.netrc) and the per-job directory is removed in the cleanup step
+      # (the same as repository.yml; see docs/self-hosted-runners.md). Two steps, as in
       # repository.yml: only the first holds the secrets in its environment, the second runs the helper without them.
       # Both run only for a source WITHOUT the retired bootstrap helper (the same hashFiles condition, inverted): an old
       # tag that still ships the helper keeps its materialization above and never gets both.
@@ -320,6 +321,7 @@ jobs:
         if: ${{ inputs.test_profile == 'testflight' }}
         shell: bash
         env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(needs.resolve_host.outputs.runs_on)[0] }}
           CI_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
           CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
@@ -616,6 +618,8 @@ jobs:
       - name: Restore and delete ephemeral Apple Distribution signing identity
         if: ${{ always() && inputs.test_profile == 'testflight' }}
         shell: bash
+        env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(needs.resolve_host.outputs.runs_on)[0] }}
         run: |
           set -Eeuo pipefail
           python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_credential_preflight.py" distribution-cleanup
