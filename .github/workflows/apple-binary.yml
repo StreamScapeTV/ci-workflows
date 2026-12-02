@@ -122,6 +122,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Prepare source token
         id: source
         if: ${{ inputs.repository != '' }}
@@ -147,6 +150,7 @@ jobs:
           DIRECT_CALLER: ${{ inputs.repository == '' && inputs.ref == '' }}
           CALLER_SHA: ${{ github.sha }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Resolve observed source SHA"
           set -Eeuo pipefail
           source_sha="$(git rev-parse HEAD)"
           [[ "${source_sha}" =~ ^[0-9A-Fa-f]{40}$ ]] || exit 2
@@ -165,6 +169,7 @@ jobs:
           CI_APPLE_BINARY_PACKAGE_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
           CI_APPLE_BINARY_PACKAGE_READ_TOKEN: ${{ secrets.PACKAGE_READ_TOKEN }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Validate fixed Apple package credentials"
           set -Eeuo pipefail
           for name in CI_APPLE_BINARY_PACKAGE_USERNAME CI_APPLE_BINARY_PACKAGE_TOKEN CI_APPLE_BINARY_PACKAGE_READ_TOKEN; do
             value="${!name-}"
@@ -183,6 +188,7 @@ jobs:
       - name: Validate fixed Apple binary wrapper
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Validate fixed Apple binary wrapper"
           set -Eeuo pipefail
           wrapper="scripts/ci/run-apple-binary-publication.sh"
           test -f "${wrapper}" || {
@@ -237,6 +243,7 @@ jobs:
           EVIDENCE_DIR: ${{ runner.temp }}/apple-binary-publication-evidence
           RESULT_FILE: ${{ runner.temp }}/apple-binary-publication-result.json
         run: |
+          source "${CI_STEP_LOG_SH}" apple-binary "Validate generic Apple binary publication evidence"
           set -Eeuo pipefail
           archive="${EVIDENCE_DIR}/publication.zip"
           manifest="${EVIDENCE_DIR}/manifest.json"
@@ -298,6 +305,14 @@ jobs:
           printf 'publication_id=%s\n' "${publication_id}" >> "${GITHUB_OUTPUT}"
           printf 'archive_sha256=%s\n' "${archive_sha256}" >> "${GITHUB_OUTPUT}"
           printf 'manifest_sha256=%s\n' "${manifest_sha256}" >> "${GITHUB_OUTPUT}"
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: apple-binary
+          github_token: ${{ github.token }}
+          job_id: ${{ job.check_run_id }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

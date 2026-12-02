@@ -1,0 +1,24 @@
+name: Write the CI log failure summary
+description: "Appends '## failure summary' to $CI_LOG: each non-success step with its exit code and, for the first failed step, the last 60 lines of its output (ci-workflows #1280). Run with if: always() before the scrubber so the existing scrubber covers it."
+inputs:
+  stage:
+    description: Stage name written into the summary
+    required: true
+  github_token:
+    description: Job token; optional, used best effort to read the job's own step conclusions
+    required: false
+    default: ""
+  job_id:
+    description: The job's own id (job.check_run_id); selects this job in the jobs API, so a matrix lane never reads another lane's steps
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        STEP_LOG_PY: ${{ github.action_path }}/../../scripts/ci/ci_step_log.py
+        STAGE: ${{ inputs.stage }}
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        CI_JOB_ID: ${{ inputs.job_id }}
+      run: python3 "${STEP_LOG_PY}" summary --stage "${STAGE}" || true

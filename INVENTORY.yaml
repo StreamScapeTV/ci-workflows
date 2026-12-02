@@ -29,6 +29,8 @@ actions:
   ci_setup: actions/ci-setup/action.yml
   ci_cache: actions/ci-cache/action.yml
   ci_release: actions/ci-release/action.yml
+  ci_step_log_action: actions/ci-step-log/action.yml
+  ci_failure_summary_action: actions/ci-failure-summary/action.yml
   private_git: actions/private-git/action.yml
   setup_tailscale: actions/setup-tailscale/action.yml
   s3_upload: actions/s3-upload/action.yml
@@ -48,6 +50,7 @@ scripts:
   macos_keychain_guard: scripts/ci/macos_keychain_guard.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
+  ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   s3_put: scripts/ci/s3_put.py
   github_issue_dependency_projection: scripts/ci/github_issue_dependency_projection.py
