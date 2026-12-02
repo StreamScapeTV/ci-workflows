@@ -79,3 +79,12 @@ steps into the runner user's home; nothing is read from the owner's home.
   rename the `.plist.bak` files back and load them with `launchctl bootstrap gui/$(id -u) <plist>`; remove the ACL with
   `sudo chmod -a "user:ghrunner allow search" ~/Library`.
 - Linux: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`, then `./config.sh remove --token <removal token>` as `ghrunner`.
+
+## Apple Distribution signing on the owner's Mac
+
+`scripts/ci/apple_credential_preflight.py distribution-setup` and `distribution-cleanup` (the TestFlight signing step of
+`apple.yml`) are admitted for `StreamScapeTV/ci-workflows` on macOS, on a github-hosted runner or on a self-hosted runner
+whose resolved label (`CI_APPLE_RUNNER_LABEL`, set by `apple.yml` from `resolve_host`) is `macos-latest-xl`, the owner's
+Mac (ci-workflows #1274). Any other repository, OS, runner environment or label is refused. A refusal prints
+`PREFLIGHT_FAILED_CHECK=<check>` (`repository`, `runner_os`, `runner_environment`, `runner_label`), never a credential
+value. The runner account (`ghrunner`) also needs a default (login) keychain for the private signing keychain.
