@@ -8,9 +8,8 @@ machine, done by hand by the owner; no repository script installs it.
 
 A self-hosted runner runs each job as the user it is installed for, with that user's files and credentials; GitHub
 isolates only its hosted runners. On 1 Dec 2026 the macOS runners still ran as the owner: a macOS job's
-`central-registry-auth` step links the native `~/.netrc` to the job's GitHub App token (`scripts/ci/repository_macos_netrc.py`;
-Xcode and Foundation read the account's home, not `$HOME`), so while a job ran, every HTTPS git push of the owner and of
-local agents used the job token and failed with `403 Write access to repository not granted`.
+`central-registry-auth` step linked the native `~/.netrc` to the job's GitHub App token (Xcode and Foundation read the account's home, not `$HOME`), so while a job ran, every HTTPS git push of the owner and of
+local agents used the job token and failed with `403 Write access to repository not granted`. Since ci-workflows #1241 `scripts/ci/repository_macos_netrc.py` writes no `~/.netrc`: it gives git the credential per job through environment variables.
 
 Under a dedicated user, job credentials, keychains and tool state land in that user's home. Caches (Xcode DerivedData,
 SwiftPM, Gradle, Docker layers, simulator devices) also live there: they stay on the machine and persist between jobs,
