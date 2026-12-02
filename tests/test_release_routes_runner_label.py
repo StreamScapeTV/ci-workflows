@@ -86,13 +86,6 @@ class RouteWiringTests(unittest.TestCase):
                 self.assertNotIn("--fallback-label", (WORKFLOWS / name).read_text())
                 self.assertNotIn("TODO(#1238)", (WORKFLOWS / name).read_text())
 
-    def test_a_known_label_is_used_as_sent(self):
-        for name, (_, host_os, _) in ROUTES.items():
-            for label in ("macos-latest", "macos-latest-xl", "ubuntu-latest", "ubuntu-latest-xl"):
-                if execution.LABEL_HOST[label][0] == host_os:
-                    with self.subTest(workflow=name, label=label):
-                        self.assertEqual(pick(name, {"runner_label": label, "product_target": "x"})[0], label)
-
     def test_callers_pass_the_request_options(self):
         dispatch = workflow("central-ci-dispatch.yml")["jobs"]
         self.assertEqual(dispatch["apple_release"]["with"]["request_options"], "${{ inputs.options }}")
@@ -113,11 +106,11 @@ class RouteRunnerTests(unittest.TestCase):
         for name, (_, host_os, _) in ROUTES.items():
             for label in labels[host_os]:
                 with self.subTest(workflow=name, label=label):
-                    self.assertEqual(pick(name, OTHER, {"runner_label": label, "product_target": "x"}),
+                    self.assertEqual(pick(name, {"runner_label": label, "product_target": "x"}),
                                      (label, execution.LABEL_HOST[label][1], "options"))
         # the label decides, also for a repository on the macOS allow-list
-        self.assertEqual(pick("apple.yml", LISTED, {"runner_label": "macos-latest"})[0], "macos-latest")
-        self.assertEqual(pick("apple.yml", OTHER, {"runner_label": "macos-latest-xl"})[0], "macos-latest-xl")
+        self.assertEqual(pick("apple.yml", {"runner_label": "macos-latest"})[0], "macos-latest")
+        self.assertEqual(pick("apple.yml", {"runner_label": "macos-latest-xl"})[0], "macos-latest-xl")
 
     def test_a_known_label_of_the_other_os_falls_back_to_the_routes_os_default(self):
         for name, (_, host_os, default) in ROUTES.items():
