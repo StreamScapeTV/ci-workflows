@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +41,38 @@ class MacosGitCredentialTests(unittest.TestCase):
     def env_of(self, path):
         return dict(line.split("=", 1) for line in path.read_text().splitlines())
 
+    def use_home(self):
+        patcher = mock.patch.dict(os.environ, {"HOME": str(self.home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        expand = mock.patch("os.path.expanduser", lambda p: str(self.home) + p[1:] if p.startswith("~") else p)
+        expand.start()
+        self.addCleanup(expand.stop)
+
+    def test_git_uses_the_exported_environment_and_not_the_home(self):
+        self.use_home()
+        auth, env = self.job("a")
+        netrc.install(auth, env)
+        values = self.env_of(env)
+        git_env = {k: v for k, v in values.items() if k.startswith("GIT_")}
+        git_env.update({"HOME": str(self.home), "PATH": os.environ["PATH"]})
+
+        def fill(host):
+            return subprocess.run(["git", "credential", "fill"], env=git_env,
+                                  input=f"protocol=https\nhost={host}\n\n",
+                                  capture_output=True, text=True)
+
+        ok = fill("github.com")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("username=x-access-token\n", ok.stdout)
+        self.assertIn("password=ghs_synthetic\n", ok.stdout)
+        other = fill("other.invalid")
+        self.assertNotIn("password=ghs_synthetic", other.stdout)
+        self.assertNotIn("registry_synthetic", other.stdout)
+        self.assertEqual(list(self.home.iterdir()), [])
+
     def test_install_exports_git_environment_and_never_touches_the_home(self):
+        self.use_home()
         auth, env = self.job("a")
         netrc.install(auth, env)
         values = self.env_of(env)
@@ -58,6 +90,7 @@ class MacosGitCredentialTests(unittest.TestCase):
                              capture_output=True, text=True).stdout, "")
 
     def test_two_jobs_on_one_runner_user_do_not_collide_and_clean_up_independently(self):
+        self.use_home()
         a, env_a = self.job("a")
         b, env_b = self.job("b")
         netrc.install(a, env_a)
@@ -69,6 +102,7 @@ class MacosGitCredentialTests(unittest.TestCase):
         netrc.cleanup(b)
         self.assertFalse((b / netrc.DIRECTORY).exists())
         self.assertFalse(os.path.lexists(self.home / ".netrc"))
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_cleanup_is_idempotent_and_recovers_an_interrupted_install(self):
         auth, env = self.job("a")
