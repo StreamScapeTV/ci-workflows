@@ -63,11 +63,10 @@ the existing `options` input as `options.runner_label` (a string); `central-ci-d
 `request_options`. `ci_execution_class.py runner-label --repository <owner/name> --host-os linux|macos --options
 <json>` checks it against the reviewed labels (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->
 `linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` -> `macos-high-capacity`, exposed as
-`CI_HOST_CLASS`) and the job runs on it; an unknown label fails the run. A known label of the other OS (the same options reach every
-leg of a multi-OS matrix, such as the library-package readiness on macOS and Linux) leaves that leg on the fallback
-mapping below, with one log line. While the label is
-absent the pre-#1226 mapping applies unchanged (OS default; streamscape-media on macOS -> `macos-latest-xl`), until the
-runner is deployed and the label becomes required (TODO #1226). `ci_validate_inputs.py` drops `runner_label` from the
+`CI_HOST_CLASS`) and the job runs on it; an unknown label fails the run. The label is required (ci-workflows #1238): an absent label fails the run with `options.runner_label is required`.
+A known label of the other OS (the same options reach every leg of a multi-OS matrix, such as the library-package
+readiness on macOS and Linux) makes that leg use its OS default label (`ubuntu-latest` or `macos-latest`), with one log
+line; no repository decides a runner. `ci_validate_inputs.py` drops `runner_label` from the
 options the stages see. Node and Python pass the plan job's label to `ci-<ecosystem>-stage.yml` and
 `ci-oci-release-stage.yml` as `runner_label`.
 
@@ -76,10 +75,8 @@ TestFlight `execute` job, macOS), `apple-swiftpm.yml` and `apple-binary.yml` (ma
 have a hosted `resolve_host` job that runs `ci_execution_class.py runner-label` for the route's OS, as `repository.yml`
 does; the release job runs on its `runs_on` output. `central-ci-dispatch.yml` passes `inputs.options` to `apple.yml` and
 `android.yml`, and `library-package-release.yml` passes its `request_options` to `apple-swiftpm.yml`. The rules are the
-same: an unknown label fails, and an absent label or a known label of the other OS takes the route's default until the label becomes required (TODO #1238): `ubuntu-latest` for Play, and `macos-latest-xl` for the
-Apple release jobs (`apple.yml`, `apple-swiftpm.yml`, `apple-binary.yml`), the owner's self-hosted Mac, passed as
-`runner-label --fallback-label macos-latest-xl` (owner instruction, #1240), so an Apple release never falls back to a
-GitHub-hosted macOS runner. A label Agent State sends is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
+same: an absent or unknown label fails, a known label of the other OS uses this OS's default, and a label Agent State sends
+is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
 attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
 
 **Apple TestFlight and the Media package** (ci-workflows #1227). iptv-apple has resolved the Streamscape Media package

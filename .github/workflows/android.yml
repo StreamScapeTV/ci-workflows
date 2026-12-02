@@ -369,10 +369,9 @@ jobs:
             exit 1
           }
 
-  # Runner of the job below (ci-workflows #1240, as repository.yml and maven.yml): options.runner_label of the request,
-  # which the agent runner reads from Agent State and sends; an unknown label fails the run, a known label of the other
-  # OS falls back to this OS's default, and an absent label keeps the old runner (ubuntu-latest).
-  # No workflow calls Agent State. TODO(#1238): make the label required and drop the fallback.
+  # Runner of the job below (ci-workflows #1240, #1238): options.runner_label of the request, which the agent runner
+  # reads from Agent State and sends; it is required, an absent or unknown label fails the run, and a known label of
+  # the other OS uses this OS's default. No workflow calls Agent State.
   resolve_host:
     if: ${{ inputs.test_profile == 'play' }}
     runs-on: ubuntu-latest

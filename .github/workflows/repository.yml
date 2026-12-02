@@ -167,8 +167,8 @@ jobs:
             scripts/ci
 
       # Host of the repository and OS (ci-workflows #1226): options.runner_label of the request, which the agent runner
-      # reads from Agent State (get_ci_runner_label) and sends; an unknown label fails the run. No workflow calls Agent
-      # State. TODO(#1226): while the label is absent, the pre-#1226 mapping (ci_execution_class.py) applies.
+      # reads from Agent State (get_ci_runner_label) and sends; an absent or unknown label fails the run. No workflow
+      # calls Agent State.
       # No run-permission proof (owner decision 157).
       - name: Resolve repository CI host class
         id: host

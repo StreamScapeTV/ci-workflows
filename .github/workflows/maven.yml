@@ -107,8 +107,7 @@ jobs:
 
       # Host class: the library-package aggregate publishes on macOS, a direct request on Linux (as before 20 Nov).
       # The aggregate's macOS host is options.runner_label of the request (ci-workflows #1226), which the agent runner
-      # reads from Agent State and sends; an unknown label fails the run. TODO(#1226): while the label is absent, the
-      # pre-#1226 mapping (ci_execution_class.py) applies.
+      # reads from Agent State and sends; an absent or unknown label fails the run.
       - name: Resolve Maven publication host
         id: host
         shell: bash

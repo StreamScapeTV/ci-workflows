@@ -76,11 +76,9 @@ permissions:
   contents: read
 
 jobs:
-  # Runner of the job below (ci-workflows #1240, as repository.yml and maven.yml): options.runner_label of the request,
-  # which the agent runner reads from Agent State and sends; an unknown label fails the run, a known label of the other
-  # OS and an absent label use the Apple release default macos-latest-xl, the owner's self-hosted Mac (never a hosted
-  # runner).
-  # No workflow calls Agent State. TODO(#1238): make the label required and drop the fallback.
+  # Runner of the job below (ci-workflows #1240, #1238): options.runner_label of the request, which the agent runner
+  # reads from Agent State and sends; it is required, an absent or unknown label fails the run, and a known label of
+  # the other OS uses this OS's default. No workflow calls Agent State.
   resolve_host:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -107,8 +105,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
-            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}" \
-            --fallback-label macos-latest-xl)"
+            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}")"
           echo "${resolved}"
           printf 'runs_on=["%s"]\n' "$(sed -n 's/^runner_label=//p' <<<"${resolved}")" >> "${GITHUB_OUTPUT}"
 
