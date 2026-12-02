@@ -2,10 +2,8 @@ version: 1
 repository: StreamScapeTV/ci-workflows
 workflows:
   ci_gradle: .github/workflows/ci-gradle.yml
-  ci_gradle_stage: .github/workflows/ci-gradle-stage.yml
   ci_gradle_release_stage: .github/workflows/ci-gradle-release-stage.yml
   ci_xcode: .github/workflows/ci-xcode.yml
-  ci_xcode_stage: .github/workflows/ci-xcode-stage.yml
   ci_xcode_release_stage: .github/workflows/ci-xcode-release-stage.yml
   central_ci_dispatch: .github/workflows/central-ci-dispatch.yml
   repository_plan: .github/workflows/repository-plan.yml
@@ -39,8 +37,6 @@ scripts:
   ci_validate_inputs: scripts/ci/ci_validate_inputs.py
   ci_stage: scripts/ci/ci_stage.py
   ci_run_stage: scripts/ci/ci_run_stage.py
-  ci_run_gradle_job: scripts/ci/ci_run_gradle_job.py
-  ci_run_xcode_job: scripts/ci/ci_run_xcode_job.py
   ci_run_job: scripts/ci/ci_run_job.py
   ci_cache: scripts/ci/ci_cache.py
   ci_cache_prune: scripts/ci/ci_cache_prune.py
