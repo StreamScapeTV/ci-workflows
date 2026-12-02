@@ -211,11 +211,15 @@ class Preflight:
 
     def _create_keychain(self, password: str) -> None:
         search = signing._keychains(_call(["security","list-keychains","-d","user"]), "keychains")
-        defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
-        if not search or len(defaults) != 1:
+        try:
+            defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
+        except RuntimeError:
+            # A runner user without a default keychain is supported: remember "none".
+            defaults = []
+        if len(defaults) > 1:
             raise RuntimeError("keychain context invalid")
         # Persist safe private cleanup state BEFORE touching the user keychain.
-        state = json.dumps({"search":search,"default":defaults[0]},separators=(",", ":")).encode()
+        state = json.dumps({"search":search,"default":defaults[0] if defaults else ""},separators=(",", ":")).encode()
         _write_secret(self.state, state, limit=16 * 1024)
         _call(["security","create-keychain","-p",password,str(self.keychain)])
         _call(["security","unlock-keychain","-p",password,str(self.keychain)])
@@ -405,16 +409,16 @@ class Preflight:
                 state=json.loads(self.state.read_text(encoding="utf-8"))
                 search=state["search"]
                 default=state["default"]
-                if (set(state)!={"search","default"} or not isinstance(search,list) or not search
+                if (set(state)!={"search","default"} or not isinstance(search,list)
                     or any(not isinstance(v,str) or not v.startswith("/") or any(c in v for c in "\x00\r\n") for v in search)
-                    or not isinstance(default,str) or not default.startswith("/") or any(c in default for c in "\x00\r\n")):
+                    or not isinstance(default,str) or (default and not default.startswith("/")) or any(c in default for c in "\x00\r\n")):
                     raise ValueError
             except (OSError,ValueError,RuntimeError,KeyError,TypeError):
                 errors.append("context")
             else:
                 for command in (
-                    ["security","list-keychains","-d","user","-s",*search],
-                    ["security","default-keychain","-d","user","-s",default],
+                    *([["security","list-keychains","-d","user","-s",*search]] if search else []),
+                    *([["security","default-keychain","-d","user","-s",default]] if default else []),
                 ):
                     try:
                         _call(command)
@@ -540,9 +544,10 @@ def main(argv: list[str]|None=None) -> int:
         if isinstance(exc,(RuntimeError,signing.DeviceError)):
             print(f"PREFLIGHT_FAILED_CHECK={exc}")
         elif isinstance(exc,OSError):
-            # An OS error names the failed call, never a credential: errno, its text and the file the call touched.
-            print(f"PREFLIGHT_FAILED_CHECK=os_error {type(exc).__name__} errno={exc.errno} {exc.strerror} file={exc.filename}")
+            # An OS error names the failed call (errno and its text), never a credential; the file path is not printed.
+            print(f"PREFLIGHT_FAILED_CHECK=os_error {type(exc).__name__} errno={exc.errno} {exc.strerror}")
         else:
+            # Other exception messages may carry paths or values: print the class only.
             print(f"PREFLIGHT_FAILED_CHECK={type(exc).__name__}")
         return 2
 
