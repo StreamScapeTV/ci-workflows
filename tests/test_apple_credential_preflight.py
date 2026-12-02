@@ -479,5 +479,36 @@ class CredentialPreflightTests(unittest.TestCase):
         self.assertIn("PREFLIGHT_FAILED_CHECK=distribution signing request is not approved: repository",output.getvalue())
 
 
+    def test_no_default_keychain_is_saved_as_none_and_not_restored(self):
+        calls=[]
+        def private_call(args,**kwargs):
+            calls.append(args)
+            if args[:2]==["security","list-keychains"] and len(args)==4:
+                return b'"/Users/runner/Library/Keychains/login.keychain-db"\n'
+            if args[:2]==["security","default-keychain"] and len(args)==4:
+                raise RuntimeError("private command unsuccessful")
+            if args[:2]==["security","create-keychain"]:
+                Path(args[-1]).write_bytes(b"stub")
+            if args[:2]==["security","delete-keychain"]:
+                Path(args[-1]).unlink()
+            return b""
+        with tempfile.TemporaryDirectory() as td:
+            p=preflight.Preflight(Path(td))
+            p._secure_root()
+            with patch.object(preflight,"_call",side_effect=private_call):
+                p._create_keychain("pw")
+                self.assertEqual(json.loads(p.state.read_text())["default"],"")
+                p.cleanup()
+            self.assertFalse(any(a[:2]==["security","default-keychain"] and len(a)==6 for a in calls))
+            self.assertFalse(p.root.exists())
+
+    def test_main_names_failed_check_for_non_runtime_errors(self):
+        out=io.StringIO()
+        with patch.object(preflight,"_admission",side_effect=OSError("/secret/path")),redirect_stdout(out):
+            self.assertEqual(preflight.main(["run"]),2)
+        self.assertIn("PREFLIGHT_FAILED_CHECK=OSError",out.getvalue())
+        self.assertNotIn("/secret/path",out.getvalue())
+
+
 if __name__=="__main__":
     unittest.main()
