@@ -50,7 +50,7 @@ class AppleWorkflowTests(unittest.TestCase):
             self.assertNotIn(retired, commands)
 
     def test_helper_isolation_preserves_real_product_cleanliness(self):
-        isolation = self.execute_steps['Isolate Central Apple helpers from product source']['run']
+        isolation = '\n'.join(l for l in self.execute_steps['Isolate Central Apple helpers from product source']['run'].splitlines() if 'CI_STEP_LOG_SH' not in l)
         command = self.execute_steps['Run fixed Apple lane']['run']
         guard = 'test -z "$(git status --porcelain --untracked-files=normal)"'
         with tempfile.TemporaryDirectory() as td:
