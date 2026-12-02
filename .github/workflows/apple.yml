@@ -323,6 +323,7 @@ jobs:
         if: ${{ inputs.test_profile == 'testflight' }}
         shell: bash
         env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(needs.resolve_host.outputs.runs_on)[0] }}
           CI_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
           CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
@@ -619,6 +620,8 @@ jobs:
       - name: Restore and delete ephemeral Apple Distribution signing identity
         if: ${{ always() && inputs.test_profile == 'testflight' }}
         shell: bash
+        env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(needs.resolve_host.outputs.runs_on)[0] }}
         run: |
           set -Eeuo pipefail
           python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_credential_preflight.py" distribution-cleanup
