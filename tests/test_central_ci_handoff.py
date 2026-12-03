@@ -53,6 +53,19 @@ def resolve(**overrides) -> dict:
 
 
 class RequestMappingTests(unittest.TestCase):
+    def test_directus_signing_secrets_are_isolated_and_redacted(self):
+        document = workflow("android.yml")
+        text = (WORKFLOWS / "android.yml").read_text()
+        declared = document["on"]["workflow_call"]["secrets"]
+        for key in ("ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64", "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD",
+                    "ANDROID_PLAY_UPLOAD_KEY_ALIAS", "ANDROID_PLAY_UPLOAD_KEY_PASSWORD"):
+            self.assertIn("DIRECTUS_" + key, declared)
+            selector = "secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_" + key + "' || '" + key + "']"
+            self.assertIn(selector, text)
+            redaction = next(line for line in text.splitlines() if "CI_SECRET_" + key + ":" in line)
+            self.assertIn(selector, redaction)
+
+
     def test_validation_operations_map_to_the_repository_route_with_the_ecosystem_host(self):
         for operation in ("lint", "build", "test", "full", "ui-test", "quality"):
             for ecosystem, host_os in (("gradle", "linux"), ("xcode", "macos")):
@@ -80,6 +93,7 @@ class RequestMappingTests(unittest.TestCase):
     def test_a_release_takes_the_route_each_repository_had_and_no_inputs(self):
         routes = {
             "StreamScapeTV/iptv-android": ("gradle", "release.android", "play"),
+            "StreamScapeTV/directus-front": ("xcode", "release.mobile", "internal"),
             "StreamScapeTV/iptv-apple": ("xcode", "release.apple", "testflight"),
             "StreamScapeTV/streamscape-media": ("xcode", "release.library-package", "publish"),
             "StreamScapeTV/example-service": ("gradle", "release.repository", "linux"),

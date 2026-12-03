@@ -16,6 +16,7 @@ unchanged.
 * ``release`` (a tag only) -> the release route each repository had: iptv-android
   ``release.android/play``, iptv-apple ``release.apple/testflight``, streamscape-media
   ``release.library-package/publish``, every other repository ``release.repository/<host_os>``.
+  Directus Front uses ``release.mobile/internal`` to run both store workflows.
   Its inputs stay empty: the dispatch derives the release identity from the tag.
 
 Writes ``repository``, ``ref``, ``is_tag``, ``workflow_key``, ``test_profile`` and
@@ -36,6 +37,7 @@ VALIDATION_OPERATIONS = ("lint", "build", "test", "full", "ui-test", "quality")
 SEMANTIC_OPTIONS = ("product_target", "test_selectors", "ui_mode", "device_platform")
 # Release route of each repository before 20 Nov (workflow_key, test_profile); others: release.repository.
 RELEASE_ROUTES = {
+    "directus-front": ("release.mobile", "internal"),
     "iptv-android": ("release.android", "play"),
     "iptv-apple": ("release.apple", "testflight"),
     "streamscape-media": ("release.library-package", "publish"),
