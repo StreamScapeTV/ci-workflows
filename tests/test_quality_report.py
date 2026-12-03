@@ -5,7 +5,6 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -81,44 +80,27 @@ class Normalize(unittest.TestCase):
 
 
 class Run(unittest.TestCase):
-    def go(self, outcomes, env=None, uploader=None):
+    def go(self, outcomes):
         directory = tempfile.mkdtemp()
-        calls = []
-        up = uploader or (lambda report, url, token, project: calls.append((url, token, project, report)))
         code = q.main(["run", "--family", "swift", "--source", directory, "--out", directory + "/o", "--project", "iptv-apple",
                        "--request-id", "r1", "--commit", "b" * 40, "--branch", "develop"],
-                      environ=env or {}, analyzer=lambda f, s, o: outcomes, uploader=up)
-        return code, calls, Path(directory) / "o/report.json"
+                      environ={}, analyzer=lambda f, s, o: outcomes)
+        return code, Path(directory) / "o/report.json"
 
-    def test_findings_do_not_fail_and_local_run_does_not_upload(self):
-        code, calls, report = self.go([q.parse_swiftlint_json(SWIFTLINT, "1")])
-        self.assertEqual((code, calls), (0, []))
+    def test_findings_do_not_fail_and_the_report_is_a_file(self):
+        code, report = self.go([q.parse_swiftlint_json(SWIFTLINT, "1")])
+        self.assertEqual(code, 0)
         self.assertEqual(json.loads(report.read_text())["counts"]["total"], 3)
 
-    def test_upload_sends_report_with_project(self):
-        code, calls, _ = self.go([q.parse_swiftlint_json("[]", "1")], {"QUALITY_UPLOAD_URL": "https://x/u", "QUALITY_UPLOAD_TOKEN": "t"})
-        self.assertEqual(code, 0)
-        self.assertEqual(calls[0][:3], ("https://x/u", "t", "iptv-apple"))
-
-    def test_tool_error_fails_but_report_is_still_uploaded(self):
-        code, calls, _ = self.go([q.parse_cpd_xml("bad", "1")], {"QUALITY_UPLOAD_URL": "https://x/u"})
+    def test_tool_error_fails_and_the_report_is_still_written(self):
+        code, report = self.go([q.parse_cpd_xml("bad", "1")])
         self.assertEqual(code, 1)
-        self.assertEqual(len(calls), 1)
+        self.assertTrue(report.exists())
 
-    def test_upload_failure_fails(self):
-        def boom(*a):
-            raise q.QualityError("quality report upload failed (HTTP 500)")
-        code, _, _ = self.go([], {"QUALITY_UPLOAD_URL": "https://x/u"}, boom)
-        self.assertEqual(code, 1)
-
-    def test_upload_rejection_is_not_retried(self):
-        n = []
-        def opener(request, timeout):
-            n.append(1)
-            raise urllib.error.HTTPError("u", 400, "bad", {}, None)
-        with self.assertRaises(q.QualityError):
-            q.upload_report({}, "https://x/u", "t", "p", opener=opener)
-        self.assertEqual(len(n), 1)
+    def test_no_upload_and_no_quality_secret(self):
+        source = Path(q.__file__).read_text()
+        self.assertNotIn("QUALITY_UPLOAD", source)
+        self.assertFalse(hasattr(q, "upload_report"))
 
 
 if __name__ == "__main__":

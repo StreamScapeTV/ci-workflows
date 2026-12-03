@@ -280,7 +280,7 @@ class StageLadderTests(unittest.TestCase):
         (scripts / "quality_report.py").write_text(
             "import os, sys\n"
             "print('stub quality args', *sys.argv[1:])\n"
-            "print('stub upload', os.environ.get('QUALITY_UPLOAD_URL', ''), os.environ.get('QUALITY_UPLOAD_TOKEN', ''))\n"
+            "print('stub env', sorted(k for k in os.environ if k.startswith('QUALITY_UPLOAD')))\n"
             f"raise SystemExit({stub_exit})\n", encoding="utf-8")
         step = self.steps["Execute fixed repository-owned entrypoint"]
         (root / "central-ci").symlink_to(central, target_is_directory=True)
@@ -295,8 +295,6 @@ class StageLadderTests(unittest.TestCase):
                "AUTH_ENABLED": "false", "CHECKPOINT_ENABLED": "false",
                "SOURCE_REPOSITORY": "StreamScapeTV/iptv-android", "QUALITY_SOURCE_REF": "develop",
                "QUALITY_REQUEST_ID": "req-1",
-               "CI_SECRET_QUALITY_UPLOAD_URL": "https://upload.example.invalid/fn" if upload else "",
-               "CI_SECRET_QUALITY_UPLOAD_TOKEN": "tok-1" if upload else "",
                "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
                "CI_LOG": str(log), "CI_LOG_DIR": str(root / "logs"),
                "CI_ARTIFACT_DIR": str(root / "artifacts"), "CI_PROGRESS_FILE": str(root / "progress"),
@@ -315,10 +313,10 @@ class StageLadderTests(unittest.TestCase):
                 self.assertIn(f"stub quality args run --family {family} --source . --out {root}/artifacts/quality "
                               "--project iptv-android --repository StreamScapeTV/iptv-android "
                               "--request-id req-1 --branch develop", log)
-                self.assertIn("stub upload https://upload.example.invalid/fn tok-1", log)
+                self.assertIn("stub env []", log)
                 self.assertRegex(log, r"\nquality exit=0 seconds=\d+\n")
 
-    def test_quality_tool_or_upload_failure_fails_the_request(self) -> None:
+    def test_quality_tool_failure_fails_the_request(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             result, log = self.execute_quality(Path(td), {"build.gradle": "x"}, 1)
             self.assertEqual(result.returncode, 1, result.stderr)
@@ -331,18 +329,10 @@ class StageLadderTests(unittest.TestCase):
             self.assertIn("cannot choose one language family", log)
             self.assertNotIn("stub quality args", log)
 
-    def test_quality_upload_secrets_reach_only_the_quality_operation(self) -> None:
-        for name in ("repository.yml", "repository-plan.yml"):
-            workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
-            self.assertIn("QUALITY_UPLOAD_URL", workflow["on"]["workflow_call"]["secrets"])
-            self.assertIn("QUALITY_UPLOAD_TOKEN", workflow["on"]["workflow_call"]["secrets"])
-        plan = yaml.safe_load((ROOT / ".github/workflows/repository-plan.yml").read_text(encoding="utf-8"))
-        dispatch = yaml.safe_load((ROOT / ".github/workflows/central-ci-dispatch.yml").read_text(encoding="utf-8"))
-        passed = [plan["jobs"]["execute"]["secrets"], dispatch["jobs"]["repository"]["secrets"]]
-        for secrets in passed:
-            for name in ("QUALITY_UPLOAD_URL", "QUALITY_UPLOAD_TOKEN"):
-                self.assertIn("'quality' &&", secrets[name])
-                self.assertIn(f"secrets.{name}", secrets[name])
+    def test_quality_reads_no_quality_specific_secret(self) -> None:
+        # owner, 3 Dec 2026: no QUALITY_UPLOAD_URL/TOKEN; the upload is ci-workflows #1291.
+        for name in ("repository.yml", "repository-plan.yml", "central-ci-dispatch.yml"):
+            self.assertNotIn("QUALITY_UPLOAD", (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
     def test_quality_source_admission_needs_no_tracked_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as td:

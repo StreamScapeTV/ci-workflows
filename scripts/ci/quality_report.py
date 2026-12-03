@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generic quality entry per language family (swift, kotlin): run the analyzers, normalize, upload.
+"""Generic quality entry per language family (swift, kotlin): run the analyzers, normalize, write the report.
 
 One script, no per-repository quality script (owner, 2 Dec 2026). It runs the same way on a developer or
 agent machine (``quality_report.py run --family swift --source .``) and inside the reusable workflow.
@@ -8,9 +8,9 @@ agent machine (``quality_report.py run --family swift --source .``) and inside t
   where the binary exists). Raw XML, JSON and SARIF stay in ``--out`` (the workflow puts them in S3).
 * Normalization: report contract v1 (``schemaVersion`` 1): tool versions, config hash, scope, branch, exact
   commit, request id, counts, findings with fingerprints, ``complete`` / ``partial`` / ``error`` per tool.
-* Report-only: findings never fail the run. A tool that could not run (``error``) or a failed upload does.
-* Upload: ``POST $QUALITY_UPLOAD_URL`` with ``Authorization: Bearer $QUALITY_UPLOAD_TOKEN``; the body is
-  ``{"project": <key>, "report": <report>}``. No URL means a local run: the report is written, not sent.
+* Report-only: findings never fail the run. A tool that could not run (``error``) does.
+* No upload here and no quality-specific secret: the report is a file (``--out/report.json``). Sending it to
+  Agent State is ci-workflows #1291.
 """
 from __future__ import annotations
 
@@ -22,9 +22,6 @@ import re
 import shutil
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -41,12 +38,10 @@ EXCLUDES = (
     "**/__Snapshots__/**", "**/*Tests/**", "**/test/**", "**/androidTest/**",
 )
 SEVERITIES = ("error", "warning", "info")
-UPLOAD_ATTEMPTS = 3
-UPLOAD_TIMEOUT_SECONDS = 60
 
 
 class QualityError(Exception):
-    """A tool or upload failure (never a finding)."""
+    """A tool failure (never a finding)."""
 
 
 def fingerprint(*parts: str) -> str:
@@ -277,34 +272,12 @@ def analyze(family: str, source: Path, out: Path) -> list[dict]:
     return [o for o in outcomes if o is not None]
 
 
-def upload_report(report: dict, url: str, token: str, project: str, opener=urllib.request.urlopen) -> None:
-    body = json.dumps({"project": project, "report": report}).encode()
-    request = urllib.request.Request(url, data=body, method="POST", headers={
-        "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
-    last = ""
-    for attempt in range(UPLOAD_ATTEMPTS):
-        try:
-            with opener(request, timeout=UPLOAD_TIMEOUT_SECONDS) as response:
-                if 200 <= response.status < 300:
-                    return
-                last = f"HTTP {response.status}"
-        except urllib.error.HTTPError as error:
-            last = f"HTTP {error.code}"
-            if 400 <= error.code < 500 and error.code != 429:
-                break  # a rejected report is not retried
-        except (urllib.error.URLError, OSError) as error:
-            last = f"{type(error).__name__}"
-        if attempt + 1 < UPLOAD_ATTEMPTS:
-            time.sleep(attempt + 1)
-    raise QualityError(f"quality report upload failed ({last})")
-
-
 def git_value(source: Path, *args: str) -> str:
     ok, out, _ = _run(["git", *args], source)
     return out.strip() if ok else ""
 
 
-def main(argv=None, environ=os.environ, analyzer=analyze, uploader=upload_report) -> int:
+def main(argv=None, environ=os.environ, analyzer=analyze) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run")
@@ -334,17 +307,7 @@ def main(argv=None, environ=os.environ, analyzer=analyze, uploader=upload_report
     failed = [t for t in report["tools"] if t["status"] == "error"]
     for tool in failed:
         print(f"quality tool {tool['name']} failed: {tool.get('note', '')}", file=sys.stderr)
-    url = environ.get("QUALITY_UPLOAD_URL", "")
     status = 1 if failed else 0
-    if url:
-        try:
-            uploader(report, url, environ.get("QUALITY_UPLOAD_TOKEN", ""), project)
-            print("quality report uploaded")
-        except QualityError as error:
-            print(str(error), file=sys.stderr)
-            status = 1
-    else:
-        print("quality report not uploaded (QUALITY_UPLOAD_URL is not set: local run)")
     return status
 
 

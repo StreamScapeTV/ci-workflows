@@ -94,10 +94,6 @@ name: Repository-owned CI execution plan
         required: false
       REGISTRY_WRITE_TOKEN:
         required: false
-      QUALITY_UPLOAD_URL:
-        required: false
-      QUALITY_UPLOAD_TOKEN:
-        required: false
       APPLE_TEAM_ID:
         required: false
       APP_STORE_CONNECT_KEY_ID:
@@ -289,8 +285,6 @@ jobs:
       REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
       REGISTRY_READ_TOKEN: ${{ secrets.REGISTRY_READ_TOKEN }}
       REGISTRY_WRITE_TOKEN: ${{ matrix.host_os == 'linux' && secrets.REGISTRY_WRITE_TOKEN || '' }}
-      QUALITY_UPLOAD_URL: ${{ inputs.operation == 'quality' && secrets.QUALITY_UPLOAD_URL || '' }}
-      QUALITY_UPLOAD_TOKEN: ${{ inputs.operation == 'quality' && secrets.QUALITY_UPLOAD_TOKEN || '' }}
       BACKUP_S3_ENDPOINT: ${{ inputs.operation == 'release' && secrets.BACKUP_S3_ENDPOINT || '' }}
       BACKUP_S3_BUCKET: ${{ inputs.operation == 'release' && secrets.BACKUP_S3_BUCKET || '' }}
       BACKUP_S3_REGION: ${{ inputs.operation == 'release' && secrets.BACKUP_S3_REGION || '' }}
