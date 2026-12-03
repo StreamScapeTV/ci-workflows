@@ -9,9 +9,9 @@ Linux for Gradle and macOS for Xcode). A tag release goes to the repository's re
 `apple.yml` (TestFlight), `library-package-release.yml` (streamscape-media Swift PM and Maven) or `repository.yml`.
 The runner is `options.runner_label` from the agent runner (ci-workflows #1226; section Execution class), and logs go
 to `logs/<project>/<request_id>/`.
-No Agent State lifecycle. The Gradle and Xcode stage, release-stage and execution-class sections below describe
-`ci-gradle-stage.yml`, `ci-xcode-stage.yml`, `ci-gradle-release-stage.yml` and `ci-xcode-release-stage.yml`, which
-nothing calls any more; they stay until AS#1227 proves the restored routes and removes them. The agent runner
+No Agent State lifecycle. `ci-gradle-stage.yml`, `ci-xcode-stage.yml`, `ci_run_gradle_job.py` and `ci_run_xcode_job.py`
+are removed (AS#1227). `ci-gradle-release-stage.yml` and `ci-xcode-release-stage.yml` remain, called by nothing, until
+AS#1288 reads the tag release runs and removes them. The agent runner
 dispatches through ci-broker and finds the run by the request id in `run-name`.
 
 ## Contract for the agent runner (`ci` module, backend `github-actions`)
@@ -39,11 +39,10 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
    Tailscale, ephemeral Git/registry auth), `ci-cache` (restore/save with the integration-branch
    rule), `setup-tailscale` (thin wrapper over `actions/private-git`, the one place to change the
    mechanism). Helpers in `scripts/ci/`: `ci_validate_inputs.py`, `ci_stage.py` (command
-   resolution and the Xcode/Node/Python plans), `ci_run_gradle_job.py`, `ci_run_xcode_job.py` and
-   `ci_run_job.py` (Node and Python): each runs every requested stage of its ecosystem in one job and
-   writes one scrubbed log file per stage; `ci_run_stage.py` is their shared library (log file, status
+   resolution and the Xcode/Node/Python plans), `ci_run_job.py` (Node and Python) runs every requested stage of its ecosystem in one job and
+   writes one scrubbed log file per stage; `ci_run_stage.py` is its shared library (log file, status
    lines, child environment); `ci_cache.py`, `ci_registry_auth.py`, `ci_scrub_log.py`.
-2. **Reusable stage workflows**: `ci-gradle-stage.yml`, `ci-xcode-stage.yml`, `ci-node-stage.yml`,
+2. **Reusable stage workflows**: `ci-node-stage.yml`,
    `ci-python-stage.yml` (`workflow_call`, explicit secrets only, never `secrets: inherit`); each holds ONE
    job named `stages`. Release stages: `ci-oci-release-stage.yml` (Node, Python), `ci-xcode-release-stage.yml`
    and `ci-gradle-release-stage.yml` (one job named `release` each).
@@ -55,7 +54,7 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
 
 ## Execution class (macOS runner), Central only
 
-Superseded for requests (AS#1225): it describes `ci-xcode-stage.yml`, which nothing calls until AS#1227 removes it. The
+Superseded for requests (AS#1225): the removed `ci-xcode-stage.yml` used it; `ci-xcode-release-stage.yml` remains until AS#1288. The
 restored workflows (`repository.yml`, and `maven.yml` for the library-package aggregate) and the Node and Python plan
 jobs take the runner label from the request (ci-workflows #1226; owner decision: GitHub workflows never call Agent State
 or the CI mirror). The agent runner reads `get_ci_runner_label(repository, os)` from Agent State and sends the label in
@@ -99,7 +98,7 @@ helper, so an older tag that still ships it keeps the helper step and never gets
 
 The Xcode `plan` job resolves the **Central execution class** from the repository being built
 (`scripts/ci/ci_execution_class.py`, a reviewed allow-list) and passes it as `execution_class` to
-`ci-xcode-stage.yml` and `ci-xcode-release-stage.yml`, which map it to fixed `runs-on` labels:
+`ci-xcode-release-stage.yml` (and the removed `ci-xcode-stage.yml`), which map it to fixed `runs-on` labels:
 
 | Repository | Class | `runs-on` |
 |---|---|---|
@@ -292,7 +291,7 @@ version authority (tag equal to the root `VERSION`, or `main`), the immutable pu
 
 Superseded (AS#1225): a Gradle or Xcode tag release now takes the restored release route of its repository
 (`android.yml`, `apple.yml`, `library-package-release.yml` or `repository.yml`) with the restored tag-identity checks.
-The release-stage workflows described here stay until AS#1227 removes them.
+The release-stage workflows described here stay until AS#1288 removes them.
 
 `ci-xcode.yml` and `ci-gradle.yml` accept operation `release` as well: lint, test and build run in the
 `<ecosystem> / stages` job as for `build`, then (only when that job succeeded; a failed lint never gates it) the

@@ -24,7 +24,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 WORKFLOWS = ROOT / ".github/workflows"
-STAGES = {"ci-xcode-stage.yml": "stages", "ci-xcode-release-stage.yml": "release"}
+STAGES = {"ci-xcode-release-stage.yml": "release"}
 SELF_HOSTED = ["self-hosted", "macOS", "ARM64", "macos-latest-xl"]
 STORE_SECRETS = ("APPLE_TEAM_ID", "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_API_KEY_P8_BASE64")
 
@@ -328,7 +328,6 @@ class SelfHostedSecretBoundaryTests(unittest.TestCase):
             self.assertEqual(len(holders), 1, name)
             self.assertEqual(holders[0]["env"][f"CI_RELEASE_SECRET_CI_{name}"],
                              f"${{{{ inputs.execution_class == 'macos-hosted' && secrets.{name} || '' }}}}", name)
-            self.assertNotIn(name, (WORKFLOWS / "ci-xcode-stage.yml").read_text())
 
 
 class PrivateNetworkStateTests(unittest.TestCase):
