@@ -30,7 +30,7 @@ class CiHelperTests(_prior.CiHelperTests):
         job = dispatch["jobs"]["android_release"]
         self.assertEqual(
             job["if"],
-            "${{ needs.request.outputs.workflow_key == 'release.android' && needs.request.outputs.test_profile == 'play' }}",
+            "${{ (needs.request.outputs.workflow_key == 'release.android' && needs.request.outputs.test_profile == 'play') || (needs.request.outputs.workflow_key == 'release.mobile' && needs.request.outputs.test_profile == 'internal') }}",
         )
         self.assertEqual(job["uses"], "./.github/workflows/android.yml")
         self.assertEqual(job["with"]["source_is_tag"], "${{ needs.request.outputs.is_tag == 'true' }}")
@@ -45,7 +45,7 @@ class CiHelperTests(_prior.CiHelperTests):
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
         self.assertEqual(
             job["concurrency"]["group"],
-            "central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}",
+            "central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}-android",
         )
 
     def test_source_bundle_publish_is_retired(self) -> None:

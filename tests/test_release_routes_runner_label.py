@@ -50,6 +50,10 @@ def pick(name: str, options):
 
 
 class RouteWiringTests(unittest.TestCase):
+    def test_dual_store_request_selects_each_platform_host(self):
+        self.assertEqual(pick("apple.yml", {"runner_label": "macos-latest"})[0], "macos-latest")
+        self.assertEqual(pick("android.yml", {"runner_label": "macos-latest"})[0], "ubuntu-latest")
+
     def test_each_route_resolves_its_runner_from_the_request_options(self):
         for name, (job, host_os, _) in ROUTES.items():
             with self.subTest(workflow=name):

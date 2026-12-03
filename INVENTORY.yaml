@@ -61,6 +61,7 @@ scripts:
   repository_macos_netrc: scripts/ci/repository_macos_netrc.py
   apple_credential_preflight: scripts/ci/apple_credential_preflight.py
   central_ci_request: scripts/ci/central_ci_request.py
+  agent_state_rpc: scripts/ci/agent_state_rpc.py
   quality_report: scripts/ci/quality_report.py
   quality_family: scripts/ci/quality_family.py
   android_physical_attached: scripts/ci/android_physical_attached.py

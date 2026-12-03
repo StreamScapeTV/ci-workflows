@@ -25,6 +25,8 @@ RESTORED = (
     "apple-binary.yml", "apple-swiftpm.yml", "maven.yml", "library-package-release.yml",
 )
 SCRIPT = ROOT / "scripts/ci/central_ci_request.py"
+QUALITY_UPLOAD_SECRETS = {"AGENT_STATE_SUPABASE_URL": "AGENT_STATE_SUPABASE_URL",
+                          "AGENT_STATE_SUPABASE_SECRET_KEY": "AGENT_STATE_SUPABASE_SECRET_KEY"}
 
 
 def load(name: str):
@@ -51,6 +53,19 @@ def resolve(**overrides) -> dict:
 
 
 class RequestMappingTests(unittest.TestCase):
+    def test_directus_signing_secrets_are_isolated_and_redacted(self):
+        document = workflow("android.yml")
+        text = (WORKFLOWS / "android.yml").read_text()
+        declared = document["on"]["workflow_call"]["secrets"]
+        for key in ("ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64", "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD",
+                    "ANDROID_PLAY_UPLOAD_KEY_ALIAS", "ANDROID_PLAY_UPLOAD_KEY_PASSWORD"):
+            self.assertIn("DIRECTUS_" + key, declared)
+            selector = "secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_" + key + "' || '" + key + "']"
+            self.assertIn(selector, text)
+            redaction = next(line for line in text.splitlines() if "CI_SECRET_" + key + ":" in line)
+            self.assertIn(selector, redaction)
+
+
     def test_validation_operations_map_to_the_repository_route_with_the_ecosystem_host(self):
         for operation in ("lint", "build", "test", "full", "ui-test", "quality"):
             for ecosystem, host_os in (("gradle", "linux"), ("xcode", "macos")):
@@ -78,6 +93,7 @@ class RequestMappingTests(unittest.TestCase):
     def test_a_release_takes_the_route_each_repository_had_and_no_inputs(self):
         routes = {
             "StreamScapeTV/iptv-android": ("gradle", "release.android", "play"),
+            "StreamScapeTV/directus-front": ("xcode", "release.mobile", "internal"),
             "StreamScapeTV/iptv-apple": ("xcode", "release.apple", "testflight"),
             "StreamScapeTV/streamscape-media": ("xcode", "release.library-package", "publish"),
             "StreamScapeTV/example-service": ("gradle", "release.repository", "linux"),
@@ -148,6 +164,16 @@ class HandOffWiringTests(unittest.TestCase):
     def test_restored_workflows_keep_no_agent_state_call(self):
         for name in RESTORED:
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            if name == "repository.yml":
+                # ci-workflows #1291 (owner, 3 Dec 2026): the one Agent State call is the quality report upload,
+                # exactly these two quality-gated secret expressions in the upload_quality job's upload step.
+                for var, secret in QUALITY_UPLOAD_SECRETS.items():
+                    expression = f"{var}: ${{{{ inputs.operation == 'quality' && secrets.{secret} || '' }}}}"
+                    self.assertEqual(text.count(expression), 1, expression)
+                    text = text.replace(expression, "")
+                call = "python3 central-ci/scripts/ci/quality_report.py upload --report quality-report/report.json"
+                self.assertEqual(text.count(call), 1)
+                text = text.replace(call, "")
             for forbidden in ("actions/agent-state", "claim_ci_run", "get_project_state", "transition_ci_run",
                               "resolve_repository_ci_host_class", "AGENT_STATE_SUPABASE", "inputs.ci_run_id",
                               "trusted_capability_ci_run_id", "GOOGLE_DRIVE"):
@@ -171,6 +197,36 @@ class HandOffWiringTests(unittest.TestCase):
             self.assertIn(path.relative_to(ROOT).as_posix(), listed)
         for path in listed:
             self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_quality_upload_wiring(self):
+        repository = workflow("repository.yml")
+        jobs = repository["jobs"]
+        # the analyzers (execute job) never see the Agent State access; no step of any other job does either
+        for name, job in jobs.items():
+            if name == "upload_quality":
+                continue
+            self.assertNotIn("AGENT_STATE_SUPABASE", yaml.safe_dump(job), name)
+        job = jobs["upload_quality"]
+        self.assertEqual(job["needs"], ["resolve_host", "execute"])
+        self.assertIn("inputs.operation == 'quality'", job["if"])
+        steps = {step["name"]: step for step in job["steps"]}
+        upload = steps["Upload the quality report"]
+        # the secrets are gated on quality, set only on the upload step, and that step runs only the upload command
+        self.assertEqual(set(upload["env"]), set(QUALITY_UPLOAD_SECRETS))
+        for var, secret in QUALITY_UPLOAD_SECRETS.items():
+            self.assertEqual(upload["env"][var], f"${{{{ inputs.operation == 'quality' && secrets.{secret} || '' }}}}")
+        self.assertEqual(upload["run"], "python3 central-ci/scripts/ci/quality_report.py upload --report quality-report/report.json")
+        for name, step in steps.items():
+            if step is not upload:
+                self.assertNotIn("AGENT_STATE_SUPABASE", yaml.safe_dump(step), name)
+        # a failed upload fails the stage: no continue-on-error on the job or the step, and no `|| true`
+        self.assertNotIn("continue-on-error", job)
+        self.assertNotIn("continue-on-error", upload)
+        self.assertNotIn("||", upload["run"])
+        # the upload runs after `execute` ended (a later job), and execute hands the report over as an artifact
+        handoff = next(s for s in jobs["execute"]["steps"] if s.get("name") == "Hand the quality report to the upload job")
+        self.assertEqual(handoff["if"], "${{ always() && inputs.operation == 'quality' }}")
+        self.assertEqual(handoff["with"]["name"], steps["Download the quality report"]["with"]["name"])
 
     def test_private_infrastructure_is_granted_as_before_without_agent_state(self):
         repository = workflow("repository.yml")
