@@ -25,14 +25,12 @@ tracked and is part of the config hash.
 `locations[]` (several for a clone group), `fingerprint`). A fingerprint ignores line numbers and numbers in messages,
 so it survives code moving inside a file.
 
-## Report-only and upload
+## Report-only
 
-* Findings never fail the run. A tool that could not run (`error`, e.g. unreadable output or a missing analyzer) or a
-  failed upload exits 1. A partial scan (a file a tool could not parse) is reported as `partial`, not as a failure.
-* With `QUALITY_UPLOAD_URL` (and `QUALITY_UPLOAD_TOKEN`, from the ci-workflows secrets) set, the report is sent as
-  `POST {"project": <key>, "report": <report>}` to the Agent State upload function (agent-state-supabase #744) with
-  up to three attempts; no issue is created. Without the URL it is a local run: the report is only written.
+* Findings never fail the run. A tool that could not run (`error`, e.g. unreadable output or a missing analyzer) exits 1. A partial scan (a file a tool could not parse) is reported as `partial`, not as a failure.
+* The report is only written (`--out/report.json`); there is no upload and no quality-specific secret here. Sending it
+  to Agent State is ci-workflows #1291.
 * Raw XML, JSON and SARIF are the files in `--out`; the workflow stores them in S3 next to the request log.
 
 Tests: `tests/test_quality_report.py` (fixture output of each analyzer: clone group with several locations, rule
-findings, tool error, empty scan, partial scan, upload and exit-code behaviour).
+findings, tool error, empty scan, partial scan, and exit-code behaviour).
