@@ -29,6 +29,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agent_state_rpc import rpc_request  # noqa: E402
+
 SCHEMA_VERSION = 1
 FAMILIES = ("swift", "kotlin")
 # Pinned analyzer versions (the versions the workflow images and the docs name); a different installed
@@ -283,8 +286,8 @@ def git_value(source: Path, *args: str) -> str:
 
 SEVERITY_TO_STATE = {"error": "high", "warning": "medium", "info": "info"}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-UPLOAD_RETRY_CODES = {"ci_mismatch"}  # the CI request is not terminal yet: wait, bounded
-UPLOAD_ATTEMPTS = 6
+UPLOAD_RETRY_CODES = {"ci_mismatch"}  # the CI request is not terminal yet: wait up to ~10 min
+UPLOAD_ATTEMPTS = 30
 UPLOAD_DELAY_SECONDS = 20
 
 
@@ -354,15 +357,11 @@ def upload_report(report_path: Path, environ, opener=urllib.request.urlopen, sle
     if not UUID_RE.match(report.get("requestId", "")):
         raise UploadError("the report has no CI request id (uuid)")
     payload = to_agent_state(report, hashlib.sha256(raw).hexdigest(), report_path.name)
-    body = json.dumps({
-        "p_project_key": report["project"], "p_branch": report["branch"], "p_commit": report["commit"],
-        "p_ci_request_id": report["requestId"], "p_report": payload}).encode()
+    params = {"p_project_key": report["project"], "p_branch": report["branch"], "p_commit": report["commit"],
+              "p_ci_request_id": report["requestId"], "p_report": payload}
     code = "unknown"
     for attempt in range(UPLOAD_ATTEMPTS):
-        request = urllib.request.Request(
-            url.rstrip("/") + "/rest/v1/rpc/upload_quality_report", data=body, method="POST",
-            headers={"apikey": key, "Authorization": "Bearer " + key, "Content-Type": "application/json",
-                     "Content-Profile": "agent_api", "Accept-Profile": "agent_api"})
+        request = rpc_request(url, key, "upload_quality_report", params, bearer=True)
         try:
             with opener(request, timeout=60) as response:
                 answer = json.loads(response.read().decode())

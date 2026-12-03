@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -98,7 +99,10 @@ class Run(unittest.TestCase):
         self.assertTrue(report.exists())
 
     def test_no_quality_secret(self):
-        self.assertNotIn("QUALITY_UPLOAD", Path(q.__file__).read_text())
+        root = Path(q.__file__).resolve().parents[2]
+        for path in (Path(q.__file__), root / ".github/workflows/repository.yml", root / "docs/repository-ci.md",
+                     root / "docs/ci-conventions/quality.md"):
+            self.assertNotIn("QUALITY_UPLOAD", path.read_text(), str(path))
 
 
 class Upload(unittest.TestCase):
@@ -162,10 +166,18 @@ class Upload(unittest.TestCase):
         path = self.report()
         self.assertEqual(q.main(["upload", "--report", str(path)], environ={}), 1)
 
-    def test_findings_never_fail_but_a_failed_upload_does_through_main(self):
-        path = self.report()
-        self.assertEqual(json.loads(path.read_text())["counts"]["total"] > 0, True)
+    def test_run_returns_0_with_findings_and_upload_returns_1_without_access_or_when_refused(self):
+        directory = tempfile.mkdtemp()
+        outcomes = [q.parse_swiftlint_json(SWIFTLINT, "1")]
+        code = q.main(["run", "--family", "swift", "--source", directory, "--out", directory + "/o", "--project", "iptv-apple",
+                       "--request-id", self.RUN, "--commit", "b" * 40, "--branch", "develop"],
+                      environ={}, analyzer=lambda f, s, o: outcomes)
+        path = Path(directory) / "o/report.json"
+        self.assertEqual((code, json.loads(path.read_text())["counts"]["total"] > 0), (0, True))
         self.assertEqual(q.main(["upload", "--report", str(path)], environ={}), 1)
+        refused = self.opener([{"ok": False, "code": "invalid_report"}], [])
+        with mock.patch.object(q.urllib.request, "urlopen", refused):
+            self.assertEqual(q.main(["upload", "--report", str(path)], environ=self.ENV), 1)
 
 
 def urllib_error():

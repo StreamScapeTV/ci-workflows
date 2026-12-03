@@ -31,8 +31,10 @@ so it survives code moving inside a file.
 * `run` writes `--out/report.json`. `upload --report <file>` (ci-workflows #1291) maps it to the Agent State quality report
   contract and calls `agent_api.upload_quality_report` with the Agent State access the CI already has
   (`AGENT_STATE_SUPABASE_URL`, `AGENT_STATE_SUPABASE_SECRET_KEY` in its environment); there is no
-  quality-specific token or secret. A failed upload exits 1 (findings never do). Which job runs it is pending an owner decision (ci-workflows #1291). The import accepts a request only
-  once it is terminal, so a `ci_mismatch` answer is retried a bounded number of times.
+  quality-specific token or secret. A failed upload exits 1 (findings never do). The workflow runs it in the separate
+  `upload_quality` job of `repository.yml`, after the `execute` job (which hands `report.json` over as a GitHub
+  artifact) has ended, because Agent State accepts a report only for a terminal request; a `ci_mismatch` answer is
+  retried for a bounded time (30 tries, 20 s apart). The access is set only on that one upload command, never on the analyzers.
 * Raw XML, JSON and SARIF are the files in `--out`; the workflow stores them in S3 next to the request log.
 
 Tests: `tests/test_quality_report.py` (fixture output of each analyzer: clone group with several locations, rule
