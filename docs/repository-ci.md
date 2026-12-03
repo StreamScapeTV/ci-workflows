@@ -608,7 +608,6 @@ The credentials are the GitHub secrets `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
 `scripts/ci/s3_put.py`, standard library SigV4) is the only writer and accepts only
 these key layouts:
 
-- `logs/<project>/<request_id>/<stage>/<seq>.log` live chunks plus `final.log` per stage (`actions/s3-log-stream`)
 - `logs/<project>/<request_id>/<stage>/<file>` one-object logs of the restored workflows behind ci-xcode and
   ci-gradle (`repository.yml`, `android.yml`, `apple.yml`, `apple-binary.yml`, `apple-swiftpm.yml`, `maven.yml`).
   `<stage>` is the broker operation the entry workflow's `dispatch` job is named after (`lint`, `test`, `build`,
@@ -619,11 +618,10 @@ these key layouts:
 - `screenshots/<project>/<id>/<file>`
 - `releases/<project>/<release version>/<file>` (plain version, no hashes)
 
-`actions/s3-log-stream` (`phase: start` before the stage, `phase: stop` with `if: always()` after it)
-uploads the scrubbed, growing log as zero-padded numbered chunks every few seconds (S3 has no append)
-and one merged `final.log` when the stage ends, so an agent can list the prefix and read the last chunk.
-The scrub covers every `CI_SECRET_*` environment value and the S3 credentials, and holds back the last
-bytes of each round so a secret split across two chunks is never exposed.
+Stage logs are not written to S3: `actions/loki-log-stream` (`phase: start` before the stage, `phase: stop`
+with `if: always()` after it) pushes the scrubbed, growing log to Loki line by line with the labels `project`,
+`request_id`, `stage` and `source=github`, and a failed push fails the job. The scrub covers every `CI_SECRET_*`
+environment value and holds back the last bytes of each round so a secret split across two pushes is never exposed.
 
 When the endpoint is not yet reachable on a GitHub-hosted runner, the action connects
 the reviewed Tailscale capability first. Log text is scrubbed of configured secrets

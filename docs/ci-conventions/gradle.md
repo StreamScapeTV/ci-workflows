@@ -7,7 +7,7 @@ A repository chosen for the Gradle workflow needs **no `.ci` directory** if it p
 2. The standard lifecycle tasks. The workflow runs every requested stage in ONE job and ONE invocation,
    `./gradlew --no-daemon --continue --parallel <tasks>` (for example `assemble check` for lint+test+build;
    `check` contains `test`), so compilation happens once. A `--dry-run` of each stage's own tasks decides
-   which task output and which failure belongs to which stage (the S3 logs are per stage):
+   which task output and which failure belongs to which stage (the logs are per stage):
 
 | Stage (operation) | Command | What the project provides |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ An Android project (a `com.android.*` plugin in the root/`app` build file or the
 Request options: `build_configuration` (`debug`/`release`), `test_selectors` (test stage), `product_target`.
 They reach a transition script as `CI_INPUTS_JSON`. The convention honors only `build_configuration` (Android build stage); the other options are ignored today.
 
-A failed `lint` is a warning (reported, findings in the S3 log) and does not fail a `test` or `build` request; a failed `test` or `build` fails the request; when `lint` itself is the requested operation a failure fails it.
+A failed `lint` is a warning (reported, findings in the log) and does not fail a `test` or `build` request; a failed `test` or `build` fails the request; when `lint` itself is the requested operation a failure fails it.
 With transition scripts (`.ci/*.sh`) the stages run one after the other in the same job, build first, and a failed stage never stops the next one; delete the scripts to get the single shared invocation.
 
 Watchdog (convention path): after 20 minutes without output the runner writes a `jstack` of every JVM into all stage logs; after 90 minutes (job limit 120) it dumps again and kills the Gradle process group, marks the stages failed and still writes each stage's `exit` line and final log (`--stall-minutes`, `--timeout-minutes`). Kills of the runner itself by GitHub cannot be caught.
@@ -59,4 +59,4 @@ repository's. See `per-purpose-ci-workflows.md`, section Native release.
 
 ## Where the output goes
 
-The tool output of every stage is written only to the S3 stage log (`logs/<repo>/<request_id>/<stage>/<seq>.log`, `final.log`) and never to the Actions log of this repository. The Actions step shows only status lines: `== stage <name> started s3=<prefix> ==` and `== stage <name> finished result=ok|failed|skipped exit=N s3=<prefix> ==`. Tool `::error::` lines stay inside the S3 log. A log stream that cannot start or finish fails the job (the log would be lost).
+The tool output of every stage is written only to the stage log in Loki (labels `project`, `request_id`, `stage`) and never to the Actions log of this repository. The Actions step shows only status lines: `== stage <name> started s3=<prefix> ==` and `== stage <name> finished result=ok|failed|skipped exit=N s3=<prefix> ==`. Tool `::error::` lines stay inside the S3 log. A log stream that cannot start or finish fails the job (the log would be lost).

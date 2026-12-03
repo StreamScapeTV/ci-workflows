@@ -50,7 +50,7 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
 3. **Entry workflows**: `ci-node.yml`, `ci-python.yml` (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
    `central-ci-dispatch.yml` instead, see Status): job `plan`
    (validate), then ONE job named after the ecosystem (`gradle`, `xcode`, `node`, `python`; GitHub shows `<ecosystem> / stages`) that runs every requested stage; every ecosystem adds a `release` job after it (operation `release` only). There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/full/ui-test/release.
-   Concurrency: none at workflow level (ci-workflows #1231). The agent runner decides what runs per project and branch and cancels by request id, and no workflow cancels another request (the central-ci-dispatch.yml validation lane is per request); a GitHub concurrency group would keep only one pending run, so a second queued request on the same branch would cancel the first before any job starts. All ecosystems: all requested stages run in ONE job (`<ecosystem> / stages`): Gradle in one Gradle invocation (compilation, daemon and build cache shared), Xcode with `build-for-testing` once, `test-without-building` and SwiftLint alongside on one macOS runner, Node and Python with one install and then parallel processes (Node starts lint after the build when both are requested); each stage has its own S3 log stream and the job carries the stage states as static steps (`stage <op> requested`, `stage <op> passed|failed`, plus `skipped` for Xcode, Node and Python) that ci-broker reads. A failed lint is a warning and never fails a build/test request; it fails the request only when lint is the requested top operation.
+   Concurrency: none at workflow level (ci-workflows #1231). The agent runner decides what runs per project and branch and cancels by request id, and no workflow cancels another request (the central-ci-dispatch.yml validation lane is per request); a GitHub concurrency group would keep only one pending run, so a second queued request on the same branch would cancel the first before any job starts. All ecosystems: all requested stages run in ONE job (`<ecosystem> / stages`): Gradle in one Gradle invocation (compilation, daemon and build cache shared), Xcode with `build-for-testing` once, `test-without-building` and SwiftLint alongside on one macOS runner, Node and Python with one install and then parallel processes (Node starts lint after the build when both are requested); each stage has its own Loki log stream and the job carries the stage states as static steps (`stage <op> requested`, `stage <op> passed|failed`, plus `skipped` for Xcode, Node and Python) that ci-broker reads. A failed lint is a warning and never fails a build/test request; it fails the request only when lint is the requested top operation.
    There is **no global macOS or device cap**.
 
 ## Execution class (macOS runner), Central only
@@ -149,19 +149,16 @@ Transition: a tracked executable `.ci/<stage>.sh` is used instead of the convent
 project conforms (iptv-android, iptv-apple), then deleted. The workflows fail with a message that
 names what the project must provide.
 
-## Logs (S3, numbered chunks)
+## Logs (Loki)
 
 `ci_run_stage.py` appends the scrubbed output of a stage to one growing file. The shared
-`actions/s3-log-stream` action (PR 1213, referenced at `@main`; **this PR needs 1213 merged first**) is
-started before the stage and stopped with `if: always()` after it: it uploads the file every 5 s as
-`logs/<project>/<request_id>/<stage>/<seq>.log` (`<project>` = repository name) and writes the merged
-`final.log` per stage; the run's prefix is `logs/<project>/<request_id>/`. The S3 key
-(`S3_GITHUB_TRANSPORT_ACCESS_KEY` / `S3_GITHUB_TRANSPORT_SECRET_KEY`) lives only in the short start
-step that presigns the PUT URLs of this request's own log objects (6 h expiry); the background
-uploader and the product code in the same job never see a bucket key (a leaked URL can only overwrite
-this request's log objects). The stage runner redacts every `CI_SECRET_*` value before it writes
-the log. No new S3 key is needed. A cancelled run still flushes: the stop step runs with
-`if: always()`, writes the partial `final.log`. A log that cannot reach S3 fails the job (logs live only in S3, never in the Actions log).
+`actions/loki-log-stream` action is started before the stage and stopped with `if: always()` after it:
+it pushes the file line by line every 2 s to Loki on the private network (`loki_url`, default
+`http://loki`) with the labels `project` (repository name), `request_id`, `stage` and `source=github`,
+so the lines are visible in Grafana while the job runs. No log object is written to S3 and Loki takes no
+credential. The stage runner redacts every `CI_SECRET_*` value before it writes the log. A cancelled run
+still flushes: the stop step runs with `if: always()`. A failed push, or a Loki that is not reachable, fails
+the job with a `Loki log push failed` message (logs never go to the Actions log).
 
 ## DECISION FOR THE OWNER: capabilities fixed per workflow
 
@@ -238,7 +235,7 @@ old executor.
 `python3 -m unittest tests.test_ci_per_purpose_workflows` (input validation, stage resolution for
 Gradle and Xcode conventions and transition scripts, cache keys/fallbacks/integration-branch rule/
 guard, scrub, auth files, an end-to-end run of the stage runner proving the secret never reaches the
-product process or the log and the exit code is kept; S3 log stream start/stop placement; workflow shape: inputs, `run-name`, lanes, SHA pinning, secret scoping, no Agent State).
+product process or the log and the exit code is kept; Loki log stream start/stop placement; workflow shape: inputs, `run-name`, lanes, SHA pinning, secret scoping, no Agent State).
 `actionlint` is not installed on the authoring Mac and was not run. No workflow was dispatched.
 
 ## What the owner must provide
@@ -247,8 +244,8 @@ No new secret is invented by these workflows; they use names that already exist 
 
 | Item | Needed by | Note |
 | --- | --- | --- |
-| `S3_GITHUB_TRANSPORT_ACCESS_KEY` / `S3_GITHUB_TRANSPORT_SECRET_KEY` | every stage workflow (live logs) | Present only in the short presign step of `actions/s3-log-stream`; the key can be prefix-scoped to `logs/*` (put-only) because uploads use presigned URLs. A prefix-scoped key is recommended, not required. |
-| `S3_ENDPOINT` / `S3_BUCKET` | every stage workflow (live logs), legacy uploads | GitHub Actions secrets, mapped explicitly; also scrubbed from logs. A repository variable of the same name is only a fallback. |
+| `S3_GITHUB_TRANSPORT_ACCESS_KEY` / `S3_GITHUB_TRANSPORT_SECRET_KEY` | artifact uploads | No longer used for logs (they go to Loki, `actions/loki-log-stream`); only artifact uploads use it. |
+| `S3_ENDPOINT` / `S3_BUCKET` | artifact uploads, legacy uploads | GitHub Actions secrets, mapped explicitly; also scrubbed from logs. A repository variable of the same name is only a fallback. |
 | `SOURCE_APP_ID` / `SOURCE_APP_PRIVATE_KEY` | every workflow | Token is scoped to the one source repository. |
 | `TS_OAUTH_CLIENT_ID` / `TS_OAUTH_SECRET` | every workflow | Private network for the registry and S3 endpoint. |
 | `FORGEJO_REGISTRY_USERNAME` / `FORGEJO_REGISTRY_TOKEN` | node and python `release` operation only | Registry write; exists only in the publish step (`ci-oci-release-stage.yml`). Optional `DOCKERHUB_USERNAME` / `DOCKERHUB_READ_TOKEN` for authenticated base image pulls. |
@@ -297,7 +294,7 @@ The release-stage workflows described here stay until AS#1227 removes them.
 `ci-xcode.yml` and `ci-gradle.yml` accept operation `release` as well: lint, test and build run in the
 `<ecosystem> / stages` job as for `build`, then (only when that job succeeded; a failed lint never gates it) the
 `release` job (`release / release`, stage `release`) runs the repository's tracked executable `.ci/release.sh`
-(there is no release convention) through `ci_run_stage.py`, with its own S3 log stream
+(there is no release convention) through `ci_run_stage.py`, with its own Loki log stream
 `logs/<project>/<request_id>/release/`. A tag (`is_tag=true`) is required; a branch is refused in `plan`.
 
 - `CI_OPERATION=release`, `CI_HOST_OS` `macos` (Xcode, the Central execution class: `macos-latest`, or the

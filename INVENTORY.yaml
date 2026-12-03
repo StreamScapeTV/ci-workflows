@@ -34,7 +34,7 @@ actions:
   private_git: actions/private-git/action.yml
   setup_tailscale: actions/setup-tailscale/action.yml
   s3_upload: actions/s3-upload/action.yml
-  s3_log_stream: actions/s3-log-stream/action.yml
+  loki_log_stream: actions/loki-log-stream/action.yml
   dockerhub_read: actions/dockerhub-read/action.yml
 scripts:
   hosted_macos_dns: actions/private-git/macos_dns.py
@@ -53,6 +53,7 @@ scripts:
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   s3_put: scripts/ci/s3_put.py
+  loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
   github_issue_dependency_projection: scripts/ci/github_issue_dependency_projection.py
   repository_test_fixtures: scripts/ci/repository_test_fixtures.py

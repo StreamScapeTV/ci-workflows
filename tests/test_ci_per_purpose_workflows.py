@@ -371,7 +371,7 @@ class SecretAndLogTests(unittest.TestCase):
             self.assertIn("child sees: none", text)
             self.assertIn('inputs={"inputs":{"build_configuration":"debug"},"schemaVersion":1}', text)
             self.assertIn("exit 3", text)
-            # The Actions log gets status lines only; every tool line stays in the S3 log file.
+            # The Actions log gets status lines only; every tool line stays in the log file.
             self.assertNotIn("child sees", completed.stdout)
             self.assertNotIn("op=build", completed.stdout)
             self.assertEqual(completed.stdout.splitlines(),
@@ -510,10 +510,7 @@ class WorkflowShapeTests(unittest.TestCase):
                 if value is None:
                     continue
                 if value.startswith("./central-ci/"):
-                    # actions/s3-log-stream arrives with the S3 transport change (PR 1213); until it is merged it is the one
-                    # reference allowed to be absent
-                    if value != "./central-ci/actions/s3-log-stream":
-                        self.assertTrue((ROOT / value[len("./central-ci/"):] / "action.yml").is_file(), value)
+                    self.assertTrue((ROOT / value[len("./central-ci/"):] / "action.yml").is_file(), value)
                 else:
                     self.assertRegex(value, SHA_PIN, f"{path.name}: {value}")
 
@@ -586,7 +583,7 @@ class WorkflowShapeTests(unittest.TestCase):
             for key in run["env"]:
                 if key.startswith("CI_RELEASE_SECRET_"):
                     self.assertTrue(key[len("CI_RELEASE_SECRET_"):].startswith(("CI_APPLE_", "CI_APP_STORE_CONNECT_", "CI_ANDROID_PLAY_")), key)
-            streams = [s for s in steps if s.get("uses", "") == "./central-ci/actions/s3-log-stream"]
+            streams = [s for s in steps if s.get("uses", "") == "./central-ci/actions/loki-log-stream"]
             self.assertEqual([(s["with"]["phase"], s["with"]["stage"]) for s in streams], [("start", "release"), ("stop", "release")])
             self.assertIn("always()", streams[1]["if"])
             self.assertFalse([s for s in steps if s.get("with", {}).get("phase") == "save"], "a release never saves a cache")
@@ -615,7 +612,7 @@ class WorkflowShapeTests(unittest.TestCase):
             passed = steps[names.index(f"stage {op} passed")]
             self.assertIn(f"steps.run.outputs.{op} == 'passed'", passed["if"])
             self.assertIn("always()", passed["if"])
-        streams = [s for s in steps if s.get("uses", "") == "./central-ci/actions/s3-log-stream"]
+        streams = [s for s in steps if s.get("uses", "") == "./central-ci/actions/loki-log-stream"]
         self.assertEqual([(s["with"]["phase"], s["with"]["stage"]) for s in streams],
                          [("start", "lint"), ("start", "test"), ("start", "build"), ("stop", "lint"), ("stop", "test"), ("stop", "build")])
         run = names.index("Run the requested stages")
@@ -635,7 +632,7 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertEqual(save["with"]["complete"], "${{ steps.run.outcome == 'success' && steps.run.outputs.request_ok == 'true' }}")
             restore_step = next(step for step in steps if step.get("name", "").startswith("Restore "))
             self.assertNotIn("complete", restore_step["with"])
-            self.assertLess(steps.index(save), names.index("Stop live log stream and write the merged log (lint)"))
+            self.assertLess(steps.index(save), names.index("Stop live log stream and flush the rest (lint)"))
         else:
             self.assertFalse([n for n in names if n.startswith(("Save ", "Restore "))], "python and node have no cache")
         self.assertNotIn("inputs.", "\n".join(steps[run]["run"].splitlines()), "no workflow input is interpolated into shell")
@@ -674,10 +671,11 @@ class WorkflowShapeTests(unittest.TestCase):
 
     def test_s3_actions_probe_with_the_endpoint_and_never_connect_tailscale_twice(self):
         # Run 44821576370: the probe had no S3_ENDPOINT, said unreachable, and a second Tailscale install failed (OP 7160).
-        for name in ("s3-log-stream", "s3-upload"):
+        for name, env_name, source in (("loki-log-stream", "LOKI_URL", "${{ inputs.loki_url }}"),
+                                       ("s3-upload", "S3_ENDPOINT", "${{ inputs.s3_endpoint }}")):
             steps = yaml.safe_load((ROOT / "actions" / name / "action.yml").read_text())["runs"]["steps"]
             probe = next(step for step in steps if step.get("id") == "probe")
-            self.assertEqual(probe["env"]["S3_ENDPOINT"], "${{ inputs.s3_endpoint }}", name)
+            self.assertEqual(probe["env"][env_name], source, name)
             self.assertIn("tailscale status", probe["run"], name)
             connect = next(step for step in steps if "private-git" in step.get("uses", ""))
             self.assertIn("steps.probe.outputs.joined != 'true'", connect["if"], name)
@@ -751,11 +749,11 @@ class WorkflowShapeTests(unittest.TestCase):
             save = next(step for step in steps if step.get("name", "").startswith("Save "))
             # one job: the single save is the last stage's, into the last stage's log
             self.assertEqual(save["with"]["log_path"], "${{ runner.temp }}/ci-work/stage-${{ inputs.last_stage }}.log")
-            first_stop = "Stop live log stream and write the merged log (lint)"
+            first_stop = "Stop live log stream and flush the rest (lint)"
             self.assertEqual(save["with"]["slot"], "${{ inputs.last_stage }}")
             restore = next(step for step in steps if step.get("name", "").startswith("Restore "))
             self.assertEqual(restore["with"]["slot"], "${{ inputs.last_stage }}")
-            # the save line must reach the S3 log: the save runs before the stream stops
+            # the save line must reach the Loki log: the save runs before the stream stops
             self.assertLess(steps.index(save), names.index(first_stop))
         action = (ROOT / "actions/ci-cache/action.yml").read_text()
         self.assertIn("-cache-restore: seconds=", action)
