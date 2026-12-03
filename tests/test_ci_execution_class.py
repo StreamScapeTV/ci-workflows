@@ -342,7 +342,7 @@ class PrivateNetworkStateTests(unittest.TestCase):
         for step in steps:
             if step is not probe[0]:
                 self.assertIn("runner.environment == 'github-hosted'", step.get("if", ""), step.get("name"))
-        for name in ("s3-log-stream", "s3-upload"):
+        for name in ("loki-log-stream", "s3-upload"):
             connects = [s for s in yaml.safe_load((ROOT / "actions" / name / "action.yml").read_text())["runs"]["steps"]
                         if "private-git" in s.get("uses", "")]
             self.assertTrue(connects, name)

@@ -1,0 +1,121 @@
+name: Stream a stage log to Loki
+
+description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background pusher that sends the scrubbed, growing log line by line with the labels project, request_id, stage and source=github every few seconds, so the lines are visible in Grafana while the job runs; phase stop flushes the rest and ends it (run stop with if: always()). A failed push fails the job with a message naming Loki."
+
+inputs:
+  loki_url:
+    description: Base URL of Loki on the private network (the gateway published on the tailnet)
+    required: false
+    default: "http://loki"
+  phase:
+    description: start or stop
+    required: true
+  repository:
+    description: Full GitHub repository name (owner/name); only the name becomes the project label
+    required: true
+  request_id:
+    description: Request id of the run (label request_id)
+    required: true
+  stage:
+    description: Stage name, one bounded segment (for example lint, build, test, package, publish)
+    required: true
+  log_path:
+    description: Local log file that grows while the stage runs (start only)
+    required: false
+    default: ""
+  ts_oauth_client_id:
+    description: TS_OAUTH_CLIENT_ID, used only when Loki is not reachable and this runner has not joined the private network yet (never a second connection)
+    required: false
+    default: ""
+  ts_oauth_secret:
+    description: TS_OAUTH_SECRET, used only when Loki is not reachable and this runner has not joined the private network yet (never a second connection)
+    required: false
+    default: ""
+  interval_seconds:
+    description: Seconds between pushes
+    required: false
+    default: "2"
+
+runs:
+  using: composite
+  steps:
+    - id: probe
+      if: ${{ inputs.phase == 'start' }}
+      shell: bash
+      env:
+        LOKI_URL: ${{ inputs.loki_url }}
+      run: |
+        set -Eeuo pipefail
+        printf 'reachable=%s\n' "$(python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" probe --loki-url "${LOKI_URL}")" >> "${GITHUB_OUTPUT}"
+        if command -v tailscale >/dev/null 2>&1 && tailscale status >/dev/null 2>&1; then joined=true; else joined=false; fi
+        printf 'joined=%s\n' "${joined}" >> "${GITHUB_OUTPUT}"
+
+    - name: Connect private network for Loki
+      if: ${{ inputs.phase == 'start' && steps.probe.outputs.reachable != 'true' && steps.probe.outputs.joined != 'true' && runner.environment == 'github-hosted' }}
+      uses: StreamScapeTV/ci-workflows/actions/private-git@main
+      env:
+        TS_OAUTH_CLIENT_ID: ${{ inputs.ts_oauth_client_id }}
+        TS_OAUTH_SECRET: ${{ inputs.ts_oauth_secret }}
+
+    - name: Require Loki to be reachable
+      if: ${{ inputs.phase == 'start' }}
+      shell: bash
+      env:
+        LOKI_URL: ${{ inputs.loki_url }}
+      run: python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" check --loki-url "${LOKI_URL}"
+
+    - name: Start or stop the background pusher (no credential in its environment)
+      shell: bash
+      env:
+        STREAM_PHASE: ${{ inputs.phase }}
+        STREAM_LOKI_URL: ${{ inputs.loki_url }}
+        STREAM_REPOSITORY: ${{ inputs.repository }}
+        STREAM_REQUEST_ID: ${{ inputs.request_id }}
+        STREAM_STAGE: ${{ inputs.stage }}
+        STREAM_LOG_PATH: ${{ inputs.log_path }}
+        STREAM_INTERVAL: ${{ inputs.interval_seconds }}
+      run: |
+        set -Eeuo pipefail
+        [[ "${STREAM_STAGE}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$ ]] || { echo "stage must be one bounded segment" >&2; exit 2; }
+        state="${RUNNER_TEMP}/loki-log-stream-${STREAM_STAGE}"
+        case "${STREAM_PHASE}" in
+          start)
+            test -n "${STREAM_LOG_PATH}" || { echo "log_path is required for start" >&2; exit 2; }
+            rm -f -- "${state}.stop" "${state}.pid" "${state}.exit"
+            # The pusher outlives this step, so a later step cannot `wait` for it (exit 127):
+            # record its real exit status in a file instead.
+            ( python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" stream \
+                --loki-url "${STREAM_LOKI_URL}" \
+                --repository "${STREAM_REPOSITORY}" --request-id "${STREAM_REQUEST_ID}" --stage "${STREAM_STAGE}" \
+                --log-path "${STREAM_LOG_PATH}" --stop-file "${state}.stop" --interval "${STREAM_INTERVAL}"; echo "$?" > "${state}.exit" ) \
+              >"${state}.out" 2>&1 &
+            printf '%s\n' "$!" > "${state}.pid"
+            ;;
+          stop)
+            if test ! -f "${state}.pid"; then
+              echo "no log stream was started for stage ${STREAM_STAGE}" >&2
+              exit 0
+            fi
+            pid="$(cat "${state}.pid")"
+            : > "${state}.stop"
+            status=0
+            # the final push is bounded (3 attempts x 15 s), so 90 s here is deterministic
+            for _ in $(seq 1 180); do
+              kill -0 "${pid}" 2>/dev/null || break
+              sleep 0.5
+            done
+            if kill -0 "${pid}" 2>/dev/null; then
+              pkill -TERM -P "${pid}" 2>/dev/null || true
+              kill -TERM "${pid}" 2>/dev/null || true
+              echo "::error::Loki log push for ${STREAM_STAGE} did not finish within 90 seconds" >&2
+              status=1
+            else
+              status="$(cat "${state}.exit" 2>/dev/null || echo 1)"
+            fi
+            cat "${state}.out" >&2 || true
+            [[ "${status}" == 0 ]] || echo "::error::Loki log push failed for stage ${STREAM_STAGE}; the job log in Grafana may be incomplete" >&2
+            rm -f -- "${state}.pid" "${state}.stop" "${state}.out" "${state}.exit"
+            exit "${status}"
+            ;;
+          *) echo "phase must be start or stop" >&2; exit 2 ;;
+        esac

@@ -18,7 +18,7 @@ Names, tags and registry paths equal the previous release path, so deployments n
 The registry write credential is read from ``CI_REGISTRY_USERNAME`` / ``CI_REGISTRY_TOKEN`` only in
 ``publish`` and is passed to ``docker login`` / ``helm registry login`` on stdin. Product code (the
 image build) never receives it. Every line is scrubbed of ``CI_SECRET_*`` values before it reaches
-the log, which the S3 log stream uploads while the stage runs.
+the log, which the Loki log stream pushes while the stage runs.
 """
 from __future__ import annotations
 

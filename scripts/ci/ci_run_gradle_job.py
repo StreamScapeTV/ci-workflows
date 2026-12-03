@@ -3,7 +3,7 @@
 
 Compilation, the daemon and the build cache are shared: the requested stages become one command
 (``assemble`` / ``test`` / ``check``) run with ``--continue --parallel``. The output is split into one
-scrubbed log file per stage (``<log-dir>/stage-<stage>.log``), which the S3 log streams upload; the
+scrubbed log file per stage (``<log-dir>/stage-<stage>.log``), which the Loki log streams push; the
 Actions log gets status lines only (see ci_run_stage.py).
 
 Which stage a task belongs to is decided by a Gradle ``--dry-run`` of each stage's own task list: a task

@@ -1,5 +1,5 @@
 # All requested stages (lint, test, build) of the Python ecosystem in ONE job: dependencies are installed
-# once, then the stage commands run as parallel processes (scripts/ci/ci_run_job.py), each with its own S3 log
+# once, then the stage commands run as parallel processes (scripts/ci/ci_run_job.py), each with its own Loki log
 # stream. The job carries the stage states as static step names the broker reads (stage <op> requested /
 # passed / failed / skipped). A lint failure is a warning unless lint is the requested top operation.
 # Credentials are fixed for this purpose and passed explicitly (never inherited wholesale).
@@ -139,51 +139,39 @@ jobs:
             chmod 600 "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
           done
 
-      - name: Start live log stream to S3 (lint)
+      - name: Start live log stream to Loki (lint)
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: start
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: lint
           log_path: ${{ runner.temp }}/ci-work/stage-lint.log
-          s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          s3_endpoint: ${{ secrets.S3_ENDPOINT }}
-          s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
-      - name: Start live log stream to S3 (test)
+      - name: Start live log stream to Loki (test)
         if: ${{ contains(fromJSON(inputs.stages), 'test') }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: start
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: test
           log_path: ${{ runner.temp }}/ci-work/stage-test.log
-          s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          s3_endpoint: ${{ secrets.S3_ENDPOINT }}
-          s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
-      - name: Start live log stream to S3 (build)
+      - name: Start live log stream to Loki (build)
         if: ${{ contains(fromJSON(inputs.stages), 'build') }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: start
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: build
           log_path: ${{ runner.temp }}/ci-work/stage-build.log
-          s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          s3_endpoint: ${{ secrets.S3_ENDPOINT }}
-          s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
@@ -218,27 +206,27 @@ jobs:
             --home "${AUTH_HOME}" \
             --git-config "${GIT_CONFIG_PATH}"
 
-      - name: Stop live log stream and write the merged log (lint)
+      - name: Stop live log stream and flush the rest (lint)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: stop
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: lint
 
-      - name: Stop live log stream and write the merged log (test)
+      - name: Stop live log stream and flush the rest (test)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'test') }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: stop
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: test
 
-      - name: Stop live log stream and write the merged log (build)
+      - name: Stop live log stream and flush the rest (build)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'build') }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: stop
           repository: ${{ inputs.repository }}
@@ -286,7 +274,7 @@ jobs:
         if: ${{ always() && steps.run.outputs.request_ok != 'true' }}
         shell: bash
         run: |
-          echo "request failed: see the stage logs in S3" >&2
+          echo "request failed: see the stage logs in Grafana (Loki)" >&2
           exit 1
 
       - name: Remove credentials, source and private logs

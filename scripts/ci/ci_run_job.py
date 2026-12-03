@@ -3,7 +3,7 @@
 
 The dependencies are installed ONCE (npm ci / the Python venv with its dependencies and tools); then the
 stage commands run as parallel processes, each writing its own scrubbed log file
-(``<log-dir>/stage-<stage>.log``) that the S3 log streams upload. The Actions log gets status lines only.
+(``<log-dir>/stage-<stage>.log``) that the Loki log streams push. The Actions log gets status lines only.
 
 * A stage without a convention is ``skipped`` (never a failure).
 * A failed install fails every stage that needed it. Its output goes to the logs of those stages.
