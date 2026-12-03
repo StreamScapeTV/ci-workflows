@@ -22,11 +22,10 @@ The connected StreamScapeTV agent/CI infrastructure has additional review, branc
 
 ## Local development and tests
 
-Install Python 3 and PyYAML, then run only the modules relevant to your edit:
+Install the Python in `.python-version`; `scripts/ci/run_tests.py` builds a venv from `requirements-test.txt` (PyYAML), then run only the modules relevant to your edit:
 
 ```bash
-python3 -m pip install PyYAML
-python3 -m unittest tests.test_repository_workflow tests.test_repository_execution_plan
+python3 scripts/ci/run_tests.py tests.test_repository_workflow tests.test_repository_execution_plan
 ```
 
 If you change workflow YAML, parse it and the custom action YAML before submitting:

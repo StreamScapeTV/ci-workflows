@@ -1,0 +1,2 @@
+# Test dependencies of the source suite (python3 -m unittest discover -s tests -t .).
+PyYAML==6.0.2

@@ -53,11 +53,10 @@ The authoritative **path inventory** is [`INVENTORY.yaml`](INVENTORY.yaml). We i
 
 ## Developing and contributing
 
-You can inspect workflows and run focused checks without connecting to private StreamScapeTV services. For example, with Python 3 and PyYAML installed:
+You can inspect workflows and run focused checks without connecting to private StreamScapeTV services. For example, with the Python in `.python-version` (the script installs `requirements-test.txt` into its own venv):
 
 ```bash
-python3 -m pip install PyYAML
-python3 -m unittest tests.test_repository_workflow tests.test_repository_execution_plan
+python3 scripts/ci/run_tests.py tests.test_repository_workflow tests.test_repository_execution_plan
 ```
 
 GitHub's [CI workflows self-check](.github/workflows/self-check.yml) runs the broader source and contract suite. A passing source check does **not** prove a real device, registry publication, private-network path, or deployed application.

@@ -53,6 +53,7 @@ scripts:
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   s3_put: scripts/ci/s3_put.py
+  run_tests: scripts/ci/run_tests.py
   github_issue_dependency_projection: scripts/ci/github_issue_dependency_projection.py
   repository_test_fixtures: scripts/ci/repository_test_fixtures.py
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py

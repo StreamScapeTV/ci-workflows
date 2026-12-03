@@ -15,10 +15,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
       - name: Parse workflow and action YAML
         shell: bash
         run: |
-          python3 -m pip install --quiet PyYAML
+          python3 -m pip install --quiet -r requirements-test.txt
           python3 - <<'PY'
           from pathlib import Path
           import yaml
