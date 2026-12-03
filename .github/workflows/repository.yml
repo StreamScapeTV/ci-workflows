@@ -1369,6 +1369,8 @@ jobs:
           CI_SECRET_FIXTURE_XTREAM_USERNAME: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' && secrets.XTREAM_USERNAME || '' }}
           CI_SECRET_FIXTURE_XTREAM_PASSWORD: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' && secrets.XTREAM_PASSWORD || '' }}
           CI_SECRET_REGISTRY_WRITE_TOKEN: ${{ secrets.REGISTRY_WRITE_TOKEN }}
+          CI_SECRET_AGENT_STATE_URL: ${{ inputs.operation == 'quality' && secrets.AGENT_STATE_SUPABASE_URL || '' }}
+          CI_SECRET_AGENT_STATE_KEY: ${{ inputs.operation == 'quality' && secrets.AGENT_STATE_SUPABASE_SECRET_KEY || '' }}
           QUALITY_SOURCE_REF: ${{ inputs.ref }}
           QUALITY_REQUEST_ID: ${{ inputs.request_id }}
           CI_SECRET_BACKUP_S3_ENDPOINT: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_ENDPOINT || '' }}
@@ -1395,6 +1397,8 @@ jobs:
           backup_s3_region="${CI_SECRET_BACKUP_S3_REGION:-}"
           backup_s3_access_key_id="${CI_SECRET_BACKUP_S3_ACCESS_KEY_ID:-}"
           backup_s3_secret_access_key="${CI_SECRET_BACKUP_S3_SECRET_ACCESS_KEY:-}"
+          agent_state_url="${CI_SECRET_AGENT_STATE_URL:-}"
+          agent_state_key="${CI_SECRET_AGENT_STATE_KEY:-}"
           if test "${BACKUP_S3_READ_ENABLED}" = true; then
             test "${OPERATION}" = release || { echo "backup S3 read capability is bounded to repository release" >&2; exit 2; }
             test -n "${backup_s3_endpoint}" && test -n "${backup_s3_bucket}" \
@@ -1572,6 +1576,8 @@ jobs:
             CI_SECRET_BACKUP_S3_REGION \
             CI_SECRET_BACKUP_S3_ACCESS_KEY_ID \
             CI_SECRET_BACKUP_S3_SECRET_ACCESS_KEY \
+            CI_SECRET_AGENT_STATE_URL \
+            CI_SECRET_AGENT_STATE_KEY \
             CI_SECRET_APPLE_TEAM_ID \
             CI_SECRET_APP_STORE_CONNECT_KEY_ID \
             CI_SECRET_APP_STORE_CONNECT_ISSUER_ID \
@@ -1616,6 +1622,14 @@ jobs:
                       --repository "${SOURCE_REPOSITORY}" \
                       --request-id "${QUALITY_REQUEST_ID}" \
                       --branch "${QUALITY_SOURCE_REF}"
+                  analysis_status=$?
+                  # ci-workflows #1291 (owner, 3 Dec 2026): the CI uploads the report straight to Agent State with
+                  # the access it already has (no quality token). The credential reaches only this command, never
+                  # the analyzers. A failed upload fails the run; findings do not.
+                  AGENT_STATE_SUPABASE_URL="${agent_state_url}" AGENT_STATE_SUPABASE_SECRET_KEY="${agent_state_key}" \
+                    python3 ../central-ci/scripts/ci/quality_report.py upload --report "${CI_ARTIFACT_DIR}/quality/report.json"
+                  upload_status=$?
+                  test "${analysis_status}" -eq 0 && test "${upload_status}" -eq 0
                 else
                   false
                 fi
@@ -1647,7 +1661,7 @@ jobs:
           status="${pipeline_status[0]}"
           capture_status="${pipeline_status[1]}"
           set -e
-          unset backup_s3_endpoint backup_s3_bucket backup_s3_region backup_s3_access_key_id backup_s3_secret_access_key
+          unset agent_state_url agent_state_key backup_s3_endpoint backup_s3_bucket backup_s3_region backup_s3_access_key_id backup_s3_secret_access_key
           stop_runtime_probe
           if test -n "${runtime_probe_path}" && test -s "${runtime_probe_path}"; then
             if ! python3 central-ci/scripts/ci/repository_runtime_probe.py summary \

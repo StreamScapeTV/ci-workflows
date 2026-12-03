@@ -148,6 +148,10 @@ class HandOffWiringTests(unittest.TestCase):
     def test_restored_workflows_keep_no_agent_state_call(self):
         for name in RESTORED:
             text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            if name == "repository.yml":
+                # ci-workflows #1291 (owner, 3 Dec 2026): the one Agent State call is the quality report upload.
+                text = text.replace("secrets.AGENT_STATE_SUPABASE_URL", "").replace("secrets.AGENT_STATE_SUPABASE_SECRET_KEY", "")
+                text = text.replace("AGENT_STATE_SUPABASE_URL=", "").replace("AGENT_STATE_SUPABASE_SECRET_KEY=", "")
             for forbidden in ("actions/agent-state", "claim_ci_run", "get_project_state", "transition_ci_run",
                               "resolve_repository_ci_host_class", "AGENT_STATE_SUPABASE", "inputs.ci_run_id",
                               "trusted_capability_ci_run_id", "GOOGLE_DRIVE"):
