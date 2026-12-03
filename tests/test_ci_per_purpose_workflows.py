@@ -37,9 +37,7 @@ ECOSYSTEMS = ("gradle", "xcode", "python", "node")
 # ci-gradle and ci-xcode hand every request to the restored pre-20 Nov workflows (central-ci-dispatch.yml, AS#1225);
 # their stage workflows are gone (AS#1227); only their release-stage workflows remain until a tag release is proven.
 HANDED_OFF = ("gradle", "xcode")
-STAGED = ("python", "node")  # the ecosystems that still have a stage workflow
-ONE_JOB = ("python", "node")  # every ecosystem runs all its stages in one job (ci_run_job.py)
-CACHED = ()  # python and node have no cache by owner decision; gradle/xcode caching lives in the restored workflows
+ONE_JOB = ("python", "node")  # the ecosystems with a stage workflow: one job runs all their stages (ci_run_job.py)
 NATIVE_RELEASE = ("gradle", "xcode")  # their release stage runs the repository's .ci/release.sh (AS ci-workflows#1220)
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}( #.*)?$")
 
@@ -467,7 +465,7 @@ class WorkflowShapeTests(unittest.TestCase):
         return yaml.safe_load((ROOT / f".github/workflows/ci-{name}.yml").read_text())
 
     def all_paths(self):
-        return [*[ROOT / f".github/workflows/ci-{n}{s}.yml" for n in ECOSYSTEMS for s in ("",) + (("-stage",) if n in STAGED else ())],
+        return [*[ROOT / f".github/workflows/ci-{n}{s}.yml" for n in ECOSYSTEMS for s in ("",) + (("-stage",) if n in ONE_JOB else ())],
                 *[ROOT / f".github/workflows/ci-{n}-release-stage.yml" for n in NATIVE_RELEASE],
                 *(ROOT / "actions").glob("ci-*/action.yml"), ROOT / "actions/setup-tailscale/action.yml"]
 
@@ -487,7 +485,7 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertEqual(list(document["jobs"]), expected)
 
     def test_no_automatic_triggers(self):
-        for name in STAGED:
+        for name in ONE_JOB:
             entry = yaml.safe_load((ROOT / f".github/workflows/ci-{name}.yml").read_text())
             stage = yaml.safe_load((ROOT / f".github/workflows/ci-{name}-stage.yml").read_text())
             self.assertEqual(set(entry.get("on") or entry[True]), {"workflow_dispatch"})
@@ -523,7 +521,7 @@ class WorkflowShapeTests(unittest.TestCase):
                      "PROTECTED_DEPLOYED", "CLUSTER_INSPECTOR"]
         for name in ECOSYSTEMS:
             for suffix in ("", "-stage"):
-                if name in HANDED_OFF and suffix == "-stage" or suffix == "" and name in HANDED_OFF:
+                if name in HANDED_OFF:
                     continue
                 text = (ROOT / f".github/workflows/ci-{name}{suffix}.yml").read_text()
                 if suffix == "":  # the release job (and only it) carries the publication secrets
@@ -618,16 +616,7 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("steps.run.outputs.request_ok != 'true'", decide["if"])
         self.assertIn("always()", decide["if"])
         self.assertNotIn("continue-on-error", steps[run])
-        if name in CACHED:
-            save = next(s for s in steps if s.get("name", "").startswith("Save "))
-            # the save runs after failure, cancellation and timeout; only a fully ok request uses the exact key
-            self.assertEqual(save["if"], "${{ always() && steps.setup.outcome == 'success' && steps.run.outcome != 'skipped' }}")
-            self.assertEqual(save["with"]["complete"], "${{ steps.run.outcome == 'success' && steps.run.outputs.request_ok == 'true' }}")
-            restore_step = next(step for step in steps if step.get("name", "").startswith("Restore "))
-            self.assertNotIn("complete", restore_step["with"])
-            self.assertLess(steps.index(save), names.index("Stop live log stream and write the merged log (lint)"))
-        else:
-            self.assertFalse([n for n in names if n.startswith(("Save ", "Restore "))], "python and node have no cache")
+        self.assertFalse([n for n in names if n.startswith(("Save ", "Restore "))], "python and node have no cache")
         self.assertNotIn("inputs.", "\n".join(steps[run]["run"].splitlines()), "no workflow input is interpolated into shell")
 
     def test_s3_endpoint_and_bucket_are_explicit_secrets_everywhere(self):
@@ -696,7 +685,7 @@ class WorkflowShapeTests(unittest.TestCase):
 
     def test_stage_cleanup_keeps_the_local_actions_the_post_steps_reload(self):
         # Deleting central-ci before the post-job phase made the runner lose ci-setup's action.yml (run 44815453792).
-        for name in STAGED + ("oci-release",) + tuple(f"{n}-release" for n in NATIVE_RELEASE):
+        for name in ONE_JOB + ("oci-release",) + tuple(f"{n}-release" for n in NATIVE_RELEASE):
             path = ROOT / ".github/workflows" / f"ci-{name}-stage.yml"
             self.assertNotIn("/central-ci\"", path.read_text(), path.name)
 
@@ -721,25 +710,9 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn('grep -q "HTTP 404"', action)
         self.assertIn("integration=none", action)
         self.assertIn('>> "${LOG_PATH}"', action)
-        for name in CACHED:
-            text = (ROOT / f".github/workflows/ci-{name}-stage.yml").read_text()
-            self.assertLess(text.index("Prepare one log file per stage"), text.index("Restore "))
         self.assertNotIn("ci-cache", (ROOT / ".github/workflows/ci-python-stage.yml").read_text())
 
     def test_a_build_request_warms_a_build_cache_only_its_last_stage_saves(self):
-        for name in CACHED:  # the entry workflows hand off (AS#1225); the stage workflows keep the cache contract
-            text = (ROOT / f".github/workflows/ci-{name}-stage.yml").read_text()
-            steps = yaml.safe_load(text)["jobs"]["stages"]["steps"]
-            names = [step.get("name", "") for step in steps]
-            save = next(step for step in steps if step.get("name", "").startswith("Save "))
-            # one job: the single save is the last stage's, into the last stage's log
-            self.assertEqual(save["with"]["log_path"], "${{ runner.temp }}/ci-work/stage-${{ inputs.last_stage }}.log")
-            first_stop = "Stop live log stream and write the merged log (lint)"
-            self.assertEqual(save["with"]["slot"], "${{ inputs.last_stage }}")
-            restore = next(step for step in steps if step.get("name", "").startswith("Restore "))
-            self.assertEqual(restore["with"]["slot"], "${{ inputs.last_stage }}")
-            # the save line must reach the S3 log: the save runs before the stream stops
-            self.assertLess(steps.index(save), names.index(first_stop))
         action = (ROOT / "actions/ci-cache/action.yml").read_text()
         self.assertIn("-cache-restore: seconds=", action)
         self.assertIn("-cache-save: seconds=", action)
@@ -759,11 +732,8 @@ class WorkflowShapeTests(unittest.TestCase):
                 cache.identity(*args, slot=bad)
 
     def test_stage_runs_without_central_secrets_in_the_product_environment_and_only_trusted_cache_saves(self):
-        for name in STAGED:
+        for name in ONE_JOB:
             text = (ROOT / f".github/workflows/ci-{name}-stage.yml").read_text()
-            if name in CACHED:
-                self.assertIn("phase: restore", text)
-                self.assertIn("phase: save", text)
             run = text.split("- name: Run the requested stages")[1].split("- name:")[0]
             self.assertNotIn("inputs.", run.split("run: |")[1], "no workflow input is interpolated into shell")
         action = (ROOT / "actions/ci-cache/action.yml").read_text()

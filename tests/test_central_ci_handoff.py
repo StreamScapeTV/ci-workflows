@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -170,6 +171,13 @@ class HandOffWiringTests(unittest.TestCase):
         for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted((ROOT / "scripts/ci").glob("*.py"))]:
             self.assertIn(path.relative_to(ROOT).as_posix(), listed)
         for path in listed:
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_self_check_names_only_workflows_that_exist(self):
+        text = (WORKFLOWS / "self-check.yml").read_text(encoding="utf-8")
+        named = set(re.findall(r"\.github/workflows/[\w.-]+\.yml", text))
+        self.assertTrue(named)
+        for path in sorted(named):
             self.assertTrue((ROOT / path).is_file(), path)
 
     def test_private_infrastructure_is_granted_as_before_without_agent_state(self):
