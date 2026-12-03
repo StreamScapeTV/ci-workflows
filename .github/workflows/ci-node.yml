@@ -91,8 +91,8 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       # The runs-on label of the stage and release jobs (ci-workflows #1226): options.runner_label, which the agent
-      # runner reads from Agent State (get_ci_runner_label) and sends; an unknown label fails the run. No workflow calls
-      # Agent State. TODO(#1226): while the label is absent, the pre-#1226 default (ubuntu-latest) applies.
+      # runner reads from Agent State (get_ci_runner_label) and sends; an absent or unknown label fails the run. No workflow
+      # calls Agent State.
       - name: Resolve runner label
         id: runner
         shell: bash

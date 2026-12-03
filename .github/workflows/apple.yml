@@ -84,11 +84,9 @@ permissions:
   contents: read
 
 jobs:
-  # Runner of the job below (ci-workflows #1240, as repository.yml and maven.yml): options.runner_label of the request,
-  # which the agent runner reads from Agent State and sends; an unknown label fails the run, a known label of the other
-  # OS and an absent label use the Apple release default macos-latest-xl, the owner's self-hosted Mac (never a hosted
-  # runner).
-  # No workflow calls Agent State. TODO(#1238): make the label required and drop the fallback.
+  # Runner of the job below (ci-workflows #1240, #1238): options.runner_label of the request, which the agent runner
+  # reads from Agent State and sends; it is required, an absent or unknown label fails the run, and a known label of
+  # the other OS uses this OS's default. No workflow calls Agent State.
   resolve_host:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -115,8 +113,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
-            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}" \
-            --fallback-label macos-latest-xl)"
+            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}")"
           echo "${resolved}"
           printf 'runs_on=["%s"]\n' "$(sed -n 's/^runner_label=//p' <<<"${resolved}")" >> "${GITHUB_OUTPUT}"
 
@@ -173,6 +170,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Prepare source token
         id: source
         if: ${{ inputs.repository != '' }}
@@ -199,6 +199,7 @@ jobs:
         env:
           TEST_PROFILE: ${{ inputs.test_profile }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Resolve observed source SHA"
           set -Eeuo pipefail
           source_sha="$(git rev-parse HEAD)"
           [[ "${source_sha}" =~ ^[0-9A-Fa-f]{40}$ ]] || exit 2
@@ -217,6 +218,7 @@ jobs:
         if: ${{ inputs.test_profile == 'testflight' || inputs.request_id != '' || inputs.upload_private_log }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Isolate Central Apple helpers from product source"
           helper_root="$(mktemp -d "${RUNNER_TEMP}/central-apple-helpers.XXXXXX")"
           mv "${GITHUB_WORKSPACE}/central-ci" "${helper_root}/source"
           echo "CENTRAL_APPLE_HELPERS=${helper_root}/source" >> "${GITHUB_ENV}"
@@ -227,7 +229,9 @@ jobs:
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
-        run: python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_dependency_cache.py"
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Resolve native Apple dependency cache"
+          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_dependency_cache.py"
 
       - name: Restore native Apple binary artifacts
         id: apple_default_cache_restore
@@ -264,6 +268,7 @@ jobs:
           CI_APPLE_BINARY_PACKAGE_HOST: git.faruqi.dev
           CI_APPLE_BINARY_PACKAGE_BASE_PATH: /api/packages/mimranfaruqi/generic
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Materialize fixed Streamscape Media Apple dependency"
           set -Eeuo pipefail
           test -n "${CI_APPLE_BINARY_PACKAGE_USERNAME}" || {
             echo 'Missing fixed Forgejo package username for Apple dependency materialization' >&2
@@ -284,8 +289,9 @@ jobs:
 
       # The remote Media package: Xcode and SwiftPM clone it from the private GitHub repository and download its binary
       # artifacts from the private Forgejo generic registry (git.faruqi.dev, over the private network connected above).
-      # Both read the native ~/.netrc, so the job's credentials are exposed there for the build and removed in the
-      # cleanup step (the same isolated netrc as repository.yml; see docs/self-hosted-runners.md). Two steps, as in
+      # Both use native git, so the job's credentials go to per-job git environment variables (GIT_CONFIG_GLOBAL and a
+      # credential helper; nothing is written to ~/.netrc) and the per-job directory is removed in the cleanup step
+      # (the same as repository.yml; see docs/self-hosted-runners.md). Two steps, as in
       # repository.yml: only the first holds the secrets in its environment, the second runs the helper without them.
       # Both run only for a source WITHOUT the retired bootstrap helper (the same hashFiles condition, inverted): an old
       # tag that still ships the helper keeps its materialization above and never gets both.
@@ -298,6 +304,7 @@ jobs:
           REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
           REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Prepare private package credentials for native Xcode package resolution"
           set -Eeuo pipefail
           test -n "${GITHUB_SOURCE_TOKEN}" && test -n "${REGISTRY_USERNAME}" && test -n "${REGISTRY_READ_TOKEN}" || {
             echo "TestFlight package resolution is missing the source token or the fixed registry read credential" >&2
@@ -317,16 +324,20 @@ jobs:
         if: >-
           ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
         shell: bash
-        run: python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" install
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Expose private package credentials to native Xcode package resolution"
+          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/repository_macos_netrc.py" install
 
       - name: Prepare ephemeral Apple Distribution signing identity
         if: ${{ inputs.test_profile == 'testflight' }}
         shell: bash
         env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(needs.resolve_host.outputs.runs_on)[0] }}
           CI_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
           CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Prepare ephemeral Apple Distribution signing identity"
           set -Eeuo pipefail
           python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_credential_preflight.py" distribution-setup
 
@@ -341,6 +352,7 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Prepare fixed TestFlight release context"
           set -Eeuo pipefail
           test -n "${BUILD_NUMBER}" || {
             printf 'TestFlight requires an explicit caller build_number.\n' >&2
@@ -416,6 +428,7 @@ jobs:
           SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
           SOURCE_TOKEN: ${{ steps.source.outputs.token || github.token }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Preflight tag-driven Apple post-publication bump"
           set -Eeuo pipefail
           [[ "${SOURCE_REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]] || {
             echo "Tag-driven TestFlight release requires one bounded StreamScapeTV repository" >&2
@@ -454,6 +467,7 @@ jobs:
           SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
           EXECUTION_LANE: ${{ matrix.lane }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Prepare private Apple log checkpoint seed"
           set -Eeuo pipefail
           seed="${RUNNER_TEMP}/central-apple-log-seed.txt"
           printf 'Apple native execution run=%s attempt=%s lane=%s source=%s\n' \
@@ -604,6 +618,7 @@ jobs:
         if: ${{ always() && inputs.test_profile == 'testflight' }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Clean TestFlight credential and release state"
           set -Eeuo pipefail
           release_root="${RUNNER_TEMP}/central-apple-testflight"
           rm -rf -- "${release_root}"
@@ -619,7 +634,10 @@ jobs:
       - name: Restore and delete ephemeral Apple Distribution signing identity
         if: ${{ always() && inputs.test_profile == 'testflight' }}
         shell: bash
+        env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(needs.resolve_host.outputs.runs_on)[0] }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Restore and delete ephemeral Apple Distribution signing identity"
           set -Eeuo pipefail
           python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_credential_preflight.py" distribution-cleanup
 
@@ -640,6 +658,7 @@ jobs:
         if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_stage_checkout.outcome == 'success' }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Prepare Git-metadata-free Apple build bump staging"
           set -Eeuo pipefail
           source_checkout="${GITHUB_WORKSPACE}/central-mobile-build-bump-stage-source"
           staging="${RUNNER_TEMP}/central-mobile-build-bump-stage"
@@ -668,6 +687,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
           RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Run product-owned Apple build bump in isolated staging tree"
           set -Eeuo pipefail
           staging="${RUNNER_TEMP}/central-mobile-build-bump-stage"
           wrapper="${GITHUB_WORKSPACE}/scripts/ci/advance-mobile-build.sh"
@@ -707,6 +727,7 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ steps.mobile_bump_stage.outputs.expected_head }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Validate Apple staged build bump output"
           set -Eeuo pipefail
           target="${GITHUB_WORKSPACE}/central-mobile-build-bump"
           staging="${RUNNER_TEMP}/central-mobile-build-bump-stage"
@@ -810,6 +831,7 @@ jobs:
           CHANGED: ${{ steps.mobile_bump_validate.outputs.changed }}
           CANONICAL_PATH: ${{ steps.mobile_bump_validate.outputs.canonical_path }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Advance and publish next Apple build number"
           set -Eeuo pipefail
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL=/dev/null
@@ -867,6 +889,7 @@ jobs:
         if: ${{ always() && inputs.test_profile == 'testflight' && inputs.source_is_tag }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Clean post-publication Apple build bump workspace"
           set -Eeuo pipefail
           rm -rf -- \
             "${GITHUB_WORKSPACE}/central-mobile-build-bump-stage-source" \
@@ -894,6 +917,7 @@ jobs:
           }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Report post-publication TestFlight bump failure"
           echo "TestFlight publication succeeded, but the development build-number advance is incomplete. Rerun the same tag after correcting the bump failure; the product release wrapper must reconcile the already-accepted version/build without re-uploading it." >&2
           exit 1
 
@@ -908,6 +932,14 @@ jobs:
         with:
           path: ${{ steps.apple_default_cache.outputs.path }}
           key: ${{ steps.apple_default_cache.outputs.key }}
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: apple
+          github_token: ${{ github.token }}
+          job_id: ${{ job.check_run_id }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

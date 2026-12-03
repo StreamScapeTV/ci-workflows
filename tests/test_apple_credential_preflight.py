@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -456,6 +457,126 @@ class CredentialPreflightTests(unittest.TestCase):
                 changed={**env,key:value}
                 with patch.dict(preflight.os.environ,changed,clear=True),self.assertRaises(RuntimeError):
                     preflight._admission()
+
+
+    def test_distribution_admission_accepts_owner_self_hosted_mac_only(self):
+        base={"GITHUB_REPOSITORY":"StreamScapeTV/ci-workflows","RUNNER_OS":"macOS","RUNNER_ENVIRONMENT":"self-hosted","CI_APPLE_RUNNER_LABEL":"macos-latest-xl"}
+        with tempfile.TemporaryDirectory() as td:
+            base["RUNNER_TEMP"]=td
+            with patch.dict(preflight.os.environ,base,clear=True):
+                self.assertEqual(preflight._distribution_admission(),Path(td))
+            with patch.dict(preflight.os.environ,{**base,"RUNNER_ENVIRONMENT":"github-hosted","CI_APPLE_RUNNER_LABEL":""},clear=True):
+                self.assertEqual(preflight._distribution_admission(),Path(td))
+            for key,value,check in (("GITHUB_REPOSITORY","Other/repo","repository"),("RUNNER_OS","Linux","runner_os"),
+                    ("RUNNER_ENVIRONMENT","other","runner_environment"),("CI_APPLE_RUNNER_LABEL","other-mac","runner_label")):
+                with patch.dict(preflight.os.environ,{**base,key:value},clear=True),self.assertRaises(RuntimeError) as ctx:
+                    preflight._distribution_admission()
+                self.assertIn(check,str(ctx.exception))
+
+    def test_main_prints_failed_check_name(self):
+        output=io.StringIO()
+        with patch.dict(preflight.os.environ,{"GITHUB_REPOSITORY":"Other/repo"},clear=True),redirect_stdout(output):
+            self.assertEqual(preflight.main(["distribution-setup"]),2)
+        self.assertIn("PREFLIGHT_FAILED_CHECK=distribution signing request is not approved: repository",output.getvalue())
+
+    def test_main_prints_os_error_and_exception_type(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            env={"GITHUB_REPOSITORY":"StreamScapeTV/ci-workflows","RUNNER_OS":"macOS","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_TEMP":os.path.realpath(temp_dir)}
+            self._check_unexpected_errors(env)
+
+    def _check_unexpected_errors(self,env):
+        for raised,expected in (
+            (PermissionError(13,"Permission denied","/tmp/central-ci.lock"),"PREFLIGHT_FAILED_CHECK=os_error PermissionError errno=13 Permission denied"),
+            (ValueError("secret-looking text"),"PREFLIGHT_FAILED_CHECK=ValueError"),
+        ):
+            output=io.StringIO()
+            with patch.dict(preflight.os.environ,env,clear=True),patch.object(preflight.signing,"acquire_fence",side_effect=raised),redirect_stdout(output):
+                self.assertEqual(preflight.main(["distribution-setup"]),2)
+            self.assertIn(expected,output.getvalue())
+            self.assertNotIn("secret-looking text",output.getvalue())
+            self.assertNotIn("/tmp/central-ci.lock",output.getvalue())
+
+
+    def test_no_default_keychain_is_saved_as_none_and_not_restored(self):
+        calls=[]
+        def private_call(args,**kwargs):
+            calls.append(args)
+            if args[:2]==["security","list-keychains"] and len(args)==4:
+                return b'"/Users/runner/Library/Keychains/login.keychain-db"\n'
+            if args[:2]==["security","default-keychain"] and len(args)==4:
+                raise RuntimeError("private command unsuccessful")
+            if args[:2]==["security","create-keychain"]:
+                Path(args[-1]).write_bytes(b"stub")
+            if args[:2]==["security","delete-keychain"]:
+                Path(args[-1]).unlink()
+            return b""
+        with tempfile.TemporaryDirectory() as td:
+            p=preflight.Preflight(Path(td))
+            p._secure_root()
+            with patch.object(preflight,"_call",side_effect=private_call):
+                p._create_keychain("pw")
+                self.assertEqual(json.loads(p.state.read_text())["default"],"")
+                p.cleanup()
+            self.assertFalse(any(a[:2]==["security","default-keychain"] and len(a)==6 for a in calls))
+            self.assertFalse(p.root.exists())
+
+    def test_main_names_failed_check_for_non_runtime_errors(self):
+        out=io.StringIO()
+        with patch.object(preflight,"_admission",side_effect=OSError("/secret/path")),redirect_stdout(out):
+            self.assertEqual(preflight.main(["run"]),2)
+        self.assertIn("PREFLIGHT_FAILED_CHECK=os_error OSError",out.getvalue())
+        self.assertNotIn("/secret/path",out.getvalue())
+
+    def test_failed_codesign_probe_names_a_fixed_cause_and_never_prints_provider_text(self):
+        import subprocess
+        fingerprint=SIGNING_CERT_FINGERPRINT
+        name=SIGNING_CERT_NAME
+        original="/Users/runner/login.keychain-db"
+        cases=(
+            ("clang",None,"xcrun: error: invalid active developer path /Users/x/secret","COMPILE_FAILED"),
+            ("codesign",None,"/p: errSecInternalComponent private-value","SIGN_INTERNAL_COMPONENT"),
+            ("codesign",None,"The specified item could not be found: no identity found","SIGN_NO_IDENTITY"),
+            ("codesign",None,"User interaction is not allowed.","SIGN_NEEDS_INTERACTION"),
+            ("codesign",None,"something else entirely private-value","SIGN_FAILED"),
+            ("codesign","timeout","","SIGN_TIMEOUT"),
+        )
+        for which,mode,stderr,token in cases:
+            with tempfile.TemporaryDirectory() as td:
+                root=Path(td)
+                pre=preflight.Preflight(root)
+                pre._secure_root()
+                def fake_run(args,**kwargs):
+                    class R: pass
+                    r=R(); r.stdout=b""; r.stderr=b""; r.returncode=0
+                    if args[:2]==["security","list-keychains"] and len(args)==4:
+                        r.stdout=f'"{original}"\n'.encode()
+                    elif args[:2]==["security","default-keychain"] and len(args)==4:
+                        r.stdout=f'"{original}"\n'.encode()
+                    elif args[:2]==["security","create-keychain"]:
+                        Path(args[-1]).write_bytes(b"keychain")
+                    elif args[:2]==["security","delete-keychain"]:
+                        Path(args[-1]).unlink()
+                    elif args[:3]==["security","find-identity","-p"] or args[:3]==["security","find-identity","-v"]:
+                        r.stdout=(f'  1) {fingerprint} "{name}"\n1 valid identity found\n').encode()
+                    elif args[:2]==["security","find-certificate"]:
+                        r.stdout=SIGNING_CERT_PEM
+                    elif args[:2]==["xcrun","clang"]:
+                        Path(args[-1]).write_bytes(b"mach-o")
+                        if which=="clang":
+                            r.returncode=1; r.stderr=stderr.encode()
+                    elif args[:2]==["codesign","--force"] and which=="codesign":
+                        if mode=="timeout":
+                            raise subprocess.TimeoutExpired(args,45)
+                        r.returncode=1; r.stderr=stderr.encode()
+                    return r
+                with patch.object(preflight.subprocess,"run",side_effect=fake_run):
+                    with self.assertRaises(preflight.PreflightFailure) as caught:
+                        pre._p12("ABCDE12345",b"\x30"+b"a"*63,"private-password")
+                    pre.cleanup()
+                self.assertEqual((caught.exception.stage,caught.exception.code),("CODESIGN",token))
+                self.assertNotIn("secret",str(caught.exception)); self.assertNotIn("private-value",str(caught.exception))
+                self.assertNotIn("private-value",repr(pre.status))
+        self.assertTrue({"COMPILE_FAILED","SIGN_INTERNAL_COMPONENT","SIGN_NO_IDENTITY","SIGN_NEEDS_INTERACTION","SIGN_TIMEOUT"}<=preflight.SAFE_RESULTS)
 
 
 if __name__=="__main__":

@@ -1,0 +1,10 @@
+name: Enable per-step CI log sections
+description: "Exports CI_STEP_LOG_PY and CI_STEP_LOG_SH so a step can `source $CI_STEP_LOG_SH <stage> <step>` to re-run itself under scripts/ci/ci_step_log.py, which appends '===== <stage>/<step> =====' with its output, exit code and duration to $CI_LOG (ci-workflows #1280). Run after 'Initialize CI log'."
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        STEP_LOG_DIR: ${{ github.action_path }}/../../scripts/ci
+      run: |
+        printf 'CI_STEP_LOG_PY=%s\nCI_STEP_LOG_SH=%s\n' "${STEP_LOG_DIR}/ci_step_log.py" "${STEP_LOG_DIR}/ci_step_log.sh" >> "${GITHUB_ENV}"

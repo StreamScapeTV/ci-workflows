@@ -149,7 +149,7 @@ class RunnerLabelTests(unittest.TestCase):
     """ci-workflows #1226: runs-on is options.runner_label, sent by the agent runner (it reads Agent State itself)."""
 
     def label(self, options, host_os="macos", repository=HOSTED_REPOSITORY):
-        return execution.runner_label(repository, host_os, json.dumps(options))
+        return execution.runner_label(host_os, json.dumps(options))
 
     def rejected(self, options, host_os="macos"):
         with self.assertRaises(execution.RunnerLabelError) as caught:
@@ -174,30 +174,31 @@ class RunnerLabelTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn("is not a known runner label", self.rejected({"runner_label": value}))
         with self.assertRaises(execution.RunnerLabelError):
-            execution.runner_label(HOSTED_REPOSITORY, "macos", "[]")
+            execution.runner_label("macos", "[]")
         with self.assertRaises(execution.RunnerLabelError):
-            execution.runner_label(HOSTED_REPOSITORY, "macos", "{not json")
+            execution.runner_label("macos", "{not json")
         with self.assertRaises(execution.RunnerLabelError):
-            execution.runner_label(HOSTED_REPOSITORY, "windows", "{}")
+            execution.runner_label("windows", "{}")
 
-    def test_a_known_label_of_the_other_os_falls_back_for_that_leg(self):
+    def test_a_known_label_of_the_other_os_uses_that_legs_os_default(self):
         cases = {
-            ("macos-latest-xl", HOSTED_REPOSITORY, "linux"): ("ubuntu-latest", "linux-hosted"),
-            ("macos-latest", LISTED_REPOSITORY, "linux"): ("ubuntu-latest", "linux-hosted"),
-            ("ubuntu-latest-xl", LISTED_REPOSITORY, "macos"): ("macos-latest-xl", "macos-high-capacity"),
-            ("ubuntu-latest", HOSTED_REPOSITORY, "macos"): ("macos-latest", "macos-hosted"),
+            ("macos-latest-xl", "linux"): ("ubuntu-latest", "linux-hosted"),
+            ("macos-latest", "linux"): ("ubuntu-latest", "linux-hosted"),
+            ("ubuntu-latest-xl", "macos"): ("macos-latest", "macos-hosted"),
+            ("ubuntu-latest", "macos"): ("macos-latest", "macos-hosted"),
         }
-        for (label, repository, host_os), (fallback, host_class) in cases.items():
-            with self.subTest(label=label, host_os=host_os):
-                self.assertEqual(self.label({"runner_label": label}, host_os, repository), (fallback, host_class, "other-os"))
+        for (label, host_os), (default, host_class) in cases.items():
+            for repository in (HOSTED_REPOSITORY, LISTED_REPOSITORY):
+                with self.subTest(label=label, host_os=host_os, repository=repository):
+                    self.assertEqual(self.label({"runner_label": label}, host_os, repository), (default, host_class, "other-os"))
 
-    def test_multi_os_release_readiness_uses_the_label_on_its_os_and_falls_back_on_the_other(self):
+    def test_multi_os_release_readiness_uses_the_label_on_its_os_and_the_default_on_the_other(self):
         # library-package-release.yml readiness runs a fixed macOS and Linux matrix with the same request options.
         readiness = workflow("library-package-release.yml")["jobs"]["readiness"]
         self.assertEqual(readiness["with"]["request_options"], "${{ inputs.request_options }}")
         self.assertEqual(readiness["with"]["host_os"], "${{ matrix.host_os }}")
         options = '{"runner_label": "macos-latest-xl"}'
-        legs = {host_os: execution.runner_label(LISTED_REPOSITORY, host_os, options) for host_os in ("macos", "linux")}
+        legs = {host_os: execution.runner_label(host_os, options) for host_os in ("macos", "linux")}
         self.assertEqual(legs["macos"], ("macos-latest-xl", "macos-high-capacity", "options"))
         self.assertEqual(legs["linux"], ("ubuntu-latest", "linux-hosted", "other-os"))
         out, err = io.StringIO(), io.StringIO()
@@ -207,37 +208,19 @@ class RunnerLabelTests(unittest.TestCase):
         self.assertEqual(err.getvalue().count("\n"), 1)
         self.assertIn("is not a linux label", err.getvalue())
 
-    def test_an_absent_label_falls_back_to_the_pre_1226_mapping(self):
-        # TODO(#1226): this fallback goes once the agent runner always sends options.runner_label.
-        cases = {
-            (LISTED_REPOSITORY, "macos"): ("macos-latest-xl", "macos-high-capacity"),
-            (LISTED_REPOSITORY, "linux"): ("ubuntu-latest", "linux-hosted"),
-            (HOSTED_REPOSITORY, "macos"): ("macos-latest", "macos-hosted"),
-            (HOSTED_REPOSITORY, "linux"): ("ubuntu-latest", "linux-hosted"),
-            (f"Other/{LISTED_NAME}", "macos"): ("macos-latest", "macos-hosted"),
-        }
-        for (repository, host_os), (label, host_class) in cases.items():
-            for options in ("{}", "", '{"product_target": "x"}'):
-                with self.subTest(repository=repository, host_os=host_os, options=options):
-                    self.assertEqual(execution.runner_label(repository, host_os, options), (label, host_class, "fallback"))
-                    self.assertEqual(execution.repository_host_class(repository, host_os), host_class)
+    def test_an_absent_label_is_rejected_with_a_clear_message(self):
+        for repository in (LISTED_REPOSITORY, HOSTED_REPOSITORY):
+            for host_os in ("macos", "linux"):
+                for options in ("{}", "", '{"product_target": "x"}'):
+                    with self.subTest(repository=repository, host_os=host_os, options=options):
+                        with self.assertRaises(execution.RunnerLabelError) as caught:
+                            execution.runner_label(host_os, options)
+                        self.assertIn("options.runner_label is required", str(caught.exception))
 
-    def test_a_route_fallback_label_replaces_the_mapping_when_no_label_applies(self):
-        for options in ("{}", '{"runner_label": "ubuntu-latest"}'):
-            self.assertEqual(execution.runner_label(HOSTED_REPOSITORY, "macos", options, "macos-latest-xl")[:2],
-                             ("macos-latest-xl", "macos-high-capacity"))
-        self.assertEqual(execution.runner_label(HOSTED_REPOSITORY, "macos", '{"runner_label": "macos-latest"}',
-                                                "macos-latest-xl"), ("macos-latest", "macos-hosted", "options"))
-        with self.assertRaises(execution.RunnerLabelError):
-            execution.runner_label(HOSTED_REPOSITORY, "macos", '{"runner_label": "bogus"}', "macos-latest-xl")
-        for bad in ("ubuntu-latest", "bogus"):
-            with self.assertRaises(execution.RunnerLabelError):
-                execution.runner_label(HOSTED_REPOSITORY, "macos", "{}", bad)
-        out = io.StringIO()
-        with redirect_stdout(out), redirect_stderr(io.StringIO()):
-            code = execution.main(["runner-label", "--repository", HOSTED_REPOSITORY, "--host-os", "macos",
-                                   "--fallback-label", "macos-latest-xl"])
-        self.assertEqual((code, out.getvalue()), (0, "runner_label=macos-latest-xl\nhost_class=macos-high-capacity\n"))
+    def test_no_repository_runner_mapping_remains(self):
+        for name in ("repository_host_class", "REPOSITORY_HOST_CLASS", "CLASS_LABEL"):
+            self.assertFalse(hasattr(execution, name), name)
+        self.assertNotIn("fallback", (ROOT / "scripts/ci/ci_execution_class.py").read_text().lower())
 
     def test_the_command_prints_the_label_or_exits_non_zero(self):
         def run(*extra):
@@ -249,8 +232,8 @@ class RunnerLabelTests(unittest.TestCase):
         self.assertEqual(run("--host-os", "linux", "--options", '{"runner_label": "ubuntu-latest-xl"}')[:2],
                          (0, "runner_label=ubuntu-latest-xl\nhost_class=linux-high-capacity\n"))
         code, out, err = run("--host-os", "macos")
-        self.assertEqual((code, out), (0, "runner_label=macos-latest-xl\nhost_class=macos-high-capacity\n"))
-        self.assertIn("fallback", err)
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("options.runner_label is required", err)
         code, out, err = run("--host-os", "macos", "--options", '{"runner_label": "big-mac"}')
         self.assertEqual((code, out), (1, ""))
         self.assertIn("::error", err)

@@ -369,10 +369,9 @@ jobs:
             exit 1
           }
 
-  # Runner of the job below (ci-workflows #1240, as repository.yml and maven.yml): options.runner_label of the request,
-  # which the agent runner reads from Agent State and sends; an unknown label fails the run, a known label of the other
-  # OS falls back to this OS's default, and an absent label keeps the old runner (ubuntu-latest).
-  # No workflow calls Agent State. TODO(#1238): make the label required and drop the fallback.
+  # Runner of the job below (ci-workflows #1240, #1238): options.runner_label of the request, which the agent runner
+  # reads from Agent State and sends; it is required, an absent or unknown label fails the run, and a known label of
+  # the other OS uses this OS's default. No workflow calls Agent State.
   resolve_host:
     if: ${{ inputs.test_profile == 'play' }}
     runs-on: ubuntu-latest
@@ -417,6 +416,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Connect to private Git service
         uses: StreamScapeTV/ci-workflows/actions/private-git@main
         env:
@@ -448,6 +450,7 @@ jobs:
         id: source_identity
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" android "Resolve observed product source SHA"
           set -Eeuo pipefail
           source_sha="$(git rev-parse HEAD)"
           [[ "${source_sha}" =~ ^[0-9a-f]{40}$ ]] || {
@@ -472,6 +475,7 @@ jobs:
           CURRENT_REF_TYPE: ${{ github.ref_type }}
           SOURCE_TOKEN: ${{ steps.source.outputs.token }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Resolve IPTV Android default-branch cache scope"
           set -Eeuo pipefail
           source_ref="${REQUESTED_REF}"
           if test -z "${source_ref}" && test "${CURRENT_REF_TYPE}" = branch; then
@@ -581,6 +585,7 @@ jobs:
           REQUESTED_REF: ${{ inputs.ref }}
           DEFAULT_BRANCH: ${{ steps.android_default_cache_scope.outputs.default_branch }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Resolve IPTV Android non-default cache reader scope"
           set -Eeuo pipefail
           source_ref="${REQUESTED_REF}"
           normalized_ref="${source_ref#refs/heads/}"
@@ -627,6 +632,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Prepare fixed Google Play draft release context"
           set -Eeuo pipefail
           [[ "${BUILD_NUMBER}" =~ ^[1-9][0-9]{0,9}$ ]] || {
             echo "Google Play build_number must be a positive decimal Android versionCode" >&2
@@ -709,6 +715,7 @@ jobs:
           SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
           SOURCE_TOKEN: ${{ steps.source.outputs.token || github.token }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Preflight tag-driven Android post-publication bump"
           set -Eeuo pipefail
           [[ "${SOURCE_REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]] || {
             echo "Tag-driven Android release requires one bounded StreamScapeTV repository" >&2
@@ -789,6 +796,7 @@ jobs:
         if: ${{ always() && inputs.test_profile == 'play' }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" android "Clean Google Play credential and release state"
           set -Eeuo pipefail
           release_root="${RUNNER_TEMP}/central-android-play"
           rm -rf -- "${release_root}"
@@ -811,6 +819,7 @@ jobs:
         if: ${{ inputs.test_profile == 'play' && inputs.source_is_tag && steps.mobile_bump_stage_checkout.outcome == 'success' }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" android "Prepare Git-metadata-free Android build bump staging"
           set -Eeuo pipefail
           source_checkout="${GITHUB_WORKSPACE}/central-mobile-build-bump-stage-source"
           staging="${RUNNER_TEMP}/central-mobile-build-bump-stage"
@@ -839,6 +848,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
           RELEASE_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Run product-owned Android build bump in isolated staging tree"
           set -Eeuo pipefail
           staging="${RUNNER_TEMP}/central-mobile-build-bump-stage"
           wrapper="${GITHUB_WORKSPACE}/scripts/ci/advance-mobile-build.sh"
@@ -878,6 +888,7 @@ jobs:
         env:
           EXPECTED_HEAD: ${{ steps.mobile_bump_stage.outputs.expected_head }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Validate Android staged build bump output"
           set -Eeuo pipefail
           target="${GITHUB_WORKSPACE}/central-mobile-build-bump"
           staging="${RUNNER_TEMP}/central-mobile-build-bump-stage"
@@ -981,6 +992,7 @@ jobs:
           CHANGED: ${{ steps.mobile_bump_validate.outputs.changed }}
           CANONICAL_PATH: ${{ steps.mobile_bump_validate.outputs.canonical_path }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Advance and publish next Android build number"
           set -Eeuo pipefail
           export GIT_CONFIG_NOSYSTEM=1
           export GIT_CONFIG_GLOBAL=/dev/null
@@ -1038,6 +1050,7 @@ jobs:
         if: ${{ always() && inputs.test_profile == 'play' && inputs.source_is_tag }}
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" android "Clean post-publication Android build bump workspace"
           set -Eeuo pipefail
           rm -rf -- \
             "${GITHUB_WORKSPACE}/central-mobile-build-bump-stage-source" \
@@ -1058,6 +1071,7 @@ jobs:
           DEVELOP_DEPENDENCY_HIT: ${{ steps.gradle_dependency_cache.outputs.cache-hit }}
           BRANCH_DEPENDENCY_HIT: ${{ steps.gradle_branch_dependency_cache.outputs.cache-hit }}
         run: |
+          source "${CI_STEP_LOG_SH}" android "Record IPTV Android cache measurements"
           set -Eeuo pipefail
           measure_bytes() {
             local label="$1"
@@ -1079,6 +1093,14 @@ jobs:
           } >> "${CI_LOG}"
           measure_bytes gradle_wrapper "${HOME}/.gradle/wrapper"
           measure_bytes gradle_modules "${HOME}/.gradle/caches/modules-2"
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: android
+          github_token: ${{ github.token }}
+          job_id: ${{ job.check_run_id }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

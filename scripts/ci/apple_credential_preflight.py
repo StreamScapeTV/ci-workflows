@@ -35,13 +35,29 @@ STAGES = (
 SAFE_RESULTS = frozenset((
     "PASS", "NOT_APPLICABLE", "MISSING", "INVALID_P12", "IMPORT_FAILED", "NO_PRIVATE_KEY",
     "AMBIGUOUS", "WRONG_TYPE", "WRONG_TEAM", "READ_FAILED", "CERT_INVALID", "NO_VALID_IDENTITY",
-    "SIGN_FAILED", "VERIFY_FAILED", "KEYCHAIN_SETUP_FAILED", "INVALID_KEY", "INVALID_JWT", "UNAUTHORIZED_401",
+    "SIGN_FAILED", "VERIFY_FAILED",
+    "COMPILE_FAILED", "SIGN_INTERNAL_COMPONENT", "SIGN_NO_IDENTITY", "SIGN_NEEDS_INTERACTION", "SIGN_TIMEOUT", "KEYCHAIN_SETUP_FAILED", "INVALID_KEY", "INVALID_JWT", "UNAUTHORIZED_401",
     "FORBIDDEN_403", "NETWORK_ERROR", "HTTP_ERROR", "BAD_RESPONSE", "NOT_VISIBLE",
     "UNEXPECTED_FAILURE", "CLEANUP_FAILED",
     *signing.TRUST_DIAGNOSTICS,
 ))
 MAX_P8_BYTES = 16 * 1024
 API_URL = "https://api.appstoreconnect.apple.com/v1/certificates"
+
+
+# Fixed causes of a failed command, chosen by these Apple message fragments; the message text itself is never kept or printed.
+_SIGN_CAUSES = (
+    ("errSecInternalComponent", "SIGN_INTERNAL_COMPONENT"),
+    ("no identity found", "SIGN_NO_IDENTITY"),
+    ("User interaction is not allowed", "SIGN_NEEDS_INTERACTION"),
+)
+
+
+class CommandFailed(RuntimeError):
+    """A private command failed; .cause is one fixed safe token (SAFE_RESULTS), never provider text."""
+    def __init__(self, message: str, cause: str = "SIGN_FAILED"):
+        super().__init__(message)
+        self.cause = cause
 
 
 class PreflightFailure(Exception):
@@ -60,10 +76,14 @@ def _call(arguments: list[str], *, input_bytes: bytes | None = None,
             arguments, input=input_bytes, env=env, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, timeout=timeout, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError("private command unavailable") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise CommandFailed("private command unavailable", "SIGN_TIMEOUT") from exc
+    except OSError as exc:
+        raise CommandFailed("private command unavailable") from exc
     if result.returncode:
-        raise RuntimeError("private command unsuccessful")
+        text = result.stderr.decode("utf-8", "replace")
+        cause = next((token for fragment, token in _SIGN_CAUSES if fragment in text), "SIGN_FAILED")
+        raise CommandFailed("private command unsuccessful", cause)
     return result.stdout
 
 
@@ -211,11 +231,15 @@ class Preflight:
 
     def _create_keychain(self, password: str) -> None:
         search = signing._keychains(_call(["security","list-keychains","-d","user"]), "keychains")
-        defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
-        if not search or len(defaults) != 1:
+        try:
+            defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
+        except RuntimeError:
+            # A runner user without a default keychain is supported: remember "none".
+            defaults = []
+        if len(defaults) > 1:
             raise RuntimeError("keychain context invalid")
         # Persist safe private cleanup state BEFORE touching the user keychain.
-        state = json.dumps({"search":search,"default":defaults[0]},separators=(",", ":")).encode()
+        state = json.dumps({"search":search,"default":defaults[0] if defaults else ""},separators=(",", ":")).encode()
         _write_secret(self.state, state, limit=16 * 1024)
         _call(["security","create-keychain","-p",password,str(self.keychain)])
         _call(["security","unlock-keychain","-p",password,str(self.keychain)])
@@ -299,9 +323,12 @@ class Preflight:
         _write_secret(source,b"int main(void) { return 0; }\n",limit=1000)
         try:
             _call(["xcrun","clang",str(source),"-o",str(binary)])
-            _call(["codesign","--force","--sign",valid[0][0],"--timestamp=none",str(binary)])
         except RuntimeError:
-            raise PreflightFailure("CODESIGN","SIGN_FAILED") from None
+            raise PreflightFailure("CODESIGN","COMPILE_FAILED") from None
+        try:
+            _call(["codesign","--force","--sign",valid[0][0],"--timestamp=none",str(binary)])
+        except RuntimeError as exc:
+            raise PreflightFailure("CODESIGN",getattr(exc,"cause","SIGN_FAILED")) from None
         self._stage("CODESIGN","PASS")
         try:
             _call(["codesign","--verify","--strict",str(binary)])
@@ -405,16 +432,16 @@ class Preflight:
                 state=json.loads(self.state.read_text(encoding="utf-8"))
                 search=state["search"]
                 default=state["default"]
-                if (set(state)!={"search","default"} or not isinstance(search,list) or not search
+                if (set(state)!={"search","default"} or not isinstance(search,list)
                     or any(not isinstance(v,str) or not v.startswith("/") or any(c in v for c in "\x00\r\n") for v in search)
-                    or not isinstance(default,str) or not default.startswith("/") or any(c in default for c in "\x00\r\n")):
+                    or not isinstance(default,str) or (default and not default.startswith("/")) or any(c in default for c in "\x00\r\n")):
                     raise ValueError
             except (OSError,ValueError,RuntimeError,KeyError,TypeError):
                 errors.append("context")
             else:
                 for command in (
-                    ["security","list-keychains","-d","user","-s",*search],
-                    ["security","default-keychain","-d","user","-s",default],
+                    *([["security","list-keychains","-d","user","-s",*search]] if search else []),
+                    *([["security","default-keychain","-d","user","-s",default]] if default else []),
                 ):
                     try:
                         _call(command)
@@ -450,11 +477,22 @@ def _admission() -> Path:
     return root
 
 
+OWNER_MAC_RUNNER_LABEL = "macos-latest-xl"
+
+
 def _distribution_admission() -> Path:
-    if (os.environ.get("GITHUB_REPOSITORY") != "StreamScapeTV/ci-workflows"
-            or os.environ.get("RUNNER_OS") != "macOS"
-            or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"):
-        raise RuntimeError("distribution signing request is not approved")
+    """Admit github-hosted macOS, or the owner's self-hosted Mac (label macos-latest-xl) for ci-workflows only."""
+    environment = os.environ.get("RUNNER_ENVIRONMENT")
+    checks = (
+        ("repository", os.environ.get("GITHUB_REPOSITORY") == "StreamScapeTV/ci-workflows"),
+        ("runner_os", os.environ.get("RUNNER_OS") == "macOS"),
+        ("runner_environment", environment in ("github-hosted", "self-hosted")),
+        ("runner_label", environment != "self-hosted"
+            or os.environ.get("CI_APPLE_RUNNER_LABEL") == OWNER_MAC_RUNNER_LABEL),
+    )
+    for name, ok in checks:
+        if not ok:
+            raise RuntimeError(f"distribution signing request is not approved: {name}")
     root = Path(os.environ.get("RUNNER_TEMP", ""))
     if not root.is_absolute() or not root.is_dir() or root.is_symlink():
         raise RuntimeError("distribution signing runner temp invalid")
@@ -523,8 +561,17 @@ def main(argv: list[str]|None=None) -> int:
         finally:
             fcntl.flock(fence,fcntl.LOCK_UN)
             os.close(fence)
-    except (RuntimeError,OSError,ValueError,signing.DeviceError):
+    except (RuntimeError,OSError,ValueError,signing.DeviceError) as exc:
         print("PREFLIGHT_CLEANUP_OR_ADMISSION=FAIL")
+        # Messages of these errors are fixed check names, never credential values.
+        if isinstance(exc,(RuntimeError,signing.DeviceError)):
+            print(f"PREFLIGHT_FAILED_CHECK={exc}")
+        elif isinstance(exc,OSError):
+            # An OS error names the failed call (errno and its text), never a credential; the file path is not printed.
+            print(f"PREFLIGHT_FAILED_CHECK=os_error {type(exc).__name__} errno={exc.errno} {exc.strerror}")
+        else:
+            # Other exception messages may carry paths or values: print the class only.
+            print(f"PREFLIGHT_FAILED_CHECK={type(exc).__name__}")
         return 2
 
 

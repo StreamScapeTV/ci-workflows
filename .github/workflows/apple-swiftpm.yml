@@ -76,11 +76,9 @@ permissions:
   contents: read
 
 jobs:
-  # Runner of the job below (ci-workflows #1240, as repository.yml and maven.yml): options.runner_label of the request,
-  # which the agent runner reads from Agent State and sends; an unknown label fails the run, a known label of the other
-  # OS and an absent label use the Apple release default macos-latest-xl, the owner's self-hosted Mac (never a hosted
-  # runner).
-  # No workflow calls Agent State. TODO(#1238): make the label required and drop the fallback.
+  # Runner of the job below (ci-workflows #1240, #1238): options.runner_label of the request, which the agent runner
+  # reads from Agent State and sends; it is required, an absent or unknown label fails the run, and a known label of
+  # the other OS uses this OS's default. No workflow calls Agent State.
   resolve_host:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -107,8 +105,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
-            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}" \
-            --fallback-label macos-latest-xl)"
+            --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}")"
           echo "${resolved}"
           printf 'runs_on=["%s"]\n' "$(sed -n 's/^runner_label=//p' <<<"${resolved}")" >> "${GITHUB_OUTPUT}"
 
@@ -129,6 +126,9 @@ jobs:
           : > "${log}"
           printf 'CI_LOG=%s\n' "${log}" >> "${GITHUB_ENV}"
 
+      - name: Enable per-step CI log sections
+        uses: StreamScapeTV/ci-workflows/actions/ci-step-log@main
+
       - name: Validate GitHub tag request
         id: request
         shell: bash
@@ -137,6 +137,7 @@ jobs:
           SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate GitHub tag request"
           set -Eeuo pipefail
           test "${SOURCE_IS_TAG}" = "true" || {
             echo "Swift binary publication requires an immutable GitHub tag" >&2
@@ -188,6 +189,7 @@ jobs:
         env:
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Resolve observed source SHA"
           set -Eeuo pipefail
           source_sha="$(git -C source rev-parse HEAD)"
           [[ "${source_sha}" =~ ^[0-9a-f]{40}$ ]] || exit 2
@@ -208,6 +210,7 @@ jobs:
           VERSION: ${{ steps.request.outputs.version }}
           SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate VERSION, Package.swift and fixed product wrapper"
           set -Eeuo pipefail
           contract="${RUNNER_TEMP}/swiftpm-binary-contract.json"
           dump="${RUNNER_TEMP}/swiftpm-binary-package-dump.json"
@@ -238,6 +241,7 @@ jobs:
           CI_SWIFTPM_BINARY_EVIDENCE_DIR: ${{ runner.temp }}/swiftpm-binary-evidence
           CI_SWIFTPM_BINARY_RESULT_FILE: ${{ runner.temp }}/swiftpm-binary-prepare.json
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Prepare exact-source binary artifacts"
           set -Eeuo pipefail
           rm -rf "${CI_SWIFTPM_BINARY_EVIDENCE_DIR}"
           rm -f "${CI_SWIFTPM_BINARY_RESULT_FILE}"
@@ -262,6 +266,7 @@ jobs:
           PREPARE_RESULT: ${{ steps.prepare.outputs.result }}
           EVIDENCE_DIR: ${{ steps.prepare.outputs.evidence_dir }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate binary cohort against Package.swift"
           set -Eeuo pipefail
           normalized="${RUNNER_TEMP}/swiftpm-binary-publication-plan.json"
           if ! python3 central-ci/scripts/ci/swiftpm_binary.py validate-plan \
@@ -282,6 +287,7 @@ jobs:
         id: read_policy
         shell: bash
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Resolve private package read policy"
           set -Eeuo pipefail
           printf 'mode=authenticated\n' >>"${GITHUB_OUTPUT}"
           printf 'registry_read_policy=authenticated source=strict-default\n' >>"${CI_LOG}"
@@ -291,6 +297,7 @@ jobs:
           CI_PACKAGE_USERNAME: ${{ secrets.PACKAGE_PUBLISH_USERNAME }}
           CI_PACKAGE_PUBLISH_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate fixed private package publication credentials"
           set -Eeuo pipefail
           for name in CI_PACKAGE_USERNAME CI_PACKAGE_PUBLISH_TOKEN; do
             test -n "${!name-}" || {
@@ -305,6 +312,7 @@ jobs:
         env:
           CI_PACKAGE_READ_TOKEN: ${{ secrets.PACKAGE_READ_TOKEN }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate authenticated package read credential"
           set -Eeuo pipefail
           test -n "${CI_PACKAGE_READ_TOKEN}" || {
             echo "Missing fixed private Generic Package read credential" >&2
@@ -330,6 +338,7 @@ jobs:
           PACKAGE_URL: ${{ steps.request.outputs.package_url }}
           VERSION: ${{ steps.request.outputs.version }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Publish and read back immutable binary cohort"
           set -Eeuo pipefail
           receipt="${RUNNER_TEMP}/swiftpm-binary-publication-receipt.json"
           printf '\n===== swiftpm-binary-publication =====\n' >>"${CI_LOG}"
@@ -357,6 +366,7 @@ jobs:
           CI_PACKAGE_USERNAME: ${{ steps.read_policy.outputs.mode == 'authenticated' && secrets.PACKAGE_PUBLISH_USERNAME || '' }}
           CI_PACKAGE_READ_TOKEN: ${{ steps.read_policy.outputs.mode == 'authenticated' && secrets.PACKAGE_READ_TOKEN || '' }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate private GitHub and artifact read policy"
           set -Eeuo pipefail
           case "${REGISTRY_READ_POLICY}" in
             authenticated|credential-free) ;;
@@ -574,6 +584,7 @@ jobs:
           CI_PACKAGE_READ_TOKEN: ${{ steps.read_policy.outputs.mode == 'authenticated' && secrets.PACKAGE_READ_TOKEN || '' }}
           CONTRACT: ${{ steps.source_contract.outputs.contract }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Run two fresh ordinary SwiftPM/Xcode consumers"
           set -Eeuo pipefail
           askpass="${RUNNER_TEMP}/github-swiftpm-askpass.sh"
           cat >"${askpass}" <<'SH_ASKPASS'
@@ -646,6 +657,7 @@ jobs:
           RESULT_ONE: ${{ steps.consumer.outputs.result_one }}
           RESULT_TWO: ${{ steps.consumer.outputs.result_two }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple-swiftpm "Validate fresh consumer acceptance evidence"
           set -Eeuo pipefail
           if ! python3 central-ci/scripts/ci/swiftpm_binary.py validate-consumer \
             --contract "${CONTRACT}" \
@@ -656,6 +668,14 @@ jobs:
             exit 1
           fi
           printf 'Two fresh GitHub-tagged SwiftPM/Xcode consumers accepted.\n' >>"${CI_LOG}"
+
+      - name: Write CI log failure summary
+        if: ${{ always() }}
+        uses: StreamScapeTV/ci-workflows/actions/ci-failure-summary@main
+        with:
+          stage: apple-swiftpm
+          github_token: ${{ github.token }}
+          job_id: ${{ job.check_run_id }}
 
       - name: Scrub configured CI secrets from private log
         id: scrub

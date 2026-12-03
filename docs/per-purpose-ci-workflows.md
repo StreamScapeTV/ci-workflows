@@ -63,11 +63,10 @@ the existing `options` input as `options.runner_label` (a string); `central-ci-d
 `request_options`. `ci_execution_class.py runner-label --repository <owner/name> --host-os linux|macos --options
 <json>` checks it against the reviewed labels (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->
 `linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` -> `macos-high-capacity`, exposed as
-`CI_HOST_CLASS`) and the job runs on it; an unknown label fails the run. A known label of the other OS (the same options reach every
-leg of a multi-OS matrix, such as the library-package readiness on macOS and Linux) leaves that leg on the fallback
-mapping below, with one log line. While the label is
-absent the pre-#1226 mapping applies unchanged (OS default; streamscape-media on macOS -> `macos-latest-xl`), until the
-runner is deployed and the label becomes required (TODO #1226). `ci_validate_inputs.py` drops `runner_label` from the
+`CI_HOST_CLASS`) and the job runs on it; an unknown label fails the run. The label is required (ci-workflows #1238): an absent label fails the run with `options.runner_label is required`.
+A known label of the other OS (the same options reach every leg of a multi-OS matrix, such as the library-package
+readiness on macOS and Linux) makes that leg use its OS default label (`ubuntu-latest` or `macos-latest`), with one log
+line; no repository decides a runner. `ci_validate_inputs.py` drops `runner_label` from the
 options the stages see. Node and Python pass the plan job's label to `ci-<ecosystem>-stage.yml` and
 `ci-oci-release-stage.yml` as `runner_label`.
 
@@ -76,10 +75,8 @@ TestFlight `execute` job, macOS), `apple-swiftpm.yml` and `apple-binary.yml` (ma
 have a hosted `resolve_host` job that runs `ci_execution_class.py runner-label` for the route's OS, as `repository.yml`
 does; the release job runs on its `runs_on` output. `central-ci-dispatch.yml` passes `inputs.options` to `apple.yml` and
 `android.yml`, and `library-package-release.yml` passes its `request_options` to `apple-swiftpm.yml`. The rules are the
-same: an unknown label fails, and an absent label or a known label of the other OS takes the route's default until the label becomes required (TODO #1238): `ubuntu-latest` for Play, and `macos-latest-xl` for the
-Apple release jobs (`apple.yml`, `apple-swiftpm.yml`, `apple-binary.yml`), the owner's self-hosted Mac, passed as
-`runner-label --fallback-label macos-latest-xl` (owner instruction, #1240), so an Apple release never falls back to a
-GitHub-hosted macOS runner. A label Agent State sends is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
+same: an absent or unknown label fails, a known label of the other OS uses this OS's default, and a label Agent State sends
+is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
 attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
 
 **Apple TestFlight and the Media package** (ci-workflows #1227). iptv-apple has resolved the Streamscape Media package
@@ -87,11 +84,15 @@ remotely since 18 Sep 2026 (`.github/dependencies/streamscape-media.json`, polic
 `scripts/ci/run-apple-testflight.sh`) and ships no `scripts/bootstrap-streamscape-media-binary.sh`. `apple.yml` therefore
 runs the step "Materialize fixed Streamscape Media Apple dependency" only for a source that still has that helper
 (`hashFiles(...) != ''`); a TestFlight run no longer forces it or fails for a missing helper. The remote package needs the
-private network (the existing "Connect to private Git service" step) and credentials in the native `~/.netrc`, which Xcode
-and SwiftPM read: the step "Prepare private package credentials for native Xcode package resolution" (the only one that holds the secrets in
+private network (the existing "Connect to private Git service" step) and credentials given to native git per job (Xcode and SwiftPM fetch git dependencies through system git, which reads
+`$HOME/.netrc`; ci-workflows #1241 replaced that shared file with per-job git environment variables): the step "Prepare private package credentials for native Xcode package resolution" (the only one that holds the secrets in
 its environment) writes the job's GitHub App source token (github.com) and the fixed registry read credential
 (git.faruqi.dev) to the isolated `central-registry-auth` netrc, "Expose private package credentials to native Xcode
-package resolution" links it with `repository_macos_netrc.py install`, and "Clean TestFlight credential and release
+package resolution" runs `repository_macos_netrc.py install`, which writes a per-job git config and credential helper
+(mode 0700) under `central-registry-auth` and exports `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`, `GIT_TERMINAL_PROMPT`,
+`GIT_ASKPASS` and `GIT_CONFIG_COUNT` (an empty `credential.helper` first, then the helper) through `GITHUB_ENV`;
+nothing is written to `~/.netrc` and `HOME` is unchanged (keychain, codesign and altool keep working), so a release and a CI job on
+one runner user never collide. Never use `-scmProvider xcode` (it ignores this). And "Clean TestFlight credential and release
 state" removes it (`always()`; the directory is removed even when the helper fails, then the job exits with the helper's
 status), as `repository.yml` does for every macOS child. Both credential steps run only when the source has no bootstrap
 helper, so an older tag that still ships it keeps the helper step and never gets both.
@@ -121,9 +122,8 @@ native home (`~/Library/Application Support/central-ci/keychain-state-<runner>.j
 `RUNNER_TEMP`) and restored in the `always()` cleanup (`scripts/ci/macos_keychain_guard.py`): every keychain
 the job added to the search list or made the default is deleted, wherever it lives; a keychain that was there
 before the job never is. If a job is killed before its cleanup, the next job's snapshot on the same runner
-finds the state file, restores that saved context and deletes the killed job's keychains first. A dangling
-native `~/.netrc` link a killed job left behind is replaced (`repository_macos_netrc.py`), a live one is
-refused. The private network adds no state on a self-hosted runner: `actions/setup-tailscale` (via
+finds the state file, restores that saved context and deletes the killed job's keychains first. Git
+credentials are per job under `RUNNER_TEMP` and removed by the `always()` cleanup; nothing is written to the native `~/.netrc`. The private network adds no state on a self-hosted runner: `actions/setup-tailscale` (via
 `actions/private-git`) and the S3 actions connect Tailscale only on GitHub-hosted runners; on the persistent
 Mac they only probe reachability, so there is no login, route, DNS change or daemon to tear down. Persistent
 toolchain caches in the native home (SwiftPM, the compilation cache) stay, as the owner rule requires;
