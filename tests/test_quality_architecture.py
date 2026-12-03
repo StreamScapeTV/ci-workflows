@@ -63,6 +63,14 @@ class SwiftAdapter(unittest.TestCase):
         self.assertEqual(finding["ruleRef"], "scripts/spm/allowed-dependencies.json")
         self.assertGreater(finding["evidence"]["line"], 0)
 
+    def test_declared_and_imported_forbidden_edge_is_one_finding(self):
+        section = self.section({"A": [], "B": ["A"], "C": ["B"]}, {"C": ["B"]})
+        self.assertEqual([(f["from"], f["to"]) for f in section["findings"]], [("swift:C", "swift:B")])
+        pair = [e for e in section["edges"] if (e["from"], e["to"]) == ("swift:C", "swift:B")]
+        self.assertEqual(len(pair), 1)
+        self.assertEqual(pair[0]["status"], "violation")
+        self.assertIn("observedEvidence", pair[0])
+
     def test_observed_import_without_declaration_is_a_forbidden_edge(self):
         section = self.section({"A": [], "C": ["A"], "B": ["A"]}, {"C": ["B"]})
         self.assertEqual([(f["from"], f["to"]) for f in section["findings"]], [("swift:C", "swift:B")])

@@ -170,13 +170,13 @@ def find_cycles(edges: list[tuple[str, str]]) -> list[list[str]]:
     return sorted(out)
 
 
-def _is_test_config(config: str | None, source_id: str) -> bool:
+def _is_test_config(config: str | None) -> bool:
     # a test configuration (testImplementation, androidTestImplementation) may point back at the module under test
     return bool(config) and config.lower().startswith(("test", "androidtest", "debugandroidtest"))
 
 
 def _cycle_findings(edges: list[dict], ref: str) -> list[dict]:
-    declared = [e for e in edges if e["kind"] == "declared" and not _is_test_config(e.get("configuration"), e["from"])]
+    declared = [e for e in edges if e["kind"] == "declared" and not _is_test_config(e.get("configuration"))]
     findings = []
     for component in find_cycles([(e["from"], e["to"]) for e in declared]):
         members = set(component)
@@ -321,11 +321,15 @@ def swift_adapter(source: Path):
             status, rule = "violation", "allowed-dependencies"
         elif name == "streamscapetv" and app_imports is not None and target not in app_imports and target.startswith("SS"):
             status, rule = "violation", "app-target-imports"
-        if status != "ok":
-            ref = next(r["ref"] for r in rules if r["id"] == rule)
-            if status == "violation":
-                findings.append(_finding(rule, ref, "forbidden-edge", f"{name} imports {target}", info["id"], to["id"], evidence_use[0], evidence_use[1]))
         declared_edge = declared_by_pair.get((info["id"], to["id"]))
+        if status == "violation" and declared_edge is not None and declared_edge.get("status") == "violation" and declared_edge.get("rule") == rule:
+            # the declared edge already carries this violation: attach the import as evidence, no second finding or edge
+            declared_edge["verified"] = True
+            declared_edge["observedEvidence"] = {"path": evidence_use[0], "line": evidence_use[1], "occurrences": len(uses)}
+            continue
+        if status == "violation":
+            ref = next(r["ref"] for r in rules if r["id"] == rule)
+            findings.append(_finding(rule, ref, "forbidden-edge", f"{name} imports {target}", info["id"], to["id"], evidence_use[0], evidence_use[1]))
         if declared_edge is not None and status == "ok":
             declared_edge["verified"] = True  # the declared dependency is used: an import proves it
             declared_edge["observedEvidence"] = {"path": uses[0][0], "line": uses[0][1], "occurrences": len(uses)}
