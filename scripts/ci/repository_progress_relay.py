@@ -24,6 +24,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agent_state_rpc import rpc_request  # noqa: E402
+
 PREFIX = b"CI_PROGRESS_V1 "
 FIXED_WRAPPERS = (
     "source-admission",
@@ -450,22 +453,9 @@ class AgentStateReporter:
             raise ReportError("transport", transient=True) from None
 
     def report(self, ci_run_id: str, projection: Mapping[str, object]) -> str:
-        data = json.dumps(
-            {"p_ci_run_id": ci_run_id, "p_progress": dict(projection)},
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        request = urllib.request.Request(
-            self.url + "/rest/v1/rpc/report_ci_run_progress",
-            data=data,
-            method="POST",
-            headers={
-                "apikey": self.key,
-                "Content-Type": "application/json",
-                "Content-Profile": "agent_api",
-                "Accept-Profile": "agent_api",
-            },
-        )
+        request = rpc_request(
+            self.url, self.key, "report_ci_run_progress",
+            {"p_ci_run_id": ci_run_id, "p_progress": dict(projection)}, sort_keys=True)
         last_error: ReportError | None = None
         for attempt in range(MAX_REPORT_ATTEMPTS):
             try:
