@@ -28,8 +28,11 @@ so it survives code moving inside a file.
 ## Report-only
 
 * Findings never fail the run. A tool that could not run (`error`, e.g. unreadable output or a missing analyzer) exits 1. A partial scan (a file a tool could not parse) is reported as `partial`, not as a failure.
-* The report is only written (`--out/report.json`); there is no upload and no quality-specific secret here. Sending it
-  to Agent State is ci-workflows #1291.
+* `run` writes `--out/report.json`. `upload --report <file>` (ci-workflows #1291) maps it to the Agent State quality report
+  contract and calls `agent_api.upload_quality_report` with the Agent State access the CI already has
+  (`AGENT_STATE_SUPABASE_URL`, `AGENT_STATE_SUPABASE_SECRET_KEY` in its environment); there is no
+  quality-specific token or secret. A failed upload exits 1 (findings never do). Which job runs it is pending an owner decision (ci-workflows #1291). The import accepts a request only
+  once it is terminal, so a `ci_mismatch` answer is retried a bounded number of times.
 * Raw XML, JSON and SARIF are the files in `--out`; the workflow stores them in S3 next to the request log.
 
 Tests: `tests/test_quality_report.py` (fixture output of each analyzer: clone group with several locations, rule
