@@ -54,6 +54,7 @@ scripts:
   ci_release: scripts/ci/ci_release.py
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
+  run_tests: scripts/ci/run_tests.py
   github_issue_dependency_projection: scripts/ci/github_issue_dependency_projection.py
   repository_test_fixtures: scripts/ci/repository_test_fixtures.py
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py
