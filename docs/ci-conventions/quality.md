@@ -25,6 +25,24 @@ tracked and is part of the config hash.
 `locations[]` (several for a clone group), `fingerprint`). A fingerprint ignores line numbers and numbers in messages,
 so it survives code moving inside a file.
 
+## Architecture section (#1233)
+
+`report.json` also carries `architecture` (`schemaVersion` 1) from `scripts/ci/quality_architecture.py`, always at the
+exact scanned `commit`: `modules[]` (stable `id` `swift:<target>` or `gradle:<path>`, `name`, `kind`, `root`, declared
+`role` only, `manifest`, optional `graphify` links), `edges[]` (`from`, `to`, `kind` `declared|observed|inferred`,
+`status` `ok|violation|exception|candidate`, `evidence` path and line, `rule`, `configuration`; a declared edge proven by
+an import has `verified`), `rules[]` (`id`, `ref` to the repository file that defines it), `findings[]` (a broken rule
+with evidence: forbidden edge, forbidden cycle, test support in production), `candidates[]` (hotspots, never findings),
+`graph` (`missing|stale|current`, revision) and `counts`. Size is bounded (`truncated`).
+
+* swift: `Packages/*/Package.swift` and target imports, ruled by `scripts/spm/allowed-dependencies.json`,
+  `test-support-import-baseline.txt` (exceptions) and `APP_TARGET_IMPORTS` of `check-package-dependencies.py`.
+* kotlin: `settings.gradle.kts` and `project(":x")` dependencies; the test-support rule constants of
+  `scripts/guards/check_no_test_support_in_production.py`. Production-configuration cycles only. No observed edges.
+* `--graph <file>` (optional Graphify export: `revision`, `commit`, `modules{id:{paths,symbols,specs,tests}}`,
+  `inferredEdges[]`): a different `commit` marks it `stale`, an absent or unreadable file `missing`. Inferred edges are
+  candidates, never violations; findings never read the graph.
+
 ## Report-only
 
 * Findings never fail the run. A tool that could not run (`error`, e.g. unreadable output or a missing analyzer) exits 1. A partial scan (a file a tool could not parse) is reported as `partial`, not as a failure.
@@ -32,5 +50,5 @@ so it survives code moving inside a file.
   to Agent State is ci-workflows #1291.
 * Raw XML, JSON and SARIF are the files in `--out`; the workflow stores them in S3 next to the request log.
 
-Tests: `tests/test_quality_report.py` (fixture output of each analyzer: clone group with several locations, rule
+Tests: `tests/test_quality_architecture.py` (allowed, forbidden, exception, cycle, missing/stale graph, inferred edge) and `tests/test_quality_report.py` (fixture output of each analyzer: clone group with several locations, rule
 findings, tool error, empty scan, partial scan, and exit-code behaviour).
