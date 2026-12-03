@@ -120,6 +120,10 @@ name: Repository-owned CI
         required: false
       REGISTRY_WRITE_TOKEN:
         required: false
+      QUALITY_UPLOAD_URL:
+        required: false
+      QUALITY_UPLOAD_TOKEN:
+        required: false
       APPLE_TEAM_ID:
         required: false
       APP_STORE_CONNECT_KEY_ID:
@@ -362,7 +366,7 @@ jobs:
                 echo "repository quality requires a branch or commit source" >&2
                 exit 2
               }
-              entrypoint=.ci/quality.sh
+              entrypoint=central:quality_report
               ;;
             build) entrypoint=.ci/build.sh ;;
             test) entrypoint=.ci/test.sh ;;
@@ -535,7 +539,8 @@ jobs:
           pairs = []
           for stage in ladder:
               stage_entrypoint = entrypoints.get(stage)
-              if not isinstance(stage_entrypoint, str) or re.fullmatch(r"\.ci/[a-z][a-z-]{0,31}\.sh", stage_entrypoint) is None:
+              central_quality = stage == "quality" and stage_entrypoint == "central:quality_report"
+              if not isinstance(stage_entrypoint, str) or (not central_quality and re.fullmatch(r"\.ci/[a-z][a-z-]{0,31}\.sh", stage_entrypoint) is None):
                   raise SystemExit("repository CI stage ladder entrypoint disagrees with the reviewed contract")
               pairs.append(f"{stage}={stage_entrypoint}")
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
@@ -614,6 +619,16 @@ jobs:
             echo "repository source checkout is not clean" >&2
             exit 2
           }
+          if test "${ENTRYPOINT}" = central:quality_report; then
+            # ci-workflows #1286: quality runs the generic Central entry (central-ci/scripts/ci/quality_report.py)
+            # per language family; the repository supplies no entrypoint, only the exact clean checkout.
+            {
+              printf 'source_sha=%s\n' "${source_sha}"
+              printf 'stage_ladder=%s\n' "quality=central:quality_report"
+              printf 'skipped_stages=\n'
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           git -C source ls-files --error-unmatch -- "${ENTRYPOINT}" >/dev/null || {
             echo "requested fixed repository entrypoint is not tracked" >&2
             exit 2
@@ -1358,6 +1373,10 @@ jobs:
           CI_SECRET_FIXTURE_XTREAM_USERNAME: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' && secrets.XTREAM_USERNAME || '' }}
           CI_SECRET_FIXTURE_XTREAM_PASSWORD: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' && secrets.XTREAM_PASSWORD || '' }}
           CI_SECRET_REGISTRY_WRITE_TOKEN: ${{ secrets.REGISTRY_WRITE_TOKEN }}
+          CI_SECRET_QUALITY_UPLOAD_URL: ${{ inputs.operation == 'quality' && secrets.QUALITY_UPLOAD_URL || '' }}
+          CI_SECRET_QUALITY_UPLOAD_TOKEN: ${{ inputs.operation == 'quality' && secrets.QUALITY_UPLOAD_TOKEN || '' }}
+          QUALITY_SOURCE_REF: ${{ inputs.ref }}
+          QUALITY_REQUEST_ID: ${{ inputs.request_id }}
           CI_SECRET_BACKUP_S3_ENDPOINT: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_ENDPOINT || '' }}
           CI_SECRET_BACKUP_S3_BUCKET: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_BUCKET || '' }}
           CI_SECRET_BACKUP_S3_REGION: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_REGION || '' }}
@@ -1377,6 +1396,8 @@ jobs:
           protected_http_scenario="${CI_SECRET_PROTECTED_DEPLOYED_HTTP_SCENARIO:-}"
           protected_websocket_scenario="${CI_SECRET_PROTECTED_DEPLOYED_WEBSOCKET_SCENARIO:-}"
           protected_setup_credential="${CI_SECRET_PROTECTED_DEPLOYED_SETUP_CREDENTIAL:-}"
+          quality_upload_url="${CI_SECRET_QUALITY_UPLOAD_URL:-}"
+          quality_upload_token="${CI_SECRET_QUALITY_UPLOAD_TOKEN:-}"
           backup_s3_endpoint="${CI_SECRET_BACKUP_S3_ENDPOINT:-}"
           backup_s3_bucket="${CI_SECRET_BACKUP_S3_BUCKET:-}"
           backup_s3_region="${CI_SECRET_BACKUP_S3_REGION:-}"
@@ -1554,6 +1575,8 @@ jobs:
             CI_SECRET_FIXTURE_XTREAM_USERNAME \
             CI_SECRET_FIXTURE_XTREAM_PASSWORD \
             CI_SECRET_REGISTRY_WRITE_TOKEN \
+            CI_SECRET_QUALITY_UPLOAD_URL \
+            CI_SECRET_QUALITY_UPLOAD_TOKEN \
             CI_SECRET_BACKUP_S3_ENDPOINT \
             CI_SECRET_BACKUP_S3_BUCKET \
             CI_SECRET_BACKUP_S3_REGION \
@@ -1589,6 +1612,25 @@ jobs:
               stage_started="$(date +%s)"
               if test "${OPERATION}" = device-test; then
                 python3 ../central-ci/scripts/ci/repository_apple_physical_device.py execute
+              elif test "${stage}" = quality; then
+                # ci-workflows #1286: the generic Central quality entry per language family (swift, kotlin);
+                # findings never fail the run, a tool or upload failure does. Raw analyzer output goes to
+                # CI_ARTIFACT_DIR/quality (the evidence archive uploaded to S3 next to the log).
+                quality_family="$(python3 ../central-ci/scripts/ci/quality_family.py --source .)" || quality_family=""
+                if test -n "${quality_family}"; then
+                  QUALITY_UPLOAD_URL="${quality_upload_url}" \
+                  QUALITY_UPLOAD_TOKEN="${quality_upload_token}" \
+                    python3 ../central-ci/scripts/ci/quality_report.py run \
+                      --family "${quality_family}" \
+                      --source . \
+                      --out "${CI_ARTIFACT_DIR}/quality" \
+                      --project "${SOURCE_REPOSITORY#*/}" \
+                      --repository "${SOURCE_REPOSITORY}" \
+                      --request-id "${QUALITY_REQUEST_ID}" \
+                      --branch "${QUALITY_SOURCE_REF}"
+                else
+                  false
+                fi
               elif test "${BACKUP_S3_READ_ENABLED}" = true; then
                 CI_BACKUP_S3_ENDPOINT="${backup_s3_endpoint}" \
                 CI_BACKUP_S3_BUCKET="${backup_s3_bucket}" \
@@ -1617,7 +1659,7 @@ jobs:
           status="${pipeline_status[0]}"
           capture_status="${pipeline_status[1]}"
           set -e
-          unset backup_s3_endpoint backup_s3_bucket backup_s3_region backup_s3_access_key_id backup_s3_secret_access_key
+          unset quality_upload_url quality_upload_token backup_s3_endpoint backup_s3_bucket backup_s3_region backup_s3_access_key_id backup_s3_secret_access_key
           stop_runtime_probe
           if test -n "${runtime_probe_path}" && test -s "${runtime_probe_path}"; then
             if ! python3 central-ci/scripts/ci/repository_runtime_probe.py summary \
@@ -1968,6 +2010,8 @@ jobs:
           CI_SECRET_FIXTURE_XTREAM_USERNAME: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' && secrets.XTREAM_USERNAME || '' }}
           CI_SECRET_FIXTURE_XTREAM_PASSWORD: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' && secrets.XTREAM_PASSWORD || '' }}
           CI_SECRET_REGISTRY_WRITE_TOKEN: ${{ secrets.REGISTRY_WRITE_TOKEN }}
+          CI_SECRET_QUALITY_UPLOAD_URL: ${{ inputs.operation == 'quality' && secrets.QUALITY_UPLOAD_URL || '' }}
+          CI_SECRET_QUALITY_UPLOAD_TOKEN: ${{ inputs.operation == 'quality' && secrets.QUALITY_UPLOAD_TOKEN || '' }}
           CI_SECRET_BACKUP_S3_ENDPOINT: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_ENDPOINT || '' }}
           CI_SECRET_BACKUP_S3_BUCKET: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_BUCKET || '' }}
           CI_SECRET_BACKUP_S3_REGION: ${{ steps.capabilities.outputs.backup_s3_read == 'true' && secrets.BACKUP_S3_REGION || '' }}

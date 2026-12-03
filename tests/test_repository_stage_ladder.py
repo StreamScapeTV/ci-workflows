@@ -129,7 +129,7 @@ class StageLadderTests(unittest.TestCase):
                 out.write_text("", encoding="utf-8")
                 subprocess.run(["bash", "-c", step["run"]], env={**os.environ, "PARENT": "repository-plan",
                                "SOURCE_REPOSITORY": "example/app", "OPERATION": "quality",
-                               "STAGE_LADDER": "quality=.ci/quality.sh", "HOST_OS": host,
+                               "STAGE_LADDER": "quality=central:quality_report", "HOST_OS": host,
                                "LANE": "all", "GITHUB_OUTPUT": str(out)}, check=True)
                 capabilities = _outputs(out)
                 for name in ("integration_test_fixtures", "registry_oci_publish", "apple_physical_device",
@@ -158,7 +158,7 @@ class StageLadderTests(unittest.TestCase):
             with self.subTest(host=host):
                 result = self.request("quality", host_os=host)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.outputs["stage_ladder"], "quality=.ci/quality.sh")
+                self.assertEqual(result.outputs["stage_ladder"], "quality=central:quality_report")
                 self.assertEqual(json.loads(result.outputs["semantic_inputs_json"])["inputs"], {})
                 self.assertNotEqual(self.request("quality", host_os=host, semantic={"product_target": "App"}).returncode, 0)
         for lane in ("lint", "main"):
@@ -261,17 +261,97 @@ class StageLadderTests(unittest.TestCase):
             self.assertIn("ui-test exit=0", (root / "summary").read_text())
             self.assertIn("stage_results=lint exit=0", (root / "outputs").read_text())
 
-    def test_quality_reported_findings_succeed_but_scanner_failure_is_visible(self) -> None:
-        for exit_code in (0, 2):
-            with self.subTest(exit_code=exit_code), tempfile.TemporaryDirectory() as td:
+    def execute_quality(self, root: Path, files: dict[str, str], stub_exit: int, *, upload: bool = True):
+        """Runs the quality stage with a stub quality_report.py (the real one has its own tests)."""
+        source = root / "source"
+        source.mkdir()
+        for name, body in files.items():
+            (source / name).write_text(body, encoding="utf-8")
+        git = ["git", "-C", str(source), "-c", "user.email=t@example.invalid", "-c", "user.name=t"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        subprocess.run(git + ["add", "."], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "fixture"], check=True)
+        central = root / "central-real"
+        scripts = central / "scripts/ci"
+        scripts.mkdir(parents=True)
+        for item in (ROOT / "scripts/ci").iterdir():
+            if item.name != "quality_report.py":
+                (scripts / item.name).symlink_to(item)
+        (scripts / "quality_report.py").write_text(
+            "import os, sys\n"
+            "print('stub quality args', *sys.argv[1:])\n"
+            "print('stub upload', os.environ.get('QUALITY_UPLOAD_URL', ''), os.environ.get('QUALITY_UPLOAD_TOKEN', ''))\n"
+            f"raise SystemExit({stub_exit})\n", encoding="utf-8")
+        step = self.steps["Execute fixed repository-owned entrypoint"]
+        (root / "central-ci").symlink_to(central, target_is_directory=True)
+        log = root / "private.log"
+        log.write_text("", encoding="utf-8")
+        for name in ("logs", "artifacts"):
+            (root / name).mkdir()
+        env = {**os.environ, **{key: "" for key in step["env"]},
+               "OPERATION": "quality", "HOST_OS": "linux", "HOST_CLASS": "hosted",
+               "ENTRYPOINT": "central:quality_report", "STAGE_LADDER": "quality=central:quality_report",
+               "SKIPPED_STAGES": "", "NORMALIZED_INPUTS": '{"inputs":{},"schemaVersion":1}',
+               "AUTH_ENABLED": "false", "CHECKPOINT_ENABLED": "false",
+               "SOURCE_REPOSITORY": "StreamScapeTV/iptv-android", "QUALITY_SOURCE_REF": "develop",
+               "QUALITY_REQUEST_ID": "req-1",
+               "CI_SECRET_QUALITY_UPLOAD_URL": "https://upload.example.invalid/fn" if upload else "",
+               "CI_SECRET_QUALITY_UPLOAD_TOKEN": "tok-1" if upload else "",
+               "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
+               "CI_LOG": str(log), "CI_LOG_DIR": str(root / "logs"),
+               "CI_ARTIFACT_DIR": str(root / "artifacts"), "CI_PROGRESS_FILE": str(root / "progress"),
+               "GITHUB_OUTPUT": str(root / "outputs"), "GITHUB_STEP_SUMMARY": str(root / "summary")}
+        result = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=30)
+        return result, log.read_text(encoding="utf-8")
+
+    def test_quality_runs_the_central_entry_for_the_detected_family_and_needs_no_repository_script(self) -> None:
+        # ci-workflows #1286: no .ci/quality.sh is tracked; the family comes from the tracked build files.
+        for files, family in (({"build.gradle.kts": "x"}, "kotlin"), ({"Package.swift": "x"}, "swift")):
+            with self.subTest(family=family), tempfile.TemporaryDirectory() as td:
                 root = Path(td)
-                self.make_source(root, {"quality.sh": f"echo findings-reported; exit {exit_code}",
-                                        "build.sh": "echo unexpected-build", "test.sh": "echo unexpected-test"})
-                result, log = self.execute(root, "quality", "quality=.ci/quality.sh")
-                self.assertEqual(result.returncode, exit_code, result.stderr)
-                self.assertIn("findings-reported", log)
-                self.assertNotIn("unexpected-build", log)
-                self.assertNotIn("unexpected-test", log)
+                result, log = self.execute_quality(root, files, 0)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"stub quality args run --family {family} --source . --out {root}/artifacts/quality "
+                              "--project iptv-android --repository StreamScapeTV/iptv-android "
+                              "--request-id req-1 --branch develop", log)
+                self.assertIn("stub upload https://upload.example.invalid/fn tok-1", log)
+                self.assertRegex(log, r"\nquality exit=0 seconds=\d+\n")
+
+    def test_quality_tool_or_upload_failure_fails_the_request(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            result, log = self.execute_quality(Path(td), {"build.gradle": "x"}, 1)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("quality exit=1", log)
+
+    def test_quality_without_one_language_family_fails_and_runs_no_analyzer(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            result, log = self.execute_quality(Path(td), {"README.md": "x"}, 0)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("cannot choose one language family", log)
+            self.assertNotIn("stub quality args", log)
+
+    def test_quality_upload_secrets_reach_only_the_quality_operation(self) -> None:
+        for name in ("repository.yml", "repository-plan.yml"):
+            workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+            self.assertIn("QUALITY_UPLOAD_URL", workflow["on"]["workflow_call"]["secrets"])
+            self.assertIn("QUALITY_UPLOAD_TOKEN", workflow["on"]["workflow_call"]["secrets"])
+        plan = yaml.safe_load((ROOT / ".github/workflows/repository-plan.yml").read_text(encoding="utf-8"))
+        dispatch = yaml.safe_load((ROOT / ".github/workflows/central-ci-dispatch.yml").read_text(encoding="utf-8"))
+        passed = [plan["jobs"]["execute"]["secrets"], dispatch["jobs"]["repository"]["secrets"]]
+        for secrets in passed:
+            for name in ("QUALITY_UPLOAD_URL", "QUALITY_UPLOAD_TOKEN"):
+                self.assertIn("'quality' &&", secrets[name])
+                self.assertIn(f"secrets.{name}", secrets[name])
+
+    def test_quality_source_admission_needs_no_tracked_entrypoint(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.make_source(root, {"build.sh": "exit 0"})
+            result = self.source_identity(root, "quality=central:quality_report", "central:quality_report")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.outputs["stage_ladder"], "quality=central:quality_report")
+            self.assertEqual(result.outputs["skipped_stages"], "")
 
     def test_lint_below_the_request_does_not_block(self) -> None:
         with tempfile.TemporaryDirectory() as td:

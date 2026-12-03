@@ -567,6 +567,8 @@ jobs:
       TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
       REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
       REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+      QUALITY_UPLOAD_URL: ${{ needs.request.outputs.test_profile == 'quality' && secrets.QUALITY_UPLOAD_URL || '' }}
+      QUALITY_UPLOAD_TOKEN: ${{ needs.request.outputs.test_profile == 'quality' && secrets.QUALITY_UPLOAD_TOKEN || '' }}
       APPLE_TEAM_ID: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APPLE_TEAM_ID || '' }}
       APP_STORE_CONNECT_KEY_ID: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
       APP_STORE_CONNECT_ISSUER_ID: ${{ needs.request.outputs.test_profile != 'quality' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
