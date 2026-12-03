@@ -6,7 +6,7 @@ inputs:
   loki_url:
     description: Base URL of Loki on the private network (the gateway published on the tailnet)
     required: false
-    default: "http://loki"
+    default: "http://loki.pizzly-bull.ts.net"
   phase:
     description: start or stop
     required: true

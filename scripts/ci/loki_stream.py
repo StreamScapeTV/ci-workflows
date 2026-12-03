@@ -31,7 +31,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Mapping
 
-DEFAULT_URL = "http://loki"
+DEFAULT_URL = "http://loki.pizzly-bull.ts.net"
 PUSH_PATH = "/loki/api/v1/push"
 READ_LIMIT_BYTES = 1024 * 1024
 MAX_LINE_BYTES = 60 * 1024
