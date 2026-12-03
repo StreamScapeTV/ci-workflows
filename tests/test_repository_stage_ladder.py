@@ -333,6 +333,10 @@ class StageLadderTests(unittest.TestCase):
         # owner, 3 Dec 2026: no QUALITY_UPLOAD_URL/TOKEN; the upload is ci-workflows #1291.
         for name in ("repository.yml", "repository-plan.yml", "central-ci-dispatch.yml"):
             self.assertNotIn("QUALITY_UPLOAD", (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        for path in (ROOT / "docs").rglob("*.md"):
+            text = path.read_text(encoding="utf-8").lower()
+            self.assertNotIn("quality upload secret", text, str(path))
+            self.assertNotIn("quality_upload", text, str(path))
 
     def test_quality_source_admission_needs_no_tracked_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as td:
