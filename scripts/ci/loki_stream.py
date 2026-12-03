@@ -214,7 +214,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("probe", "check", "stream"):
+    for name in ("check", "stream"):
         command = sub.add_parser(name)
         command.add_argument("--loki-url", default=DEFAULT_URL)
         if name == "stream":
@@ -230,9 +230,6 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     except LokiError as exc:
         print(exc, file=sys.stderr)
         return 1
-    if args.command == "probe":
-        print("true" if reachable(args.loki_url) else "false")
-        return 0
     if args.command == "check":
         if not reachable(args.loki_url):
             print(f"Loki log push failed: {args.loki_url} is not reachable from this job "

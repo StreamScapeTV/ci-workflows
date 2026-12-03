@@ -46,7 +46,8 @@ runs:
         LOKI_URL: ${{ inputs.loki_url }}
       run: |
         set -Eeuo pipefail
-        printf 'reachable=%s\n' "$(python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" probe --loki-url "${LOKI_URL}")" >> "${GITHUB_OUTPUT}"
+        if python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" check --loki-url "${LOKI_URL}" >/dev/null 2>&1; then reachable=true; else reachable=false; fi
+        printf 'reachable=%s\n' "${reachable}" >> "${GITHUB_OUTPUT}"
         if command -v tailscale >/dev/null 2>&1 && tailscale status >/dev/null 2>&1; then joined=true; else joined=false; fi
         printf 'joined=%s\n' "${joined}" >> "${GITHUB_OUTPUT}"
 
