@@ -293,7 +293,7 @@ class StageLadderTests(unittest.TestCase):
                "ENTRYPOINT": "central:quality_report", "STAGE_LADDER": "quality=central:quality_report",
                "SKIPPED_STAGES": "", "NORMALIZED_INPUTS": '{"inputs":{},"schemaVersion":1}',
                "AUTH_ENABLED": "false", "CHECKPOINT_ENABLED": "false",
-               "SOURCE_REPOSITORY": "StreamScapeTV/iptv-android", "QUALITY_SOURCE_REF": "develop",
+               "SOURCE_REPOSITORY": "organization/example-app", "QUALITY_SOURCE_REF": "develop",
                "QUALITY_REQUEST_ID": "req-1",
                "RUNNER_TEMP": str(root), "GITHUB_WORKSPACE": str(root),
                "CI_LOG": str(log), "CI_LOG_DIR": str(root / "logs"),
@@ -311,7 +311,7 @@ class StageLadderTests(unittest.TestCase):
                 result, log = self.execute_quality(root, files, 0)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"stub quality args run --family {family} --source . --out {root}/artifacts/quality "
-                              "--project iptv-android --repository StreamScapeTV/iptv-android "
+                              "--project example-app --repository organization/example-app "
                               "--request-id req-1 --branch develop", log)
                 self.assertIn("stub env []", log)
                 self.assertRegex(log, r"\nquality exit=0 seconds=\d+\n")
