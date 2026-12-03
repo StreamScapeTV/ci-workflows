@@ -283,7 +283,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
             adoption["fixedEntrypoints"],
             {
                 "lint": ".ci/lint.sh",
-                "quality": ".ci/quality.sh",
+                "quality": "central:quality_report",
                 "build": ".ci/build.sh",
                 "test": ".ci/test.sh",
                 "full": ".ci/test-full.sh",

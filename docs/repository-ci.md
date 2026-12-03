@@ -12,10 +12,10 @@ Central CI executes fixed tracked repository scripts and owns shared infrastruct
 | `test` | `.ci/test.sh` |
 | `full` | `.ci/test-full.sh` |
 | `ui-test` | `.ci/test-ui.sh` |
-| `quality` | `.ci/quality.sh` |
+| `quality` | `central:quality_report` (no repository script: Central's `scripts/ci/quality_report.py`, see [ci-conventions/quality.md](ci-conventions/quality.md)) |
 | `release` | `.ci/release.sh` |
 
-`quality` is an independent report-only, non-tag operation with no product semantic inputs. It runs only the fixed quality entrypoint, not the build/test ladder. Findings are reported by the product script; a scanner or tool failure remains a failed operation. Quality receives neither the Apple signing/App Store Connect bundle nor integration-test fixtures or release capabilities.
+`quality` is an independent report-only, non-tag operation with no product semantic inputs. It runs only Central's generic quality entry (`quality_report.py`, ci-workflows #1286) for the language family of the checkout (`quality_family.py`: swift or kotlin; both or neither fails), not the build/test ladder and no repository `.ci/quality.sh`. The normalized `report.json` and the raw analyzer output are stored in S3 in the evidence archive (`artifacts/quality/`); no quality-specific secret exists and the upload to Agent State is ci-workflows #1291. Findings never fail the run; a scanner or tool failure remains a failed operation. Quality receives neither the Apple signing/App Store Connect bundle nor integration-test fixtures or release capabilities.
 
 Each supported entrypoint must be tracked, executable, and regular. Unsupported operations must fail closed in the repository rather than inventing another Central profile.
 
