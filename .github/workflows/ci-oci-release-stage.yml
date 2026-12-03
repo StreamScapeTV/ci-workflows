@@ -122,18 +122,14 @@ jobs:
           : > "${RUNNER_TEMP}/ci-work/stage.log"
           chmod 600 "${RUNNER_TEMP}/ci-work/stage.log"
 
-      - name: Start live log stream to S3
-        uses: ./central-ci/actions/s3-log-stream
+      - name: Start live log stream to Loki
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: start
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: ${{ inputs.stage }}
           log_path: ${{ runner.temp }}/ci-work/stage.log
-          s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          s3_endpoint: ${{ secrets.S3_ENDPOINT }}
-          s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
@@ -183,9 +179,9 @@ jobs:
           work_dir: ${{ runner.temp }}/ci-work
           log_path: ${{ runner.temp }}/ci-work/stage.log
 
-      - name: Stop live log stream and write the merged log
+      - name: Stop live log stream and flush the rest
         if: ${{ always() }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: stop
           repository: ${{ inputs.repository }}

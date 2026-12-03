@@ -182,18 +182,14 @@ jobs:
           home: ${{ steps.native.outputs.home }}
           token: ${{ steps.setup.outputs.token }}
 
-      - name: Start live log stream to S3 (release)
-        uses: ./central-ci/actions/s3-log-stream
+      - name: Start live log stream to Loki (release)
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: start
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: release
           log_path: ${{ runner.temp }}/ci-work/stage-release.log
-          s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          s3_endpoint: ${{ secrets.S3_ENDPOINT }}
-          s3_bucket: ${{ secrets.S3_BUCKET }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
@@ -231,9 +227,9 @@ jobs:
             --git-config "${GIT_CONFIG_PATH}" \
             --s3-prefix "logs/${REPOSITORY##*/}/${REQUEST_ID}/release/"
 
-      - name: Stop live log stream and write the merged log (release)
+      - name: Stop live log stream and flush the rest (release)
         if: ${{ always() }}
-        uses: ./central-ci/actions/s3-log-stream
+        uses: ./central-ci/actions/loki-log-stream
         with:
           phase: stop
           repository: ${{ inputs.repository }}

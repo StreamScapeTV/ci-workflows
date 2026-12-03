@@ -8,9 +8,9 @@
   ``CI_RELEASE_SECRET_<NAME>`` as ``<NAME>`` (the store credentials its script reads), redacted like the rest.
 * Output is scrubbed line by line and appended to ``--log-path`` (flushed per line). It is NEVER echoed
   to the GitHub step log: the Actions UI shows only the status lines ``status()`` prints (stage started,
-  stage finished with its result and the S3 prefix). The shared ``actions/s3-log-stream`` action (started before this step, stopped
-  with ``if: always()`` after it) uploads that growing file as numbered chunks
-  ``logs/<project>/<request_id>/<stage>/<seq>.log`` plus a merged ``final.log``.
+  stage finished with its result and the S3 prefix). The shared ``actions/loki-log-stream`` action (started before this step, stopped
+  with ``if: always()`` after it) pushes that growing file line by line to
+  Loki (labels project, request_id, stage, source=github); no log object is written to S3.
 """
 from __future__ import annotations
 
