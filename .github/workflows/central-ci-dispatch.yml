@@ -215,6 +215,7 @@ jobs:
             steps.claim.outputs.is_tag == 'true' &&
             (
               steps.claim.outputs.workflow_key == 'release.repository' ||
+              steps.claim.outputs.workflow_key == 'release.mobile' ||
               steps.claim.outputs.workflow_key == 'release.android' ||
               steps.claim.outputs.workflow_key == 'release.apple' ||
               steps.claim.outputs.workflow_key == 'release.maven' ||
@@ -265,8 +266,9 @@ jobs:
                   "host_os": profile,
                   "semantic_inputs": semantic_inputs,
               }
-          elif workflow == "release.android":
-              if profile != "play":
+          elif workflow in {"release.android", "release.mobile"}:
+              expected_profile = "internal" if workflow == "release.mobile" else "play"
+              if profile != expected_profile:
                   raise SystemExit("release.android supports only the play profile")
               match = mobile_pattern.fullmatch(ref)
               if match is None:
@@ -623,9 +625,9 @@ jobs:
 
   apple_release:
     needs: request
-    if: ${{ needs.request.outputs.workflow_key == 'release.apple' && needs.request.outputs.test_profile == 'testflight' }}
+    if: ${{ (needs.request.outputs.workflow_key == 'release.apple' && needs.request.outputs.test_profile == 'testflight') || (needs.request.outputs.workflow_key == 'release.mobile' && needs.request.outputs.test_profile == 'internal') }}
     concurrency:
-      group: central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}
+      group: central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}-apple
       cancel-in-progress: false
     uses: ./.github/workflows/apple.yml
     with:
@@ -680,9 +682,9 @@ jobs:
 
   android_release:
     needs: request
-    if: ${{ needs.request.outputs.workflow_key == 'release.android' && needs.request.outputs.test_profile == 'play' }}
+    if: ${{ (needs.request.outputs.workflow_key == 'release.android' && needs.request.outputs.test_profile == 'play') || (needs.request.outputs.workflow_key == 'release.mobile' && needs.request.outputs.test_profile == 'internal') }}
     concurrency:
-      group: central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}
+      group: central-release-${{ needs.request.outputs.repository }}-${{ needs.request.outputs.workflow_key }}-${{ needs.request.outputs.test_profile }}-android
       cancel-in-progress: false
     uses: ./.github/workflows/android.yml
     with:
