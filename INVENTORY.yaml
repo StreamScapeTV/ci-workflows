@@ -60,6 +60,7 @@ scripts:
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py
   repository_macos_netrc: scripts/ci/repository_macos_netrc.py
   apple_credential_preflight: scripts/ci/apple_credential_preflight.py
+  apple_development_certificate_cleanup: scripts/ci/apple_development_certificate_cleanup.py
   central_ci_request: scripts/ci/central_ci_request.py
   agent_state_rpc: scripts/ci/agent_state_rpc.py
   quality_report: scripts/ci/quality_report.py
