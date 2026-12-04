@@ -2474,24 +2474,28 @@ jobs:
           test -f "${archive}"
           printf 'archive=%s\n' "${archive}" >> "${GITHUB_OUTPUT}"
 
-      - name: Upload private repository CI log to S3
-        id: log_upload
+      - name: Start pushing the scrubbed private repository CI log to Loki
+        id: log_stream
         if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
-        uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
+        uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
         with:
-          kind: logs
+          phase: start
           repository: ${{ inputs.repository }}
-          id: ${{ inputs.request_id || github.run_id }}
+          request_id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage || inputs.operation }}
-          file_path: ${{ runner.temp }}/central-repository-ci.log
-          file_name: ${{ inputs.log_final_name && 'final.log' || format('{0}-{1}-repository-{2}-{3}.txt', github.run_id, github.run_attempt, inputs.lane == 'lint' && 'lint' || inputs.operation, needs.resolve_host.outputs.host_os) }}
-          content_type: text/plain
-          s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          s3_endpoint: ${{ secrets.S3_ENDPOINT }}
-          s3_bucket: ${{ secrets.S3_BUCKET }}
+          log_path: ${{ runner.temp }}/central-repository-ci.log
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Flush the private repository CI log to Loki
+        id: log_upload
+        if: ${{ always() && steps.log_stream.outcome == 'success' }}
+        uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage || inputs.operation }}
 
       - name: Upload bounded repository CI evidence to S3
         id: evidence_upload

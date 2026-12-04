@@ -134,7 +134,8 @@ class WorkflowWiringTests(unittest.TestCase):
             self.assertLess(names.index('Write CI log failure summary'),
                             names.index('Scrub configured CI secrets from private log'), name)
             self.assertLess(names.index('Scrub configured CI secrets from private log'),
-                            names.index('Upload CI log to S3'), name)
+                            names.index('Start pushing the scrubbed CI log to Loki' if name == 'apple'
+                                        else 'Upload CI log to S3'), name)
 
     ALLOWED_UNWRAPPED = {
         # the product lane steps write their own command output into $CI_LOG (run_logged) and checkpoint it
