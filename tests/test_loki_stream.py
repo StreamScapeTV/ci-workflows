@@ -123,14 +123,6 @@ class ClientTests(unittest.TestCase):
             loki_stream.LokiClient("ftp://x")
 
 
-LEVEL_VECTORS = [
-    ("##[error]e: file:///A.kt:3:1 Unresolved reference", "error"), ("##[warning]WARNING: sun.misc.Unsafe", "warn"),
-    ("::error file=A.swift,line=3::cannot find 'Foo' in scope", "error"), ("::warning file=A.swift,line=9::unused", "warn"),
-    ("##[error]all good", "error"), ("::error::PASS tests", "error"),
-    ("error: cannot find 'Foo' in scope", "info"), ("** BUILD FAILED **", "info"), ("Traceback (most recent call last):", "info"),
-    ("warning: unused variable 'x'", "info"), ("Compiling Foo.swift", "info"), ("", "info"), ("#[error] no marker", "info"),
-    (" ##[error] indented is not a marker", "info"),
-]
 STEP_VECTORS = [
     ("== xcodebuild [test-KubeCore] test", "xcodebuild [test-KubeCore] test"), ("## stage lint", "lint"),
     ("##[group]Run tests", "Run tests"), ("+ .ci/test.sh", None), ("# header", None), ("==", None),
@@ -139,10 +131,6 @@ STEP_VECTORS = [
 
 class LogFormatTests(unittest.TestCase):
     """Log format v1: the vectors are the same as agent-runner/test/ci-loki-push.test.mjs (codex-skills #680)."""
-
-    def test_level_vectors(self):
-        for line, want in LEVEL_VECTORS:
-            self.assertEqual(loki_stream.line_level(line), want, line)
 
     def test_step_vectors(self):
         for line, want in STEP_VECTORS:
@@ -187,33 +175,32 @@ class StreamerTests(unittest.TestCase):
         s.step()
         self.assertEqual(self.opener.bodies[0]["streams"][0]["stream"]["os"], "macos")
 
-    def test_lines_carry_level_and_step_metadata_and_the_text_is_unchanged(self):
+    def test_lines_carry_step_metadata_only_and_the_text_is_unchanged(self):
         s = self.streamer()
-        self.append("# header\n== xcodebuild [t] test\nCompiling A.swift\n##[error]boom\n")
+        self.append("# header\n== xcodebuild [t] test\nCompiling A.swift\n[ERROR] boom\n")
         s.step()
         s.finish()
         values = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]]
-        self.assertEqual([(v[1], v[2]) for v in values], [
-            ("# header", {"level": "info"}),
-            ("== xcodebuild [t] test", {"level": "info", "step": "xcodebuild [t] test"}),
-            ("Compiling A.swift", {"level": "info", "step": "xcodebuild [t] test"}),
-            ("##[error]boom", {"level": "error", "step": "xcodebuild [t] test"}),
+        self.assertEqual([(v[1], v[2] if len(v) > 2 else None) for v in values], [
+            ("# header", None),
+            ("== xcodebuild [t] test", {"step": "xcodebuild [t] test"}),
+            ("Compiling A.swift", {"step": "xcodebuild [t] test"}),
+            ("[ERROR] boom", {"step": "xcodebuild [t] test"}),
         ])
-        self.append("##[warning]later\n")
+        self.append("[WARNING] later\n")
         s.step()
         s.finish()
         last = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]][-1]
-        self.assertEqual((last[1], last[2]), ("##[warning]later", {"level": "warn", "step": "xcodebuild [t] test"}))
+        self.assertEqual((last[1], last[2]), ("[WARNING] later", {"step": "xcodebuild [t] test"}))
 
-    def test_the_scrubbed_text_is_what_is_classified_and_pushed(self):
+    def test_the_scrubbed_text_is_what_is_pushed(self):
         s = self.streamer(environ={"CI_SECRET_X": "failed-token-1234"})
         self.append("using failed-token-1234 now\n")
         s.step()
         s.finish()
         lines = self.opener.lines()
         self.assertEqual(lines, ["using [REDACTED] now"])
-        meta = [v[2] for b in self.opener.bodies for st in b["streams"] for v in st["values"]]
-        self.assertEqual(meta, [{"level": "info"}])
+        self.assertEqual([len(v) for b in self.opener.bodies for st in b["streams"] for v in st["values"]], [2])
 
     def test_secret_split_across_steps_is_never_pushed(self):
         s = self.streamer({"CI_SECRET_TOKEN": SECRET})
