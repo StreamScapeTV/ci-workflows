@@ -265,6 +265,11 @@ class RunnerLabelWiringTests(unittest.TestCase):
                     expression = f"{secret}: ${{{{ inputs.operation == 'quality' && secrets.{secret} || '' }}}}"
                     self.assertEqual(text.count(expression), 1, expression)
                     text = text.replace(expression, "")
+                    declaration = f"      {secret}:\n        required: false\n"
+                    self.assertEqual(text.count(declaration), 1)
+                    document = workflow(name)
+                    self.assertEqual((document.get("on") or document[True])["workflow_call"]["secrets"][secret], {"required": False})
+                    text = text.replace(declaration, "")
             for forbidden in self.FORBIDDEN:
                 self.assertNotIn(forbidden, text, f"{name}: {forbidden}")
 
