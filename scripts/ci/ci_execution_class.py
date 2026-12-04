@@ -60,6 +60,7 @@ LABEL_HOST = {
     "ubuntu-latest": ("linux", "linux-hosted"),
     "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
     "macos-latest": ("macos", "macos-hosted"),
+    "xcode-27": ("macos", "macos-hosted"),
     "macos-latest-xl": ("macos", "macos-high-capacity"),
 }
 RUNNER_LABEL_OPTION = "runner_label"
