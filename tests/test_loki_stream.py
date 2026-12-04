@@ -124,20 +124,12 @@ class ClientTests(unittest.TestCase):
 
 
 LEVEL_VECTORS = [
-    ("error: cannot find 'Foo' in scope", "error"), ("** BUILD FAILED **", "error"),
-    ("Test Case '-[A t]' failed (0.1 seconds).", "error"), ("Traceback (most recent call last):", "error"),
-    ("FATAL: out of memory", "error"), ("Executed 12 tests, with 0 failures (0 unexpected)", "info"),
-    ("no errors found", "info"), ("Executed 5 tests, with 2 failures (0 unexpected)", "error"),
-    ("2 errors generated.", "error"), ("Uncaught exceptions: 1", "error"), ("warning: unused variable 'x'", "warn"),
-    ("WARN deprecated API", "warn"), ("Compiling Foo.swift", "info"), ("", "info"),
-    ("✔ throws on a network error (1.2ms)", "info"), ("✔ a failed push leaves the offset", "info"),
-    ("ℹ fail 0", "info"), ("ℹ failures 2", "error"), ("ok: connection failed", "error"),
-    ("PASSWORD error", "error"), ("ok 3 - handles failure", "info"), ("PASS tests/error.test.js", "info"),
-    ("+ grep -c error log.txt", "info"), ("✖ throws on a network error (1.2ms)", "error"),
-    ("not ok 3 - handles failure", "error"),
     ("##[error]e: file:///A.kt:3:1 Unresolved reference", "error"), ("##[warning]WARNING: sun.misc.Unsafe", "warn"),
     ("::error file=A.swift,line=3::cannot find 'Foo' in scope", "error"), ("::warning file=A.swift,line=9::unused", "warn"),
-    ("##[error]all good", "error"), ("::error::PASS tests", "error"), ("#[note] no marker", "info"),
+    ("##[error]all good", "error"), ("::error::PASS tests", "error"),
+    ("error: cannot find 'Foo' in scope", "info"), ("** BUILD FAILED **", "info"), ("Traceback (most recent call last):", "info"),
+    ("warning: unused variable 'x'", "info"), ("Compiling Foo.swift", "info"), ("", "info"), ("#[error] no marker", "info"),
+    (" ##[error] indented is not a marker", "info"),
 ]
 STEP_VECTORS = [
     ("== xcodebuild [test-KubeCore] test", "xcodebuild [test-KubeCore] test"), ("## stage lint", "lint"),
@@ -197,7 +189,7 @@ class StreamerTests(unittest.TestCase):
 
     def test_lines_carry_level_and_step_metadata_and_the_text_is_unchanged(self):
         s = self.streamer()
-        self.append("# header\n== xcodebuild [t] test\nCompiling A.swift\nerror: boom\n")
+        self.append("# header\n== xcodebuild [t] test\nCompiling A.swift\n##[error]boom\n")
         s.step()
         s.finish()
         values = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]]
@@ -205,13 +197,13 @@ class StreamerTests(unittest.TestCase):
             ("# header", {"level": "info"}),
             ("== xcodebuild [t] test", {"level": "info", "step": "xcodebuild [t] test"}),
             ("Compiling A.swift", {"level": "info", "step": "xcodebuild [t] test"}),
-            ("error: boom", {"level": "error", "step": "xcodebuild [t] test"}),
+            ("##[error]boom", {"level": "error", "step": "xcodebuild [t] test"}),
         ])
-        self.append("warning: later\n")
+        self.append("##[warning]later\n")
         s.step()
         s.finish()
         last = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]][-1]
-        self.assertEqual((last[1], last[2]), ("warning: later", {"level": "warn", "step": "xcodebuild [t] test"}))
+        self.assertEqual((last[1], last[2]), ("##[warning]later", {"level": "warn", "step": "xcodebuild [t] test"}))
 
     def test_the_scrubbed_text_is_what_is_classified_and_pushed(self):
         s = self.streamer(environ={"CI_SECRET_X": "failed-token-1234"})
