@@ -649,6 +649,7 @@ jobs:
 
       - name: Revoke this run's throwaway Apple development certificates
         if: ${{ always() && inputs.test_profile == 'testflight' }}
+        timeout-minutes: 5
         shell: bash
         env:
           CI_APPLE_TESTFLIGHT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}

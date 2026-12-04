@@ -29,6 +29,7 @@ import urllib.parse
 import urllib.request
 
 import apple_credential_preflight as preflight
+import repository_apple_physical_device as signing
 
 API_URL = preflight.API_URL
 THROWAWAY_NAME = "Created via API"
@@ -62,8 +63,11 @@ def local_serials() -> list[str]:
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20, check=False,
         ).stdout.decode("ascii", "ignore")
         match = re.fullmatch(r"serial=([0-9A-Fa-f]{1,64})\s*", out)
-        if match and match.group(1).upper() not in serials:
-            serials.append(match.group(1).upper())
+        if match:
+            # The API compares the unsigned hex form: openssl prints a leading zero nibble the API does not.
+            canonical = signing._canonical_certificate_serial(match.group(1))
+            if canonical not in serials:
+                serials.append(canonical)
     return serials[:MAX_CERTIFICATES]
 
 

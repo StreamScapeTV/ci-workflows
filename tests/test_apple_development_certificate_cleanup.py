@@ -33,6 +33,12 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
         self.assertIsNone(cleanup.throwaway_certificate_id("j", "AA", lambda m, u, j: (403, b"")))
         self.assertIsNone(cleanup.throwaway_certificate_id("j", "AA", lambda m, u, j: (200, b"not json")))
 
+    def test_local_serials_use_the_api_form_without_leading_zeros(self) -> None:
+        pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+        calls = iter([type("R", (), {"stdout": pem.encode()})(), type("R", (), {"stdout": b"serial=0ABC12\n"})()])
+        with patch.object(cleanup.subprocess, "run", side_effect=lambda *a, **k: next(calls)):
+            self.assertEqual(cleanup.local_serials(), ["ABC12"])
+
     def _root(self, with_key=True):
         root = Path(tempfile.mkdtemp())
         if with_key:
@@ -96,6 +102,7 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
         self.assertIn("testflight", step["if"])
         self.assertEqual(set(step["env"]), {"CI_APPLE_TESTFLIGHT_KEY_ID", "CI_APPLE_TESTFLIGHT_ISSUER_ID"})
         self.assertNotIn("continue-on-error", step)
+        self.assertEqual(step["timeout-minutes"], 5)
         self.assertLess(names.index("Run fixed Apple lane"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index("Clean TestFlight credential and release state"))
 
