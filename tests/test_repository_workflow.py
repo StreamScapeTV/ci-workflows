@@ -1375,6 +1375,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         # the pusher holds no credential in its environment: values on stdin, minimal environment
         self.assertIn("--secrets-stdin", script)
         self.assertIn("env -i PATH=", script)
+        self.assertIn('LOKI_ALLOY_DIR="${LOKI_ALLOY_DIR:-}"', script)  # the cached Alloy release (set by the connect phase)
         # an unreachable Loki does not stop the product; the end-of-run push reports it
         self.assertTrue(connect["continue-on-error"])
         self.assertEqual(execute["env"]["LOKI_LIVE"], "${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}")

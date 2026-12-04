@@ -1571,7 +1571,7 @@ jobs:
             # the pusher gets the CI_SECRET_* values on stdin and a minimal environment: product code runs as the
             # same user and must not read them from /proc/<pid>/environ
             ( python3 -c 'import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith("CI_SECRET_")}))' \
-                | env -i PATH="${PATH}" HOME="${HOME}" RUNNER_OS="${RUNNER_OS:-}" \
+                | env -i PATH="${PATH}" HOME="${HOME}" RUNNER_OS="${RUNNER_OS:-}" LOKI_ALLOY_DIR="${LOKI_ALLOY_DIR:-}" \
                   python3 central-ci/scripts/ci/loki_stream.py stream --secrets-stdin \
                   --repository "${SOURCE_REPOSITORY}" --request-id "${LOKI_REQUEST_ID}" --stage "${LOKI_STAGE}" \
                   --log-path "${CI_LOG}" --stop-file "${loki_state}.stop"; echo "${PIPESTATUS[1]}" > "${loki_state}.exit" ) \

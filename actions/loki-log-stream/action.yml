@@ -39,6 +39,25 @@ inputs:
 runs:
   using: composite
   steps:
+    - id: alloy_version
+      if: ${{ inputs.phase != 'stop' }}
+      shell: bash
+      run: echo "version=$(python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" version)" >> "${GITHUB_OUTPUT}"
+
+    # Alloy is cached like any tool: one download per version and runner image, restored by every later job (a self-hosted
+    # runner's tool cache persists, so it downloads once); loki_stream.py downloads and checks it only on a cache miss.
+    - name: Restore the Alloy release
+      if: ${{ inputs.phase != 'stop' }}
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.tool_cache }}/loki-alloy
+        key: loki-alloy-${{ steps.alloy_version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Point the shipper at the cached release
+      if: ${{ inputs.phase != 'stop' }}
+      shell: bash
+      run: echo "LOKI_ALLOY_DIR=${RUNNER_TOOL_CACHE}/loki-alloy" >> "${GITHUB_ENV}"
+
     - id: probe
       if: ${{ inputs.phase != 'stop' }}
       shell: bash

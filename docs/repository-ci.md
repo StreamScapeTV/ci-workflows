@@ -624,7 +624,8 @@ with `if: always()` after it) ships the growing log to Loki with stock Grafana A
 `request_id`, `stage`, `source=github`, `service_name=ci` and `os`. The redaction covers every `CI_SECRET_*`
 environment value (also `\n`-escaped, JSON-escaped, URL-quoted and base64) in one `stage.replace`; its configuration
 holds the values, so it is written 0600 and deleted as soon as Alloy is ready. At the stop the supervisor waits until
-Alloy has sent every line it read; a line Loki refuses or drops, or that is not sent within 60 s, fails the job. The
+Alloy has sent every line it read (the Alloy release is cached with `actions/cache` per version and runner image, and kept in
+`~/.cache/loki-alloy` on a machine that runs many jobs; it is downloaded and checked only on a cache miss); a line Loki refuses or drops, or that is not sent within 60 s, fails the job. The
 level of a line is not computed anywhere: the repository writes `[ERROR]`, `[WARNING]`, logfmt `level=` or JSON and
 Loki's own detection reads it (`detected_level`).
 
