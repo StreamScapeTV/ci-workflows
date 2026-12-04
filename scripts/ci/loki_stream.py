@@ -59,8 +59,18 @@ PASS_RE = re.compile(r"^[ \t]*(✔|✓|√|ok [0-9]|PASS |\+ )")  # ASCII-only c
 STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
 
 
+# A severity the source set itself (log format v1, owner 4 Dec 2026): the GitHub-style markers a build tool's formatter or a repository's `.ci` wrapper writes
+# (`##[error]`, `##[warning]`, xcbeautify's `::error ...` and `::warning ...`). They win over every guess below.
+ERROR_MARK_RE = re.compile(r"^(##\[error\]|::error[ :])")
+WARN_MARK_RE = re.compile(r"^(##\[warning\]|::warning[ :])")
+
+
 def line_level(line: str) -> str:
-    """error | warn | info. A line that says nothing failed is not an error; "0 errors, 3 failed" counts as info (known limit)."""
+    """error | warn | info. A source marker decides first; else a line that says nothing failed is not an error; "0 errors, 3 failed" counts as info (known limit)."""
+    if ERROR_MARK_RE.match(line):
+        return "error"
+    if WARN_MARK_RE.match(line):
+        return "warn"
     if PASS_RE.match(line):
         return "info"
     if ERROR_RE.search(line) and not NOT_ERROR_RE.search(line):
