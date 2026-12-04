@@ -1,6 +1,6 @@
 name: Stream a stage log to Loki
 
-description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background pusher that sends the scrubbed, growing log line by line with the labels project, request_id, stage, source=github, service_name=ci and os and the per-line fields level and step (log format v1) every few seconds, so the lines are visible in Grafana while the job runs; phase stop flushes the rest and ends it (run stop with if: always()). A failed push fails the job with a message naming Loki."
+description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase connect only joins the private network when needed and requires Loki to be reachable (for a workflow step that launches the pusher itself, so the pusher can hold the job's secrets for scrubbing: repository.yml); phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background pusher that sends the scrubbed, growing log line by line with the labels project, request_id, stage, source=github, service_name=ci and os and the per-line fields level and step (log format v1) every few seconds, so the lines are visible in Grafana while the job runs; phase stop flushes the rest and ends it (run stop with if: always()). A failed push fails the job with a message naming Loki."
 
 inputs:
   loki_url:
@@ -8,7 +8,7 @@ inputs:
     required: false
     default: "https://loki.faruqi.dev"
   phase:
-    description: start or stop
+    description: connect, start or stop
     required: true
   repository:
     description: Full GitHub repository name (owner/name); only the name becomes the project label
@@ -40,7 +40,7 @@ runs:
   using: composite
   steps:
     - id: probe
-      if: ${{ inputs.phase == 'start' }}
+      if: ${{ inputs.phase != 'stop' }}
       shell: bash
       env:
         LOKI_URL: ${{ inputs.loki_url }}
@@ -52,20 +52,21 @@ runs:
         printf 'joined=%s\n' "${joined}" >> "${GITHUB_OUTPUT}"
 
     - name: Connect private network for Loki
-      if: ${{ inputs.phase == 'start' && steps.probe.outputs.reachable != 'true' && steps.probe.outputs.joined != 'true' && runner.environment == 'github-hosted' }}
+      if: ${{ inputs.phase != 'stop' && steps.probe.outputs.reachable != 'true' && steps.probe.outputs.joined != 'true' && runner.environment == 'github-hosted' }}
       uses: StreamScapeTV/ci-workflows/actions/private-git@main
       env:
         TS_OAUTH_CLIENT_ID: ${{ inputs.ts_oauth_client_id }}
         TS_OAUTH_SECRET: ${{ inputs.ts_oauth_secret }}
 
     - name: Require Loki to be reachable
-      if: ${{ inputs.phase == 'start' }}
+      if: ${{ inputs.phase != 'stop' }}
       shell: bash
       env:
         LOKI_URL: ${{ inputs.loki_url }}
       run: python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" check --loki-url "${LOKI_URL}"
 
     - name: Start or stop the background pusher (no credential in its environment)
+      if: ${{ inputs.phase != 'connect' }}
       shell: bash
       env:
         STREAM_PHASE: ${{ inputs.phase }}
