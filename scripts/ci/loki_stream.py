@@ -51,11 +51,15 @@ SERVICE_NAME = "ci"
 ERROR_RE = re.compile(r"\b(errors?|fatal|failed|failures?|exceptions?|traceback|panic)\b", re.IGNORECASE)
 NOT_ERROR_RE = re.compile(r"\b(0|no|zero) (errors?|failures?|failed)\b", re.IGNORECASE)
 WARN_RE = re.compile(r"\bwarn(ing)?s?\b", re.IGNORECASE)
+# A line that starts with a pass or info mark, an ok/PASS result or a shell trace ("+ ") reports no problem even when it names one: info (codex-skills #681).
+PASS_RE = re.compile(r"^\s*(✔|✓|√|ℹ|ok\b|PASS\b|\+ )")
 STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
 
 
 def line_level(line: str) -> str:
     """error | warn | info. A line that says nothing failed is not an error; "0 errors, 3 failed" counts as info (known limit)."""
+    if PASS_RE.match(line):
+        return "info"
     if ERROR_RE.search(line) and not NOT_ERROR_RE.search(line):
         return "error"
     return "warn" if WARN_RE.search(line) else "info"

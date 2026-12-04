@@ -130,6 +130,10 @@ LEVEL_VECTORS = [
     ("no errors found", "info"), ("Executed 5 tests, with 2 failures (0 unexpected)", "error"),
     ("2 errors generated.", "error"), ("Uncaught exceptions: 1", "error"), ("warning: unused variable 'x'", "warn"),
     ("WARN deprecated API", "warn"), ("Compiling Foo.swift", "info"), ("", "info"),
+    ("✔ throws on a network error (1.2ms)", "info"), ("✔ a failed push leaves the offset", "info"),
+    ("ℹ fail 0", "info"), ("ok 3 - handles failure", "info"), ("PASS tests/error.test.js", "info"),
+    ("+ grep -c error log.txt", "info"), ("✖ throws on a network error (1.2ms)", "error"),
+    ("not ok 3 - handles failure", "error"),
 ]
 STEP_VECTORS = [
     ("== xcodebuild [test-KubeCore] test", "xcodebuild [test-KubeCore] test"), ("## stage lint", "lint"),
