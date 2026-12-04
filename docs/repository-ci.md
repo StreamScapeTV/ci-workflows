@@ -190,9 +190,12 @@ and `system-images` the repository's `.ci` installs.
 - **The target branch writes, every ref restores** (ci-workflows #1219, owner decision 131). The cache target
   branch is the source repository's default branch, read in step `Resolve the cache target branch`: `develop`
   for iptv-apple and iptv-android, `main` for streamscape-media. Only a non-tag run of that branch saves; feature
-  branches, pull requests, tags, a lint request and the lint lane only restore. Every dispatch runs on
-  ci-workflows `main`, so the workflow's own ref says nothing about the source. An unreadable default branch
-  saves nothing. No cache key carries a date.
+  branches, pull requests, tags, a lint request and the lint lane only restore. Every production dispatch runs on
+  ci-workflows `main`, so the workflow's own ref says nothing about the source. A run of this workflow on any
+  other ci-workflows ref (a feature branch or pull request that tries a change with a develop build) only
+  restores and saves none: GitHub scopes a cache to the ref of the run, runs on `main` cannot read it, and it counts
+  against the 10 GB limit (owner, 4 Dec 2026: the issue-1219 test branch had left about 2 GiB). An unreadable
+  default branch saves nothing. No cache key carries a date.
 - **Dependency caches** are keyed by a fingerprint of the dependency files alone and saved only when that key
   does not exist yet: Gradle `repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-<target>-deps-<fingerprint>`
   (modules, transforms, jars, the Gradle-version directories and `wrapper/dists`; saved by a successful run;
