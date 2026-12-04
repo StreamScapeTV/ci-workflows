@@ -18,9 +18,15 @@ COMMAND = STEPS['Run fixed Apple lane']
 class AppleLogCheckpointTests(unittest.TestCase):
     def test_seed_and_terminal_upload_share_exact_private_object_identity(self):
         seed = STEPS['Seed stable private Apple CI log object']
-        final = STEPS['Upload CI log to S3']
-        for key in ('kind', 'repository', 'id', 'file_name', 'content_type'):
-            self.assertEqual(seed['with'][key], final['with'][key])
+        start = STEPS['Start pushing the scrubbed CI log to Loki']
+        stop = STEPS['Flush the CI log to Loki']
+        # the final log goes to Loki (the reader of agent-runner ci logs), never to S3 again
+        self.assertEqual(start['with']['phase'], 'start')
+        self.assertEqual(stop['with']['phase'], 'stop')
+        for key in ('repository', 'stage'):
+            self.assertEqual(start['with'][key], stop['with'][key])
+        self.assertEqual(start['with']['request_id'], stop['with']['request_id'])
+        self.assertEqual(stop['id'], 'log_upload')
         self.assertTrue(seed['continue-on-error'])
         names = list(STEPS)
         self.assertLess(names.index('Prepare private Apple log checkpoint seed'), names.index('Run fixed Apple lane'))

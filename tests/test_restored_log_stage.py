@@ -84,8 +84,8 @@ class RestoredLogStageTests(unittest.TestCase):
             uploads = [step for step in log_uploads(load(name)) if step["with"]["content_type"] == "text/plain"]
             final = [step for step in uploads if step["with"]["file_name"] == "final.log"]
             with self.subTest(workflow=name):
-                # android: the play log; apple: the seed and the final upload share the checkpoint key
-                self.assertEqual(len(final), 1 if name == "android.yml" else 2)
+                # android: the play log; apple: the checkpoint seed (its final log goes to Loki, ci-workflows#1290)
+                self.assertEqual(len(final), 1)
 
     def test_repository_plan_threads_the_operation_and_final_name_of_a_single_os_plan(self) -> None:
         plan = load("repository-plan.yml")

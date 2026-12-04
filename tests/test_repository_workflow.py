@@ -1350,7 +1350,8 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         by_name = self.steps_by_name
         seed = by_name["Seed stable private repository CI log object"]
         execute = by_name["Execute fixed repository-owned entrypoint"]
-        final_upload = by_name["Upload private repository CI log to S3"]
+        final_start = by_name["Start pushing the scrubbed private repository CI log to Loki"]
+        final_stop = by_name["Flush the private repository CI log to Loki"]
 
         self.assertTrue(seed["continue-on-error"])
         self.assertEqual(
@@ -1368,9 +1369,16 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
             "github.run_id, github.run_attempt, inputs.lane == 'lint' && 'lint' || inputs.operation, needs.resolve_host.outputs.host_os) }}"
         )
         self.assertEqual(seed["with"]["file_name"], stable_name)
-        self.assertEqual(final_upload["with"]["file_name"], stable_name)
+        # the final log is pushed to Loki under the same stage label, never uploaded to S3 (ci-workflows#1290)
+        for step in (final_start, final_stop):
+            self.assertEqual(step["uses"], "StreamScapeTV/ci-workflows/actions/loki-log-stream@main")
+            self.assertNotIn("file_name", step["with"])
+        self.assertEqual(final_start["with"]["phase"], "start")
+        self.assertEqual(final_stop["with"]["phase"], "stop")
+        self.assertEqual(final_stop["id"], "log_upload")
+        self.assertEqual(final_start["with"]["log_path"], "${{ runner.temp }}/central-repository-ci.log")
         evidence_upload = by_name["Upload bounded repository CI evidence to S3"]
-        for step in (seed, final_upload, evidence_upload):
+        for step in (seed, final_start, final_stop, evidence_upload):
             self.assertEqual(step["with"]["stage"], "${{ inputs.log_stage || inputs.operation }}")
         inputs = self.workflow["on"]["workflow_call"]["inputs"]
         self.assertEqual(inputs["log_stage"]["default"], "")
@@ -1461,12 +1469,12 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         self.assertIn("artifact evidence symlink escapes its Central-owned root", package["run"])
         self.assertIn("stat.S_IFLNK", package["run"])
 
-        upload = by_name["Upload private repository CI log to S3"]
+        upload = by_name["Start pushing the scrubbed private repository CI log to Loki"]
         self.assertEqual(
             upload["uses"],
-            "StreamScapeTV/ci-workflows/actions/s3-upload@main",
+            "StreamScapeTV/ci-workflows/actions/loki-log-stream@main",
         )
-        self.assertEqual(upload["with"]["content_type"], "text/plain")
+        self.assertNotIn("content_type", upload["with"])
         evidence_upload = by_name[
             "Upload bounded repository CI evidence to S3"
         ]
@@ -1588,7 +1596,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         by_name = self.steps_by_name
         scrub = by_name["Scrub configured CI secrets from private text evidence"]["run"]
         package = by_name["Package bounded repository CI evidence"]["run"]
-        drive_if = by_name["Upload private repository CI log to S3"]["if"]
+        drive_if = by_name["Start pushing the scrubbed private repository CI log to Loki"]["if"]
         evidence_if = by_name["Upload bounded repository CI evidence to S3"]["if"]
         self.assertNotIn("steps.execute_contract.outcome == 'success'", drive_if)
         self.assertNotIn("steps.execute_contract.outcome == 'success'", evidence_if)
@@ -1750,7 +1758,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
 
             self.assertIn(
                 "steps.scrub.outcome == 'success'",
-                by_name["Upload private repository CI log to S3"]["if"],
+                by_name["Start pushing the scrubbed private repository CI log to Loki"]["if"],
             )
             self.assertIn(
                 "steps.evidence.outcome == 'success'",
@@ -1977,7 +1985,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
 
             self.assertIn(
                 "steps.scrub.outcome == 'success'",
-                self.steps_by_name["Upload private repository CI log to S3"]["if"],
+                self.steps_by_name["Start pushing the scrubbed private repository CI log to Loki"]["if"],
             )
 
     def test_large_result_directory_preserves_core_diagnostics_and_explicit_omission(self) -> None:
@@ -2252,7 +2260,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         script = by_name[
             "Scrub configured CI secrets from private text evidence"
         ]["run"]
-        drive_if = by_name["Upload private repository CI log to S3"]["if"]
+        drive_if = by_name["Start pushing the scrubbed private repository CI log to Loki"]["if"]
         evidence_if = by_name[
             "Upload bounded repository CI evidence to S3"
         ]["if"]
