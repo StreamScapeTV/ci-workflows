@@ -154,8 +154,11 @@ names what the project must provide.
 `ci_run_stage.py` appends the scrubbed output of a stage to one growing file. The shared
 `actions/loki-log-stream` action is started before the stage and stopped with `if: always()` after it:
 it pushes the file line by line every 2 s to Loki on the private network (`loki_url`, default
-`http://loki`) with the labels `project` (repository name), `request_id`, `stage` and `source=github`,
-so the lines are visible in Grafana while the job runs. No log object is written to S3 and Loki takes no
+`https://loki.faruqi.dev`) with the labels `project` (repository name), `request_id`, `stage`, `source=github`,
+`service_name=ci` and `os` (the runner OS), and the per-line Loki structured metadata `level` (`error`, `warn` or
+`info`) and `step` (the last `== <step>`, `## stage <name>` or `##[group]<name>` marker line; log format v1, the same
+classifier as the agent-runner's), so the lines and their fields are visible in Grafana while the job runs
+(`{request_id="<id>"} | level="error"` lists the errors). No log object is written to S3 and Loki takes no
 credential. The stage runner redacts every `CI_SECRET_*` value before it writes the log. A cancelled run
 still flushes: the stop step runs with `if: always()`. A failed push, or a Loki that is not reachable, fails
 the job with a `Loki log push failed` message (logs never go to the Actions log).

@@ -217,7 +217,7 @@ class LogStreamer:
             if self.step_name:
                 meta["step"] = self.step_name
             batch.append((self.last_ts, line, meta))
-            size += len(line) + 60
+            size += len(line.encode()) + len(self.step_name or "") * 2 + 120  # the line, its step twice (JSON escapes) and the framing
             if size >= MAX_BATCH_BYTES:
                 self.client.push(self.labels, batch)
                 batch, size = [], 0
