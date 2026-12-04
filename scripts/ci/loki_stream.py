@@ -4,8 +4,7 @@
 Central CI jobs push their log lines straight to Loki over the private network while the stage
 runs (owner decision, 2 Dec 2026: no log object is uploaded to S3; the lines are visible in Grafana
 as the job proceeds). Every line carries the labels project, request_id, stage, source=github, service_name=ci and
-os (RUNNER_OS), and Loki structured metadata (shown as fields by Grafana, never part of the line): level (error | warn |
-info) and step (the last "== <step>", "## stage <name>" or "##[group]<name>" marker line). This is log format v1, the
+os (RUNNER_OS), and the Loki structured metadata field step (shown by Grafana, never part of the line: the last "== <step>", "## stage <name>" or "##[group]<name>" marker line). This is log format v1, the
 same as the agent-runner's (codex-skills #680; its test vectors are the contract). The line text is unchanged.
 
 Secrets are scrubbed (CI_SECRET_* values, also as \\n-escaped, JSON-escaped, URL-quoted and base64)
@@ -52,20 +51,6 @@ MIN_VARIANT_BYTES = 6
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
 SERVICE_NAME = "ci"
 STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
-
-
-# The level is the SOURCE's (owner, 4 Dec 2026: the repository formats its own log, like a Spring Boot log4j layout; the infrastructure parses nothing): a line that starts with
-# the GitHub marker `##[error]`, `##[warning]`, `::error ` or `::warning ` (written by the repository's own build configuration, `.ci` wrapper or test reporter) is error or warn,
-# every other line is info.
-ERROR_MARK_RE = re.compile(r"^(##\[error\]|::error[ :])")
-WARN_MARK_RE = re.compile(r"^(##\[warning\]|::warning[ :])")
-
-
-def line_level(line: str) -> str:
-    """error | warn | info, from the marker the repository's own log carries; no marker is info."""
-    if ERROR_MARK_RE.match(line):
-        return "error"
-    return "warn" if WARN_MARK_RE.match(line) else "info"
 
 
 def line_step(line: str) -> str | None:
@@ -255,10 +240,8 @@ class LogStreamer:
         for line in lines:
             self.last_ts = max(self.last_ts + 1, self.clock_ns())
             self.step_name = line_step(line) or self.step_name
-            meta = {"level": line_level(line)}
-            if self.step_name:
-                meta["step"] = self.step_name
-            batch.append((self.last_ts, line, meta))
+            # the level is not computed here: Loki's own detection reads what the repository wrote ([ERROR], level=error, JSON)
+            batch.append((self.last_ts, line, {"step": self.step_name}) if self.step_name else (self.last_ts, line))
             size += len(line.encode()) + len(self.step_name or "") * 2 + 120  # the line, its step twice (JSON escapes) and the framing
             if size >= MAX_BATCH_BYTES:
                 self.client.push(self.labels, batch)
