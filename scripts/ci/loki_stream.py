@@ -38,6 +38,11 @@ import zipfile
 from pathlib import Path
 from typing import Mapping
 
+try:
+    import fcntl
+except ImportError:  # not on Windows; the lock is then skipped
+    fcntl = None
+
 DEFAULT_URL = "https://loki.faruqi.dev"
 PUSH_PATH = "/loki/api/v1/push"
 ALLOY_VERSION = "v1.22.0"
@@ -158,23 +163,36 @@ def ensure_binary(environ: Mapping[str, str]) -> str:
     if binary.is_file() and os.access(binary, os.X_OK):
         return str(binary)
     base.mkdir(parents=True, exist_ok=True)
-    archive = base / "alloy.zip"
-    url = ALLOY_URL.format(version=ALLOY_VERSION, os=os_name, arch=arch)
-    digest = hashlib.sha256()
-    try:
-        with urllib.request.urlopen(url, timeout=60) as response, archive.open("wb") as output:
-            for chunk in iter(lambda: response.read(1 << 20), b""):
-                digest.update(chunk)
-                output.write(chunk)
-    except (OSError, urllib.error.URLError) as exc:
-        raise LokiError(f"cannot download Alloy {ALLOY_VERSION} ({getattr(exc, 'reason', exc)})") from None
-    if digest.hexdigest() != ALLOY_SHA256[(os_name, arch)]:
-        archive.unlink(missing_ok=True)
-        raise LokiError(f"the Alloy {ALLOY_VERSION} download does not match its pinned sha256")
-    with zipfile.ZipFile(archive) as bundle:
-        bundle.extract(binary.name, base)
-    archive.unlink(missing_ok=True)
-    binary.chmod(0o755)
+    # Several streams of one job (the stage workflows start one per stage) install at the same moment on a cold cache:
+    # one holds the lock and downloads, the others wait and then find the binary. Each writes under its own temp names.
+    with open(base / ".install.lock", "w") as lock:
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if binary.is_file() and os.access(binary, os.X_OK):
+            return str(binary)
+        archive = base / f"alloy.{os.getpid()}.zip"
+        url = ALLOY_URL.format(version=ALLOY_VERSION, os=os_name, arch=arch)
+        digest = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response, archive.open("wb") as output:
+                for chunk in iter(lambda: response.read(1 << 20), b""):
+                    digest.update(chunk)
+                    output.write(chunk)
+        except (OSError, urllib.error.URLError) as exc:
+            archive.unlink(missing_ok=True)
+            raise LokiError(f"cannot download Alloy {ALLOY_VERSION} ({getattr(exc, 'reason', exc)})") from None
+        if digest.hexdigest() != ALLOY_SHA256[(os_name, arch)]:
+            archive.unlink(missing_ok=True)
+            raise LokiError(f"the Alloy {ALLOY_VERSION} download does not match its pinned sha256")
+        staging = base / f".extract.{os.getpid()}"
+        try:
+            with zipfile.ZipFile(archive) as bundle:
+                bundle.extract(binary.name, staging)
+            (staging / binary.name).chmod(0o755)
+            os.replace(staging / binary.name, binary)  # the binary appears complete or not at all
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+            archive.unlink(missing_ok=True)
     return str(binary)
 
 

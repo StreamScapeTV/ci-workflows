@@ -159,6 +159,27 @@ class BinaryTests(unittest.TestCase):
         path, _ = self.fetch(body, hashlib.sha256(body).hexdigest())
         self.assertTrue(path.endswith("alloy-linux-amd64"))
 
+    def test_concurrent_installs_share_one_download_and_one_complete_binary(self):
+        import threading
+        body = self.archive()
+        calls = []
+        def opener(*a, **k):
+            calls.append(1)
+            return contextlib.closing(io.BytesIO(body))
+        results = []
+        with tempfile.TemporaryDirectory() as cache, \
+             mock.patch.object(loki_stream, "platform_key", return_value=("linux", "amd64")), \
+             mock.patch.dict(loki_stream.ALLOY_SHA256, {("linux", "amd64"): hashlib.sha256(body).hexdigest()}), \
+             mock.patch.object(loki_stream.urllib.request, "urlopen", side_effect=opener):
+            def install():
+                results.append(loki_stream.ensure_binary({"LOKI_ALLOY_DIR": cache}))
+            threads = [threading.Thread(target=install) for _ in range(6)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        self.assertEqual(len(set(results)), 1)
+        self.assertEqual(len(results), 6)
+        self.assertEqual(len(calls), 1, "one download for every stream of the job")
+
     def test_a_download_that_does_not_match_the_checksum_is_refused(self):
         with self.assertRaises(loki_stream.LokiError) as caught:
             self.fetch(self.archive(), "0" * 64)
