@@ -51,7 +51,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
     @contextmanager
     def evidence_fixture(self):
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()  # macOS TMPDIR /var is a symlink to /private/var; the workflow compares resolved roots
             (root / "logs").mkdir()
             (root / "artifacts").mkdir()
             (root / "central.log").write_text("source=test; repository exit=65\n")
@@ -1602,7 +1602,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         self.assertNotIn("steps.execute_contract.outcome == 'success'", evidence_if)
 
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
+            root = Path(td).resolve()  # macOS TMPDIR /var is a symlink to /private/var
             log_dir = root / "logs"
             artifact_dir = root / "artifacts"
             framework = artifact_dir / "Example.framework"
