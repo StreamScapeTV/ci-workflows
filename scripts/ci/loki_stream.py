@@ -51,31 +51,21 @@ TIMEOUT_SECONDS = 15
 MIN_VARIANT_BYTES = 6
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
 SERVICE_NAME = "ci"
-ERROR_RE = re.compile(r"\b(errors?|fatal|failed|failures?|exceptions?|traceback|panic)\b", re.IGNORECASE)
-NOT_ERROR_RE = re.compile(r"\b(0|no|zero) (errors?|failures?|failed)\b", re.IGNORECASE)
-WARN_RE = re.compile(r"\bwarn(ing)?s?\b", re.IGNORECASE)
-# A line that starts with a pass or info mark, an ok/PASS result or a shell trace ("+ ") reports no problem even when it names one: info (codex-skills #681).
-PASS_RE = re.compile(r"^[ \t]*(✔|✓|√|ok [0-9]|PASS |\+ )")  # ASCII-only classes: the same answers as the runner's lineLevel
 STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
 
 
-# A severity the source set itself (log format v1, owner 4 Dec 2026): the GitHub-style markers a build tool's formatter or a repository's `.ci` wrapper writes
-# (`##[error]`, `##[warning]`, xcbeautify's `::error ...` and `::warning ...`). They win over every guess below.
+# The level is the SOURCE's (owner, 4 Dec 2026: the repository formats its own log, like a Spring Boot log4j layout; the infrastructure parses nothing): a line that starts with
+# the GitHub marker `##[error]`, `##[warning]`, `::error ` or `::warning ` (written by the repository's own build configuration, `.ci` wrapper or test reporter) is error or warn,
+# every other line is info.
 ERROR_MARK_RE = re.compile(r"^(##\[error\]|::error[ :])")
 WARN_MARK_RE = re.compile(r"^(##\[warning\]|::warning[ :])")
 
 
 def line_level(line: str) -> str:
-    """error | warn | info. A source marker decides first; else a line that says nothing failed is not an error; "0 errors, 3 failed" counts as info (known limit)."""
+    """error | warn | info, from the marker the repository's own log carries; no marker is info."""
     if ERROR_MARK_RE.match(line):
         return "error"
-    if WARN_MARK_RE.match(line):
-        return "warn"
-    if PASS_RE.match(line):
-        return "info"
-    if ERROR_RE.search(line) and not NOT_ERROR_RE.search(line):
-        return "error"
-    return "warn" if WARN_RE.search(line) else "info"
+    return "warn" if WARN_MARK_RE.match(line) else "info"
 
 
 def line_step(line: str) -> str | None:
