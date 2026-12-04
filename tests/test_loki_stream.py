@@ -2,6 +2,8 @@ import base64
 import contextlib
 import io
 import json
+import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -49,6 +51,37 @@ def http_error(code):
 
 
 class ClientTests(unittest.TestCase):
+    def test_tailnet_peer_resolution_preserves_host_dns_and_uses_the_same_address_for_check_and_push(self):
+        endpoint = "http://logs.tailnet.ts.net:3100"
+        reply = subprocess.CompletedProcess([], 0, stdout="100.80.90.10\n")
+        with mock.patch.object(loki_stream.socket, "getaddrinfo", side_effect=socket.gaierror()), \
+             mock.patch.object(loki_stream.subprocess, "run", return_value=reply) as run, \
+             mock.patch.object(loki_stream.socket, "create_connection") as connect:
+            client = loki_stream.LokiClient(endpoint)
+            self.assertEqual(client.url, "http://100.80.90.10:3100/loki/api/v1/push")
+            self.assertTrue(loki_stream.reachable(endpoint))
+            connect.assert_called_once_with(("100.80.90.10", 3100), timeout=8)
+            self.assertEqual(run.call_args.args[0], ["tailscale", "ip", "-4", "logs.tailnet.ts.net"])
+            self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
+    def test_tailnet_resolution_rejects_missing_client_wrong_address_and_timeout(self):
+        for result in (FileNotFoundError(), subprocess.TimeoutExpired("tailscale", 8),
+                       subprocess.CompletedProcess([], 0, stdout="192.0.2.1"),
+                       subprocess.CompletedProcess([], 0, stdout="100.80.90.10\n100.80.90.11")):
+            kwargs = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
+            with self.subTest(result=result), \
+                 mock.patch.object(loki_stream.socket, "getaddrinfo", side_effect=socket.gaierror()), \
+                 mock.patch.object(loki_stream.subprocess, "run", **kwargs):
+                with self.assertRaisesRegex(loki_stream.LokiError, "cannot resolve"):
+                    loki_stream.LokiClient("http://logs.tailnet.ts.net")
+
+    def test_working_dns_and_https_do_not_use_peer_address_rewriting(self):
+        with mock.patch.object(loki_stream.socket, "getaddrinfo", return_value=[]), \
+             mock.patch.object(loki_stream.subprocess, "run") as run:
+            for url in ("http://logs.tailnet.ts.net", "https://logs.tailnet.ts.net", URL):
+                self.assertEqual(loki_stream.LokiClient(url).url, url + "/loki/api/v1/push")
+            run.assert_not_called()
+
     def client(self, outcomes):
         opener = FakeOpener(outcomes)
         sleeps = []
