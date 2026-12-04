@@ -117,6 +117,27 @@ class BinaryTests(unittest.TestCase):
         for key, digest in loki_stream.ALLOY_SHA256.items():
             self.assertRegex(digest, r"^[0-9a-f]{64}$", key)
 
+    def test_the_release_is_kept_where_it_is_reused(self):
+        self.assertEqual(loki_stream.cache_root({"LOKI_ALLOY_DIR": "/cache/alloy", "HOME": "/h"}), Path("/cache/alloy"))
+        self.assertEqual(loki_stream.cache_root({"HOME": "/h"}), Path("/h/.cache/loki-alloy"))
+
+    def test_a_cached_release_is_used_without_any_download(self):
+        with tempfile.TemporaryDirectory() as cache, \
+             mock.patch.object(loki_stream, "platform_key", return_value=("linux", "amd64")), \
+             mock.patch.object(loki_stream.urllib.request, "urlopen", side_effect=AssertionError("no download")):
+            folder = Path(cache) / f"alloy-{loki_stream.ALLOY_VERSION}-linux-amd64"
+            folder.mkdir()
+            binary = folder / "alloy-linux-amd64"
+            binary.write_text("#!/bin/sh\n")
+            binary.chmod(0o755)
+            self.assertEqual(loki_stream.ensure_binary({"LOKI_ALLOY_DIR": cache}), str(binary))
+
+    def test_the_version_command_prints_the_pin(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(loki_stream.main(["version"], {}), 0)
+        self.assertEqual(out.getvalue().strip(), loki_stream.ALLOY_VERSION)
+
     def test_an_explicit_binary_wins(self):
         self.assertEqual(loki_stream.ensure_binary({"LOKI_ALLOY_BIN": "/opt/alloy"}), "/opt/alloy")
 
@@ -131,7 +152,7 @@ class BinaryTests(unittest.TestCase):
              mock.patch.object(loki_stream, "platform_key", return_value=("linux", "amd64")), \
              mock.patch.dict(loki_stream.ALLOY_SHA256, {("linux", "amd64"): expected}), \
              mock.patch.object(loki_stream.urllib.request, "urlopen", side_effect=lambda *a, **k: contextlib.closing(io.BytesIO(body))):
-            return loki_stream.ensure_binary({"RUNNER_TOOL_CACHE": cache}), cache
+            return loki_stream.ensure_binary({"LOKI_ALLOY_DIR": cache}), cache
 
     def test_a_download_with_the_pinned_checksum_is_unpacked_and_executable(self):
         body = self.archive()

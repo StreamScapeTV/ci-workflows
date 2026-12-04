@@ -137,13 +137,23 @@ def platform_key(system: str | None = None, machine: str | None = None) -> tuple
     return os_name, arch
 
 
+def cache_root(environ: Mapping[str, str]) -> Path:
+    """Where the Alloy release is kept between jobs: LOKI_ALLOY_DIR (the action sets it to a cached folder on hosted runners),
+    else a per-user folder that survives reboots on a machine that runs many jobs (~/.cache/loki-alloy)."""
+    given = environ.get("LOKI_ALLOY_DIR")
+    if given:
+        return Path(given)
+    home = environ.get("HOME") or os.path.expanduser("~")
+    return Path(home) / ".cache" / "loki-alloy"
+
+
 def ensure_binary(environ: Mapping[str, str]) -> str:
     """The Alloy executable: LOKI_ALLOY_BIN when set, else the pinned release, downloaded once and checked."""
     given = environ.get("LOKI_ALLOY_BIN")
     if given:
         return given
     os_name, arch = platform_key()
-    base = Path(environ.get("RUNNER_TOOL_CACHE") or environ.get("TMPDIR") or "/tmp") / f"alloy-{ALLOY_VERSION}-{os_name}-{arch}"
+    base = cache_root(environ) / f"alloy-{ALLOY_VERSION}-{os_name}-{arch}"
     binary = base / f"alloy-{os_name}-{arch}"
     if binary.is_file() and os.access(binary, os.X_OK):
         return str(binary)
@@ -306,6 +316,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("version")  # the pinned Alloy version: the key of the action's cache
     for name in ("check", "stream"):
         command = sub.add_parser(name)
         command.add_argument("--loki-url", default=DEFAULT_URL)
@@ -321,6 +332,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             command.add_argument("--secrets-stdin", action="store_true",
                                  help="read the CI_SECRET_* values as one JSON object from stdin, so they are not in this process's environment")
     args = parser.parse_args(argv)
+    if args.command == "version":
+        print(ALLOY_VERSION)
+        return 0
     try:
         push_url(args.loki_url)
     except LokiError as exc:
