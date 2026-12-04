@@ -658,3 +658,11 @@ fixed `.ci/test.sh` selects the native CLI arguments. Central does not parse
 framework-specific class/method relationships or create one job per selector.
 The native runner controls execution parallelism. Existing bounds remain:
 64 entries, 240 characters per entry, and 2048 bytes for semantic inputs.
+
+### Hosted Xcode 27 image
+
+The reviewed runner label `xcode-27` maps to the existing `macos-hosted` class.
+It is GitHub's arm64 Xcode 27 image, selected through the existing Agent State
+per-project macOS runner setting. It does not change other projects' defaults.
+A multi-OS request carrying this macOS label still resolves its Linux leg to
+`ubuntu-latest`. No repository script or new workflow input selects a host.

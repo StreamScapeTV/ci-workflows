@@ -159,6 +159,7 @@ class RunnerLabelTests(unittest.TestCase):
     def test_a_known_label_is_the_runs_on_label_with_its_host_class(self):
         for label, (host_os, host_class) in {
             "ubuntu-latest": ("linux", "linux-hosted"), "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
+            "xcode-27": ("macos", "macos-hosted"),
             "macos-latest": ("macos", "macos-hosted"), "macos-latest-xl": ("macos", "macos-high-capacity"),
         }.items():
             with self.subTest(label=label):
@@ -184,6 +185,7 @@ class RunnerLabelTests(unittest.TestCase):
         cases = {
             ("macos-latest-xl", "linux"): ("ubuntu-latest", "linux-hosted"),
             ("macos-latest", "linux"): ("ubuntu-latest", "linux-hosted"),
+            ("xcode-27", "linux"): ("ubuntu-latest", "linux-hosted"),
             ("ubuntu-latest-xl", "macos"): ("macos-latest", "macos-hosted"),
             ("ubuntu-latest", "macos"): ("macos-latest", "macos-hosted"),
         }
