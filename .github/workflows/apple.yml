@@ -485,7 +485,7 @@ jobs:
           id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage }}
           file_path: ${{ runner.temp }}/central-apple-log-seed.txt
-          file_name: final.log
+          file_name: apple-checkpoint.log
           content_type: text/plain
           s3_access_key: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
           s3_secret_key: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
