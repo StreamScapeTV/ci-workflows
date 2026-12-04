@@ -52,7 +52,7 @@ ERROR_RE = re.compile(r"\b(errors?|fatal|failed|failures?|exceptions?|traceback|
 NOT_ERROR_RE = re.compile(r"\b(0|no|zero) (errors?|failures?|failed)\b", re.IGNORECASE)
 WARN_RE = re.compile(r"\bwarn(ing)?s?\b", re.IGNORECASE)
 # A line that starts with a pass or info mark, an ok/PASS result or a shell trace ("+ ") reports no problem even when it names one: info (codex-skills #681).
-PASS_RE = re.compile(r"^\s*(✔|✓|√|ℹ|ok\b|PASS\b|\+ )")
+PASS_RE = re.compile(r"^[ \t]*(✔|✓|√|ok [0-9]|PASS |\+ )")  # ASCII-only classes: the same answers as the runner's lineLevel
 STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
 
 
