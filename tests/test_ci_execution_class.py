@@ -451,6 +451,11 @@ class PersistentHostHygieneTests(unittest.TestCase):
             self.assertEqual(result["record"], {"search": [str(login)], "default": str(login)})
             self.assertEqual(json.loads(record.read_text()), result["record"])
 
+    def test_stage_processes_get_unbuffered_xcodebuild_output_for_every_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args = argparse.Namespace(stage="test", home="", gradle_user_home="", git_config="", host_os="macos", work_dir=directory)
+            self.assertEqual(run_stage.child_environment(args, {})["NSUnbufferedIO"], "YES")
+
     def test_stage_processes_see_the_central_class_only_when_it_is_a_reviewed_macos_class(self):
         with tempfile.TemporaryDirectory() as directory:
             def host_class(host_os, value):

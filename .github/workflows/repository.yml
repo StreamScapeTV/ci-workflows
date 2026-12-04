@@ -1354,6 +1354,7 @@ jobs:
           BACKUP_S3_READ_ENABLED: ${{ steps.capabilities.outputs.backup_s3_read }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
           LOKI_LIVE: ${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}
+          NSUnbufferedIO: "YES" # xcodebuild flushes live through a pipe, so the Loki stream is live (all repositories)
           LOKI_REQUEST_ID: ${{ inputs.request_id || github.run_id }}
           LOKI_STAGE: ${{ inputs.log_stage || inputs.operation }}
           CHECKPOINT_ENABLED: ${{ inputs.operation != 'device-test' && steps.capabilities.outputs.backup_s3_read != 'true' && (inputs.request_id != '' || inputs.upload_private_log) && steps.log_seed.outcome == 'success' && 'true' || 'false' }}
