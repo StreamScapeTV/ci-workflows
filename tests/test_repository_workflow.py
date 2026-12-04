@@ -1379,6 +1379,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         # an unreachable Loki does not stop the product; the end-of-run push reports it
         self.assertTrue(connect["continue-on-error"])
         self.assertEqual(execute["env"]["LOKI_LIVE"], "${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}")
+        self.assertEqual(execute["env"]["NSUnbufferedIO"], "YES")  # xcodebuild flushes live through the pipe, for every repository
         # the end-of-run push stays only for runs that did not stream live (device-test)
         self.assertIn("steps.execute_contract.outputs.loki_live != 'true'", fallback_start["if"])
 

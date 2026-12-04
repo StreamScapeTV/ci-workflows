@@ -76,6 +76,9 @@ def child_environment(args, stage_inputs: dict) -> dict:
         env["GIT_CONFIG_GLOBAL"] = args.git_config
         env["GIT_TERMINAL_PROMPT"] = "0"
     env.update({
+        # xcodebuild buffers all its output until it exits when stdout is a pipe (parallel testing); this makes it flush
+        # live, so the log reaches Loki while the stage runs. Set here once for every repository; harmless off Apple.
+        "NSUnbufferedIO": "YES",
         "CI_HOST_OS": args.host_os,
         # The Central execution class the stage workflow ran on (ci_execution_class.py); hosted otherwise.
         "CI_HOST_CLASS": (os.environ.get("CENTRAL_EXECUTION_CLASS", "")
