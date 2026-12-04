@@ -80,6 +80,17 @@ steps into the runner user's home; nothing is read from the owner's home.
   `sudo chmod -a "user:ghrunner allow search" ~/Library`.
 - Linux: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`, then `./config.sh remove --token <removal token>` as `ghrunner`.
 
+## Throwaway Apple development certificates (hosted TestFlight runs)
+
+Automatic signing (`-allowProvisioningUpdates`) makes Xcode create an "Apple Development: Created via API" certificate on
+every fresh github-hosted runner, and Apple caps the certificates of an account (a full account fails every archive with
+"Your account has reached the maximum number of certificates"). The `apple.yml` step "Revoke this run's throwaway Apple
+development certificates" runs `scripts/ci/apple_development_certificate_cleanup.py` after the product lane and before the
+App Store Connect key is deleted. It revokes only certificates that are named "Created via API", are DEVELOPMENT or
+IOS_DEVELOPMENT on App Store Connect and whose serial number is in this runner's own keychains, so another run's or the
+owner's certificates are never touched. It admits only github-hosted macOS, never fails the release (a fixed
+`APPLE_DEV_CERT_CLEANUP=WARNING` line) and prints no serial or id.
+
 ## Apple Distribution signing on the owner's Mac
 
 `scripts/ci/apple_credential_preflight.py distribution-setup` and `distribution-cleanup` (the TestFlight signing step of

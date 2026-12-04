@@ -647,6 +647,21 @@ jobs:
               ;;
           esac
 
+      - name: Revoke this run's throwaway Apple development certificates
+        if: ${{ always() && inputs.test_profile == 'testflight' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          CI_APPLE_TESTFLIGHT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          CI_APPLE_TESTFLIGHT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Revoke this run's throwaway Apple development certificates"
+          set -Eeuo pipefail
+          # Automatic signing makes Xcode create an "Apple Development: Created via API" certificate on every fresh hosted
+          # runner; Apple caps them per account. This revokes only the ones whose private key is in this runner's keychains
+          # (never fails the release; prints fixed counts only). It runs before the AuthKey is deleted below.
+          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_development_certificate_cleanup.py"
+
       - name: Clean TestFlight credential and release state
         id: testflight_cleanup
         if: ${{ always() && inputs.test_profile == 'testflight' }}
