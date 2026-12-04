@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import quality_architecture  # noqa: E402
 from agent_state_rpc import rpc_request  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -391,6 +392,7 @@ def main(argv=None, environ=os.environ, analyzer=analyze) -> int:
     run.add_argument("--request-id", default=environ.get("CI_REQUEST_ID", ""))
     run.add_argument("--branch", default="")
     run.add_argument("--commit", default="")
+    run.add_argument("--graph", default="", help="optional Graphify export (revision, commit, modules, inferredEdges)")
     up = sub.add_parser("upload")
     up.add_argument("--report", required=True)
     args = parser.parse_args(argv)
@@ -409,10 +411,21 @@ def main(argv=None, environ=os.environ, analyzer=analyze) -> int:
     branch = args.branch or git_value(source, "rev-parse", "--abbrev-ref", "HEAD")
     project = args.project or source.name
     outcomes = analyzer(args.family, source, out)
+    try:
+        architecture = quality_architecture.architecture_section(args.family, source, commit, args.graph or None)
+        if architecture["modules"]:
+            outcome = result("architecture", str(architecture["schemaVersion"]), "partial" if architecture["truncated"] else "complete", [])
+            outcome["tool"]["findingCount"] = len(architecture["findings"])  # findings stay in the architecture section
+            outcomes.append(outcome)
+    except (OSError, ValueError) as error:
+        architecture = None
+        outcomes.append(result("architecture", "1", "error", [], str(error)))
     report = build_report(
         family=args.family, project=project, repository=args.repository or project, branch=branch, commit=commit,
         request_id=args.request_id, scope={"paths": ["."], "excludes": list(EXCLUDES)},
         config_hash=config_hash(source, args.family), outcomes=outcomes)
+    if architecture is not None:
+        report["architecture"] = architecture
     out.mkdir(parents=True, exist_ok=True)
     (out / "report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     counts = report["counts"]

@@ -64,6 +64,7 @@ scripts:
   agent_state_rpc: scripts/ci/agent_state_rpc.py
   quality_report: scripts/ci/quality_report.py
   quality_family: scripts/ci/quality_family.py
+  quality_architecture: scripts/ci/quality_architecture.py
   android_physical_attached: scripts/ci/android_physical_attached.py
   apple_dependency_cache: scripts/ci/apple_dependency_cache.py
   protected_deployed_conformance: scripts/ci/protected_deployed_conformance.py
