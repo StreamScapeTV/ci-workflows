@@ -55,7 +55,8 @@ class CiHelperTests(unittest.TestCase):
                 self.assertNotIn("gzip: 'true'", text)
             elif name == "apple":
                 # the seed object only; the final log is pushed to Loki (ci-workflows#1290)
-                self.assertEqual(text.count("file_name: final.log"), 1)
+                self.assertEqual(text.count("file_name: apple-checkpoint.log"), 1)
+                self.assertNotIn("file_name: final.log", text)
                 self.assertIn("actions/loki-log-stream@", text)
                 self.assertNotIn("${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}.txt", text)
                 self.assertIn("content_type: text/plain", text)

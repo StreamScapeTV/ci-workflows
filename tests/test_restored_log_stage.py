@@ -79,12 +79,13 @@ class RestoredLogStageTests(unittest.TestCase):
                 self.assertEqual(log_stage["type"], "string")
                 self.assertEqual(log_stage["default"], "release")
 
-    def test_single_job_release_logs_are_final_log(self) -> None:
+    def test_store_logs_and_checkpoints_have_distinct_owned_names(self) -> None:
         for name in ("android.yml", "apple.yml"):
             uploads = [step for step in log_uploads(load(name)) if step["with"]["content_type"] == "text/plain"]
-            final = [step for step in uploads if step["with"]["file_name"] == "final.log"]
+            expected_name = "apple-checkpoint.log" if name == "apple.yml" else "final.log"
+            final = [step for step in uploads if step["with"]["file_name"] == expected_name]
             with self.subTest(workflow=name):
-                # android: the play log; apple: the checkpoint seed (its final log goes to Loki, ci-workflows#1290)
+                # Android owns final.log; Apple owns a separate checkpoint seed, with its final log in Loki.
                 self.assertEqual(len(final), 1)
 
     def test_repository_plan_threads_the_operation_and_final_name_of_a_single_os_plan(self) -> None:

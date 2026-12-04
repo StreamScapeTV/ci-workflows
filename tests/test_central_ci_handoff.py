@@ -171,6 +171,10 @@ class HandOffWiringTests(unittest.TestCase):
                     expression = f"{var}: ${{{{ inputs.operation == 'quality' && secrets.{secret} || '' }}}}"
                     self.assertEqual(text.count(expression), 1, expression)
                     text = text.replace(expression, "")
+                    declaration = f"      {secret}:\n        required: false\n"
+                    self.assertEqual(text.count(declaration), 1)
+                    self.assertEqual(workflow(name)["on"]["workflow_call"]["secrets"][secret], {"required": False})
+                    text = text.replace(declaration, "")
                 call = "python3 central-ci/scripts/ci/quality_report.py upload --report quality-report/report.json"
                 self.assertEqual(text.count(call), 1)
                 text = text.replace(call, "")
