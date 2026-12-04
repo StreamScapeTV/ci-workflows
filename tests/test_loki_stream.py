@@ -260,7 +260,7 @@ class StreamerTests(unittest.TestCase):
         self.assertEqual(self.opener.lines(), ["abcdef", "ghi"])
 
     def test_a_replaced_log_continues_at_the_end_of_the_new_file(self):
-        # repository_log_capture.py compacts a log over its bound into a new file (ci-workflows #1300)
+        # repository_log_capture.py compacts a log over its bound into a new file (ci-workflows #1289)
         s = self.streamer()
         self.append("one\ntwo\n")
         s.step()

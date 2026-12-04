@@ -623,7 +623,7 @@ with `if: always()` after it) pushes the scrubbed, growing log to Loki line by l
 `request_id`, `stage` and `source=github`, and a failed push fails the job. The scrub covers every `CI_SECRET_*`
 environment value and holds back the last bytes of each round so a secret split across two pushes is never exposed.
 
-`repository.yml` streams while the entrypoint runs (ci-workflows #1300): `Connect Loki for the live CI log stream`
+`repository.yml` streams while the entrypoint runs (ci-workflows #1289): `Connect Loki for the live CI log stream`
 (`phase: connect`: joins the private network when needed and requires Loki) runs before the entrypoint, the
 entrypoint step launches the pusher on `central-repository-ci.log` before it unsets the `CI_SECRET_*` values (it is
 the one process besides the checkpoint helper that holds them, to scrub each line), and `Stop the live CI log stream

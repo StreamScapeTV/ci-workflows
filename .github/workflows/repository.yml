@@ -1559,7 +1559,7 @@ jobs:
           PY_CAPTURE_OVERLAP
           )"
 
-          # Live Loki stream (ci-workflows #1300): the pusher follows the private log while the entrypoint runs and is
+          # Live Loki stream (ci-workflows #1289): the pusher follows the private log while the entrypoint runs and is
           # stopped by the "Stop the live CI log stream" step before the final scrub. It starts here, before the
           # unset below, because it scrubs every CI_SECRET_* value out of each line before the push (it is the one
           # process besides the checkpoint helper that holds them); the same state files as the loki-log-stream action.

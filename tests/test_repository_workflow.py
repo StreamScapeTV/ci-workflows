@@ -1347,7 +1347,7 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
             self.assertIn(name, script[unset_index:product_index])
 
     def test_repository_log_streams_to_loki_while_the_entrypoint_runs(self) -> None:
-        # ci-workflows #1300: the pusher follows the private log from inside the entrypoint step (it holds the
+        # ci-workflows #1289: the pusher follows the private log from inside the entrypoint step (it holds the
         # CI_SECRET_* values there and scrubs each line), never only after the run
         steps = self.workflow["jobs"]["execute"]["steps"]
         names = [step.get("name") for step in steps]
