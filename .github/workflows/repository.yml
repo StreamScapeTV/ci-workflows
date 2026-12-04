@@ -78,6 +78,10 @@ name: Repository-owned CI
         required: false
         default: false
     secrets:
+      AGENT_STATE_SUPABASE_URL:
+        required: false
+      AGENT_STATE_SUPABASE_SECRET_KEY:
+        required: false
       STREAMSCAPE_API_BASE:
         required: false
       STREAMSCAPE_EMAIL:

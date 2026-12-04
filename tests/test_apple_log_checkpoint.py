@@ -28,6 +28,12 @@ class AppleLogCheckpointTests(unittest.TestCase):
         self.assertEqual(start['with']['request_id'], stop['with']['request_id'])
         self.assertEqual(stop['id'], 'log_upload')
         self.assertTrue(seed['continue-on-error'])
+        # Both mobile stores share a request ID and stage. The Apple checkpoint
+        # must never replace Android's final diagnostic at that same prefix.
+        android = yaml.safe_load((ROOT / '.github/workflows/android.yml').read_text())
+        android_log = next(s for s in android['jobs']['ci']['steps'] if s.get('id') == 'log_upload')
+        self.assertEqual(seed['with']['file_name'], 'apple-checkpoint.log')
+        self.assertNotEqual(seed['with']['file_name'], android_log['with']['file_name'])
         names = list(STEPS)
         self.assertLess(names.index('Prepare private Apple log checkpoint seed'), names.index('Run fixed Apple lane'))
         self.assertIn('source=%s', STEPS['Prepare private Apple log checkpoint seed']['run'])
