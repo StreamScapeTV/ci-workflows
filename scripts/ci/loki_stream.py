@@ -316,6 +316,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             command.add_argument("--log-path", required=True)
             command.add_argument("--stop-file", required=True)
             command.add_argument("--interval", type=float, default=2, help="ignored (Alloy batches every second)")
+            command.add_argument("--source", default="github", help="the source label: github (Central CI) or local (the agent runner's own jobs)")
+            command.add_argument("--machine", default="", help="the machine label of a local job (replaces the os label)")
             command.add_argument("--secrets-stdin", action="store_true",
                                  help="read the CI_SECRET_* values as one JSON object from stdin, so they are not in this process's environment")
     args = parser.parse_args(argv)
@@ -342,10 +344,16 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         if not SEGMENT.match(value):
             print(LokiError("project, request_id and stage must each be one bounded segment"), file=sys.stderr)
             return 1
-    labels = {"project": project, "request_id": args.request_id, "stage": args.stage, "source": "github", "service_name": SERVICE_NAME}
-    runner_os = str(environ.get("RUNNER_OS", "")).lower()
-    if SEGMENT.match(runner_os):
-        labels["os"] = runner_os
+    if not SEGMENT.match(args.source) or (args.machine and not SEGMENT.match(args.machine)):
+        print(LokiError("source and machine must each be one bounded segment"), file=sys.stderr)
+        return 1
+    labels = {"project": project, "request_id": args.request_id, "stage": args.stage, "source": args.source, "service_name": SERVICE_NAME}
+    if args.machine:
+        labels["machine"] = args.machine
+    else:
+        runner_os = str(environ.get("RUNNER_OS", "")).lower()
+        if SEGMENT.match(runner_os):
+            labels["os"] = runner_os
     try:
         binary = ensure_binary(environ)
         config = build_config(loki_url=args.loki_url, log_path=str(Path(args.log_path).absolute()), labels=labels,
