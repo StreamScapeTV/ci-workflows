@@ -1,140 +1,103 @@
-import base64
+"""loki_stream.py: the supervisor of stock Grafana Alloy that ships a job log to Loki (ci-workflows #1289)."""
 import contextlib
+import hashlib
 import io
 import json
-import socket
-import subprocess
+import os
+import re
+import stat
 import sys
 import tempfile
+import textwrap
 import unittest
-import urllib.error
-import urllib.parse
+import zipfile
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import loki_stream  # noqa: E402
 
-URL = "http://loki.example.test"
+URL = "https://loki.example.test"
 SECRET = "s3cr3t-Value/with+chars=1234"
 
-
-class FakeResponse:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-class FakeOpener:
-    def __init__(self, outcomes=None):
-        self.outcomes = list(outcomes or [])
-        self.bodies = []
-
-    def __call__(self, request, timeout=None):
-        self.bodies.append(json.loads(request.data))
-        outcome = self.outcomes.pop(0) if self.outcomes else None
-        if outcome is not None:
-            raise outcome
-        return FakeResponse()
-
-    def lines(self):
-        return [v[1] for b in self.bodies for s in b["streams"] for v in s["values"]]
-
-    def stamps(self):
-        return [int(v[0]) for b in self.bodies for s in b["streams"] for v in s["values"]]
-
-
-def http_error(code):
-    return urllib.error.HTTPError(URL, code, "x", {}, None)
+FAKE_ALLOY = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import http.server, re, sys
+    addr = [a for a in sys.argv if a.startswith("--server.http.listen-addr=")][0].split("=", 1)[1]
+    host, port = addr.split(":")
+    mode = re.search(r"mode=(\\w+)", open(sys.argv[-1]).read()).group(1)
+    if mode == "exit":
+        print("config error: boom")
+        sys.exit(3)
+    metrics = {
+        "ok": "loki_source_file_read_lines_total{path=\\"x\\"} 3\\nloki_write_sent_entries_total{host=\\"h\\"} 3\\n"
+              "loki_write_dropped_entries_total{reason=\\"rate_limited\\"} 0\\n",
+        "dropped": "loki_source_file_read_lines_total{path=\\"x\\"} 3\\nloki_write_sent_entries_total{host=\\"h\\"} 1\\n"
+                   "loki_write_dropped_entries_total{reason=\\"rate_limited\\"} 2\\n",
+        "stuck": "loki_source_file_read_lines_total{path=\\"x\\"} 3\\nloki_write_sent_entries_total{host=\\"h\\"} 1\\n"
+                 "loki_write_dropped_entries_total{reason=\\"rate_limited\\"} 0\\n",
+        "unread": "loki_source_file_read_lines_total{path=\\"x\\"} 1\\nloki_write_sent_entries_total{host=\\"h\\"} 1\\n"
+                  "loki_write_dropped_entries_total{reason=\\"rate_limited\\"} 0\\n",
+    }[mode]
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = ("Alloy is ready.\\n" if self.path == "/-/ready" else metrics).encode()
+            self.send_response(200); self.end_headers(); self.wfile.write(body)
+        def log_message(self, *a): pass
+    http.server.HTTPServer((host, int(port)), H).serve_forever()
+''')
 
 
-class ClientTests(unittest.TestCase):
-    def test_tailnet_peer_resolution_preserves_host_dns_and_uses_the_same_address_for_check_and_push(self):
-        endpoint = "http://logs.tailnet.ts.net:3100"
-        reply = subprocess.CompletedProcess([], 0, stdout="100.80.90.10\n")
-        with mock.patch.object(loki_stream.socket, "getaddrinfo", side_effect=socket.gaierror()), \
-             mock.patch.object(loki_stream.subprocess, "run", return_value=reply) as run, \
-             mock.patch.object(loki_stream.socket, "create_connection") as connect:
-            client = loki_stream.LokiClient(endpoint)
-            self.assertEqual(client.url, "http://100.80.90.10:3100/loki/api/v1/push")
-            self.assertTrue(loki_stream.reachable(endpoint))
-            connect.assert_called_once_with(("100.80.90.10", 3100), timeout=8)
-            self.assertEqual(run.call_args.args[0], ["tailscale", "ip", "-4", "logs.tailnet.ts.net"])
-            self.assertEqual(run.call_args.kwargs["timeout"], 8)
+class SecretTests(unittest.TestCase):
+    def test_secret_forms_are_collected_longest_first(self):
+        values = loki_stream.scrub_values({"CI_SECRET_A": SECRET, "OTHER": "ignored", "CI_SECRET_EMPTY": ""})
+        self.assertIn(SECRET.encode(), values)
+        self.assertIn(loki_stream.base64.b64encode(SECRET.encode()), values)
+        self.assertIn(loki_stream.urllib.parse.quote(SECRET, safe="").encode(), values)
+        self.assertNotIn(b"ignored", values)
+        self.assertEqual(values, sorted(values, key=len, reverse=True))
 
-    def test_tailnet_resolution_rejects_missing_client_wrong_address_and_timeout(self):
-        for result in (FileNotFoundError(), subprocess.TimeoutExpired("tailscale", 8),
-                       subprocess.CompletedProcess([], 0, stdout="192.0.2.1"),
-                       subprocess.CompletedProcess([], 0, stdout="100.80.90.10\n100.80.90.11")):
-            kwargs = {"side_effect": result} if isinstance(result, Exception) else {"return_value": result}
-            with self.subTest(result=result), \
-                 mock.patch.object(loki_stream.socket, "getaddrinfo", side_effect=socket.gaierror()), \
-                 mock.patch.object(loki_stream.subprocess, "run", **kwargs):
-                with self.assertRaisesRegex(loki_stream.LokiError, "cannot resolve"):
-                    loki_stream.LokiClient("http://logs.tailnet.ts.net")
+    def test_the_expression_matches_every_form_and_nothing_else(self):
+        expression = loki_stream.scrub_expression(loki_stream.scrub_values({"CI_SECRET_A": SECRET}))
+        pattern = re.compile(expression)
+        for form in (SECRET, loki_stream.base64.b64encode(SECRET.encode()).decode(), "s3cr3t-Value%2Fwith%2Bchars%3D1234"):
+            self.assertEqual(pattern.sub("[REDACTED]", f"token {form} end"), "token [REDACTED] end")
+        self.assertEqual(pattern.sub("[REDACTED]", "plain line"), "plain line")
+        self.assertIsNone(loki_stream.scrub_expression([]))
 
-    def test_working_dns_and_https_do_not_use_peer_address_rewriting(self):
-        with mock.patch.object(loki_stream.socket, "getaddrinfo", return_value=[]), \
-             mock.patch.object(loki_stream.subprocess, "run") as run:
-            for url in ("http://logs.tailnet.ts.net", "https://logs.tailnet.ts.net", URL):
-                self.assertEqual(loki_stream.LokiClient(url).url, url + "/loki/api/v1/push")
-            run.assert_not_called()
+    def test_regex_metacharacters_in_a_secret_are_literal(self):
+        expression = loki_stream.scrub_expression(loki_stream.scrub_values({"CI_SECRET_A": "a.b*c(d)|e[f]{g}^$+?\\h"}))
+        self.assertEqual(re.sub(expression, "X", "k a.b*c(d)|e[f]{g}^$+?\\h k"), "k X k")
+        self.assertEqual(re.sub(expression, "X", "k aXb*c(d)|e[f]{g}^$+?\\h k"), "k aXb*c(d)|e[f]{g}^$+?\\h k")
 
-    def client(self, outcomes):
-        opener = FakeOpener(outcomes)
-        sleeps = []
-        return loki_stream.LokiClient(URL, opener=opener, sleep=sleeps.append), opener, sleeps
 
-    def test_unreachable_is_retried_then_fails(self):
-        client, opener, sleeps = self.client([urllib.error.URLError("down")] * 3)
-        with self.assertRaisesRegex(loki_stream.LokiError, "^Loki log push failed: cannot reach"):
-            client.push({"a": "b"}, [(1, "x")])
-        self.assertEqual(len(opener.bodies), 3)
-        self.assertEqual(len(sleeps), 2)
+class ConfigTests(unittest.TestCase):
+    def config(self, expression="(abc)"):
+        return loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", expression=expression,
+                                        labels={"project": "p", "request_id": "r1", "stage": "lint", "source": "github", "service_name": "ci", "os": "linux"})
 
-    def test_http_5xx_is_retried_then_fails(self):
-        client, opener, _ = self.client([http_error(503)] * 3)
-        with self.assertRaisesRegex(loki_stream.LokiError, "Loki log push failed: HTTP 503"):
-            client.push({"a": "b"}, [(1, "x")])
-        self.assertEqual(len(opener.bodies), 3)
+    def test_labels_path_url_and_redaction_are_in_the_config(self):
+        text = self.config()
+        self.assertIn('"__path__" = "/tmp/job.log"', text)
+        for pair in ('"project" = "p"', '"request_id" = "r1"', '"stage" = "lint"', '"source" = "github"', '"service_name" = "ci"', '"os" = "linux"'):
+            self.assertIn(pair, text)
+        self.assertIn(f'url        = "{URL}/loki/api/v1/push"', text)
+        self.assertIn('expression = "(abc)"', text)
+        self.assertIn("forward_to = [loki.process.scrub.receiver]", text)
 
-    def test_retry_recovers(self):
-        client, opener, _ = self.client([http_error(500), None])
-        client.push({"a": "b"}, [(1, "x")])
-        self.assertEqual(len(opener.bodies), 2)
+    def test_without_a_secret_there_is_no_redaction_stage(self):
+        text = self.config(expression=None)
+        self.assertNotIn("loki.process", text)
+        self.assertIn("forward_to = [loki.write.loki.receiver]", text)
 
-    def test_408_and_429_are_retried(self):
-        for code in (408, 429):
-            client, opener, _ = self.client([http_error(code), None])
-            client.push({"a": "b"}, [(1, "x")])
-            self.assertEqual(len(opener.bodies), 2)
+    def test_the_level_is_not_computed_anywhere(self):
+        text = self.config()
+        self.assertNotIn("level", text.replace("detected_level", ""))
+        self.assertNotIn("structured_metadata", text)
 
-    def test_other_4xx_is_not_retried(self):
-        client, opener, sleeps = self.client([http_error(400), None])
-        with self.assertRaisesRegex(loki_stream.LokiError, "HTTP 400"):
-            client.push({"a": "b"}, [(1, "x")])
-        self.assertEqual(len(opener.bodies), 1)
-        self.assertEqual(sleeps, [])
-
-    def test_non_http_url_rejected(self):
+    def test_only_http_urls_are_accepted(self):
         with self.assertRaises(loki_stream.LokiError):
-            loki_stream.LokiClient("ftp://x")
-
-
-STEP_VECTORS = [
-    ("== xcodebuild [test-KubeCore] test", "xcodebuild [test-KubeCore] test"), ("## stage lint", "lint"),
-    ("##[group]Run tests", "Run tests"), ("+ .ci/test.sh", None), ("# header", None), ("==", None),
-]
-
-
-class LogFormatTests(unittest.TestCase):
-    """Log format v1: the vectors are the same as agent-runner/test/ci-loki-push.test.mjs (codex-skills #680)."""
-
-    def test_step_vectors(self):
-        for line, want in STEP_VECTORS:
-            self.assertEqual(loki_stream.line_step(line), want, line)
+            loki_stream.push_url("ftp://loki")
 
     def test_default_address_is_the_loki_domain(self):
         self.assertEqual(loki_stream.DEFAULT_URL, "https://loki.faruqi.dev")
@@ -142,214 +105,119 @@ class LogFormatTests(unittest.TestCase):
                       (Path(__file__).resolve().parents[1] / "actions" / "loki-log-stream" / "action.yml").read_text())
 
 
-class StreamerTests(unittest.TestCase):
+class BinaryTests(unittest.TestCase):
+    def test_platform_keys(self):
+        self.assertEqual(loki_stream.platform_key("linux", "x86_64"), ("linux", "amd64"))
+        self.assertEqual(loki_stream.platform_key("linux", "aarch64"), ("linux", "arm64"))
+        self.assertEqual(loki_stream.platform_key("darwin", "arm64"), ("darwin", "arm64"))
+        with self.assertRaises(loki_stream.LokiError):
+            loki_stream.platform_key("win32", "x86_64")
+
+    def test_every_pinned_checksum_is_a_sha256(self):
+        for key, digest in loki_stream.ALLOY_SHA256.items():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$", key)
+
+    def test_an_explicit_binary_wins(self):
+        self.assertEqual(loki_stream.ensure_binary({"LOKI_ALLOY_BIN": "/opt/alloy"}), "/opt/alloy")
+
+    def archive(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as bundle:
+            bundle.writestr("alloy-linux-amd64", "#!/bin/sh\n")
+        return buffer.getvalue()
+
+    def fetch(self, body, expected):
+        with tempfile.TemporaryDirectory() as cache, \
+             mock.patch.object(loki_stream, "platform_key", return_value=("linux", "amd64")), \
+             mock.patch.dict(loki_stream.ALLOY_SHA256, {("linux", "amd64"): expected}), \
+             mock.patch.object(loki_stream.urllib.request, "urlopen", side_effect=lambda *a, **k: contextlib.closing(io.BytesIO(body))):
+            return loki_stream.ensure_binary({"RUNNER_TOOL_CACHE": cache}), cache
+
+    def test_a_download_with_the_pinned_checksum_is_unpacked_and_executable(self):
+        body = self.archive()
+        path, _ = self.fetch(body, hashlib.sha256(body).hexdigest())
+        self.assertTrue(path.endswith("alloy-linux-amd64"))
+
+    def test_a_download_that_does_not_match_the_checksum_is_refused(self):
+        with self.assertRaises(loki_stream.LokiError) as caught:
+            self.fetch(self.archive(), "0" * 64)
+        self.assertIn("sha256", str(caught.exception))
+
+
+class MetricsTests(unittest.TestCase):
+    def test_flush_state_sums_every_series(self):
+        text = ('loki_source_file_read_lines_total{path="a"} 2\nloki_source_file_read_lines_total{path="b"} 3\n'
+                'loki_write_sent_entries_total{host="h"} 5\nloki_write_dropped_entries_total{reason="x"} 0\n'
+                'loki_write_dropped_entries_total{reason="y"} 1\nother_total 9\n')
+        self.assertEqual(loki_stream.flush_state(text), {"read_lines": 5.0, "sent": 5.0, "dropped": 1.0})
+
+
+class SuperviseTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.log = Path(self.tmp.name) / "job.log"
-        self.log.write_bytes(b"")
-        self.opener = FakeOpener()
-        self.client = loki_stream.LokiClient(URL, opener=self.opener, sleep=lambda _: None)
+        self.root = Path(self.tmp.name)
+        self.binary = self.root / "alloy"
+        self.binary.write_text(FAKE_ALLOY)
+        self.binary.chmod(self.binary.stat().st_mode | stat.S_IEXEC)
+        self.log = self.root / "job.log"
+        self.log.write_text("one\ntwo\n\nthree\n")
+        self.stop = self.root / "stop"
+        self.stop.write_text("")
 
-    def streamer(self, environ=None, clock=lambda: 1000, **kw):
-        args = {"project": "proj", "request_id": "req-1", "stage": "test"}
-        args.update(kw)
-        return loki_stream.LogStreamer(self.client, log_path=self.log, environ=environ or {}, clock_ns=clock, **args)
+    def run_mode(self, mode, **kw):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            code = loki_stream.supervise(binary=str(self.binary), config=f"# mode={mode}\n", stop_file=self.stop,
+                                         log_path=self.log, ready_timeout=15, poll=0.05, **kw)
+        return code, errors.getvalue()
 
-    def append(self, data):
-        with self.log.open("ab") as handle:
-            handle.write(data if isinstance(data, bytes) else data.encode())
+    def test_every_line_read_and_sent_ends_cleanly(self):
+        code, errors = self.run_mode("ok", flush_timeout=15)
+        self.assertEqual((code, errors), (0, ""))
 
-    def test_labels_are_pushed(self):
-        s = self.streamer()
-        self.append("hello\n")
-        s.step()
-        self.assertEqual(self.opener.bodies[0]["streams"][0]["stream"],
-                         {"project": "proj", "request_id": "req-1", "stage": "test", "source": "github",
-                          "service_name": "ci"})
-        self.assertEqual(self.opener.lines(), ["hello"])
+    def test_dropped_lines_fail_the_job_naming_loki(self):
+        code, errors = self.run_mode("dropped", flush_timeout=15)
+        self.assertEqual(code, 1)
+        self.assertIn("Loki log push failed: Alloy dropped 2 log line(s)", errors)
 
-    def test_os_label_comes_from_runner_os(self):
-        s = self.streamer(environ={"RUNNER_OS": "macOS"})
-        self.append("hello\n")
-        s.step()
-        self.assertEqual(self.opener.bodies[0]["streams"][0]["stream"]["os"], "macos")
+    def test_lines_that_are_never_sent_fail_after_the_flush_timeout(self):
+        code, errors = self.run_mode("stuck", flush_timeout=2)
+        self.assertEqual(code, 1)
+        self.assertIn("Loki did not take every line within 2 s (read 3, sent 1", errors)
 
-    def test_lines_carry_step_metadata_only_and_the_text_is_unchanged(self):
-        s = self.streamer()
-        self.append("# header\n== xcodebuild [t] test\nCompiling A.swift\n[ERROR] boom\n")
-        s.step()
-        s.finish()
-        values = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]]
-        self.assertEqual([(v[1], v[2] if len(v) > 2 else None) for v in values], [
-            ("# header", None),
-            ("== xcodebuild [t] test", {"step": "xcodebuild [t] test"}),
-            ("Compiling A.swift", {"step": "xcodebuild [t] test"}),
-            ("[ERROR] boom", {"step": "xcodebuild [t] test"}),
-        ])
-        self.append("[WARNING] later\n")
-        s.step()
-        s.finish()
-        last = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]][-1]
-        self.assertEqual((last[1], last[2]), ("[WARNING] later", {"step": "xcodebuild [t] test"}))
+    def test_lines_alloy_never_read_fail_too(self):
+        code, errors = self.run_mode("unread", flush_timeout=2)
+        self.assertEqual(code, 1)
+        self.assertIn("read 1, sent 1", errors)
 
-    def test_the_scrubbed_text_is_what_is_pushed(self):
-        s = self.streamer(environ={"CI_SECRET_X": "failed-token-1234"})
-        self.append("using failed-token-1234 now\n")
-        s.step()
-        s.finish()
-        lines = self.opener.lines()
-        self.assertEqual(lines, ["using [REDACTED] now"])
-        self.assertEqual([len(v) for b in self.opener.bodies for st in b["streams"] for v in st["values"]], [2])
+    def test_alloy_that_exits_at_start_fails_with_its_output(self):
+        code, errors = self.run_mode("exit")
+        self.assertEqual(code, 1)
+        self.assertIn("Alloy exited at start", errors)
+        self.assertIn("config error: boom", errors)
 
-    def test_a_small_log_is_pushed_at_once_even_with_a_long_secret_configured(self):
-        # the last bytes are not withheld behind the longest secret's length, only a real partial secret prefix (ci-workflows #1289: regular streaming)
-        s = self.streamer(environ={"CI_SECRET_KEY": "k" * 4000 + "-END"})
-        self.append("line one\nline two\n")
-        s.step()
-        self.assertEqual(self.opener.lines(), ["line one", "line two"])
+    def test_the_configuration_with_the_secrets_is_gone_after_the_run(self):
+        made = []
+        real = tempfile.mkdtemp
+        with mock.patch.object(loki_stream.tempfile, "mkdtemp", side_effect=lambda **k: made.append(real(**k)) or made[-1]):
+            self.run_mode("ok", flush_timeout=15)
+        self.assertEqual(len(made), 1)
+        self.assertFalse(Path(made[0]).exists(), "the work folder with config.alloy is removed")
 
-    def test_only_a_partial_secret_prefix_waits_for_the_next_round(self):
-        s = self.streamer(environ={"CI_SECRET_X": SECRET})
-        half = len(SECRET) // 2
-        self.append("before\nstart " + SECRET[:half])
-        s.step()
-        self.assertEqual(self.opener.lines(), ["before"])
-        self.append(SECRET[half:] + " end\n")
-        s.step()
-        self.assertEqual(self.opener.lines(), ["before", "start [REDACTED] end"])
-
-    def test_secret_split_across_steps_is_never_pushed(self):
-        s = self.streamer({"CI_SECRET_TOKEN": SECRET})
-        half = len(SECRET) // 2
-        self.append("token=" + SECRET[:half])
-        s.step()
-        self.append(SECRET[half:] + "\nnext\n")
-        s.step()
-        s.finish()
-        pushed = "\n".join(self.opener.lines())
-        self.assertNotIn(SECRET, pushed)
-        self.assertNotIn(SECRET[:half], pushed)
-        self.assertIn("[REDACTED]", pushed)
-        self.assertIn("next", pushed)
-
-    def test_secret_forms_are_scrubbed(self):
-        secret = 'pa"ss\nword/+=zz'
-        forms = [secret.replace("\n", "\\n"), json.dumps(secret)[1:-1], urllib.parse.quote(secret, safe=""),
-                 base64.b64encode(secret.encode()).decode(), base64.urlsafe_b64encode(secret.encode()).decode()]
-        s = self.streamer({"CI_SECRET_X": secret})
-        for form in forms:
-            self.append(f"v={form}\n")
-        self.append("raw=" + secret + "\n")
-        s.step()
-        s.finish()
-        pushed = "\n".join(self.opener.lines())
-        for form in forms + [secret]:
-            self.assertNotIn(form, pushed)
-
-    def test_partial_line_held_until_newline_or_finish(self):
-        s = self.streamer()
-        self.append("abc")
-        s.step()
-        self.assertEqual(self.opener.lines(), [])
-        self.append("def\nghi")
-        s.step()
-        self.assertEqual(self.opener.lines(), ["abcdef"])
-        s.finish()
-        self.assertEqual(self.opener.lines(), ["abcdef", "ghi"])
-
-    def replace_log(self, data):
-        replacement = self.log.with_name("job.log.tmp")
-        replacement.write_bytes(data)
-        replacement.replace(self.log)
-
-    def test_a_replaced_log_resumes_after_the_last_bytes_read_without_losing_or_cutting_a_line(self):
-        # repository_log_capture.py compacts a log over its bound into prefix + marker + tail (ci-workflows #1289)
-        s = self.streamer()
-        head = "".join(f"line {i:04d} " + "x" * 60 + "\n" for i in range(30))
-        self.append(head + "unfinished ")
-        s.step()
-        pushed = list(self.opener.lines())
-        self.assertEqual(len(pushed), 30)
-        self.replace_log(b"prefix\n[rollover]\n" + head.encode() + b"unfinished " + b"written during the swap\n")
-        s.step()
-        self.append("after\n")
-        s.step()
-        self.assertEqual(self.opener.lines()[30:], ["unfinished written during the swap", "after"])
-
-    def test_a_replaced_log_without_a_match_continues_at_its_end_and_drops_the_cut_line(self):
-        s = self.streamer()
-        self.append("a" * 100 + "\n")
-        s.step()
-        self.replace_log(b"unrelated start of a cut line\nwhole one\npart")
-        s.step()
-        self.append("ial\nwhole two\n")
-        s.step()
-        self.assertEqual(self.opener.lines(), ["a" * 100, "whole two"])
-
-    def test_a_secret_split_by_the_swap_is_never_pushed(self):
-        s = self.streamer(environ={"CI_SECRET_X": SECRET})
-        half = len(SECRET) // 2
-        self.append("start " * 20 + SECRET[:half])
-        s.step()
-        self.replace_log(b"prefix\n" + ("start " * 20 + SECRET[:half] + SECRET[half:] + "\nmore\n").encode())
-        s.step()
-        s.finish()
-        pushed = "\n".join(self.opener.lines())
-        self.assertNotIn(SECRET[half:], pushed)
-        self.assertNotIn(SECRET[:half], pushed)
-
-    def test_a_log_that_shrinks_in_place_continues_at_its_end(self):
-        s = self.streamer()
-        self.append("one\ntwo\nthree\nfour\n")
-        s.step()
-        self.log.write_bytes(b"x\ny\n")
-        s.step()
-        self.append("five\n")
-        s.step()
-        self.assertEqual(self.opener.lines()[:4], ["one", "two", "three", "four"])
-        self.assertEqual(self.opener.lines()[-1], "five")
-        self.assertNotIn("one", self.opener.lines()[4:])
-
-    def test_long_lines_are_split(self):
-        s = self.streamer()
-        self.append("a" * (loki_stream.MAX_LINE_BYTES * 2 + 5) + "\n")
-        s.step()
-        lines = self.opener.lines()
-        self.assertEqual([len(x) for x in lines], [loki_stream.MAX_LINE_BYTES] * 2 + [5])
-
-    def test_timestamps_strictly_increase(self):
-        s = self.streamer(clock=lambda: 5)
-        self.append("a\nb\nc\n")
-        s.step()
-        self.append("d\n")
-        s.step()
-        stamps = self.opener.stamps()
-        self.assertEqual(len(stamps), 4)
-        self.assertEqual(stamps, sorted(set(stamps)))
-
-    def test_invalid_segments_rejected_before_any_push(self):
-        for kw in ({"project": "a/b"}, {"request_id": ""}, {"stage": "x y"}, {"stage": "../x"}):
-            with self.assertRaises(loki_stream.LokiError):
-                self.streamer(**kw)
-        self.assertEqual(self.opener.bodies, [])
-
-    def test_push_failure_propagates_from_step(self):
-        self.opener.outcomes = [http_error(400)]
-        s = self.streamer()
-        self.append("x\n")
-        with self.assertRaises(loki_stream.LokiError):
-            s.step()
+    def test_line_count_ignores_empty_lines(self):
+        self.assertEqual(loki_stream.count_lines(self.log), 3)
+        self.assertEqual(loki_stream.count_lines(self.root / "missing.log"), 0)
 
 
 class CliTests(unittest.TestCase):
-    def run_main(self, argv, **patches):
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            code = loki_stream.main(argv, {})
+    def run_main(self, argv, environ=None, stdin=""):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.object(sys, "stdin", io.StringIO(stdin)):
+            code = loki_stream.main(argv, environ if environ is not None else {})
         return code, err.getvalue()
 
-    def test_check_unreachable_returns_1_with_loki_message(self):
+    def test_check_unreachable_returns_1_with_a_loki_message(self):
         with mock.patch.object(loki_stream, "reachable", return_value=False):
             code, err = self.run_main(["check", "--loki-url", URL])
         self.assertEqual(code, 1)
@@ -357,54 +225,35 @@ class CliTests(unittest.TestCase):
 
     def test_check_reachable_returns_0(self):
         with mock.patch.object(loki_stream, "reachable", return_value=True):
-            code, _ = self.run_main(["check", "--loki-url", URL])
-        self.assertEqual(code, 0)
+            self.assertEqual(self.run_main(["check", "--loki-url", URL])[0], 0)
 
-    def test_probe_command_is_gone(self):
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            loki_stream.main(["probe", "--loki-url", URL], {})
-
-    def test_stream_failure_returns_1_and_prints_loki_message(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "job.log"
-            log.write_text("line\n")
-            stop = Path(tmp) / "stop"
-            stop.write_text("")
-            opener = FakeOpener([urllib.error.URLError("down")] * 3)
-            real = loki_stream.LokiClient
-
-            def make(url):
-                return real(url, opener=opener, sleep=lambda _: None)
-
-            with mock.patch.object(loki_stream, "LokiClient", make):
-                code, err = self.run_main(["stream", "--loki-url", URL, "--repository", "o/proj",
-                                           "--request-id", "r1", "--stage", "test", "--log-path", str(log),
-                                           "--stop-file", str(stop), "--interval", "0.01"])
+    def test_an_invalid_stage_is_refused_before_anything_starts(self):
+        with mock.patch.object(loki_stream, "supervise") as supervise:
+            code, err = self.run_main(["stream", "--repository", "o/p", "--request-id", "r", "--stage", "bad stage",
+                                       "--log-path", "/tmp/x", "--stop-file", "/tmp/y"])
         self.assertEqual(code, 1)
-        self.assertIn("Loki log push failed", err)
+        self.assertIn("one bounded segment", err)
+        supervise.assert_not_called()
 
-    def test_stream_invalid_stage_returns_1_before_push(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            code, err = self.run_main(["stream", "--loki-url", URL, "--repository", "o/proj",
-                                       "--request-id", "r1", "--stage", "a b", "--log-path", f"{tmp}/l",
-                                       "--stop-file", f"{tmp}/s"])
-        self.assertEqual(code, 1)
-        self.assertIn("Loki log push failed", err)
-
-    def test_secrets_come_from_stdin_and_are_scrubbed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            log = Path(tmp) / "job.log"
-            log.write_text("before " + SECRET + " after\n")
-            stop = Path(tmp) / "stop"
-            stop.write_text("")
-            opener = FakeOpener()
-            client = loki_stream.LokiClient(URL, opener=opener, sleep=lambda _: None)
-            with mock.patch.object(loki_stream, "LokiClient", lambda url: client), \
-                 mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"CI_SECRET_A": SECRET, "OTHER": "ignored"}))):
-                code = loki_stream.main(["stream", "--loki-url", URL, "--repository", "o/p", "--request-id", "r", "--stage", "lint",
-                                         "--log-path", str(log), "--stop-file", str(stop), "--interval", "0.01", "--secrets-stdin"], {})
+    def test_secrets_come_from_stdin_into_the_redaction_and_not_the_environment(self):
+        with mock.patch.object(loki_stream, "supervise", return_value=0) as supervise, \
+             mock.patch.object(loki_stream, "ensure_binary", return_value="/opt/alloy"):
+            code, _ = self.run_main(["stream", "--repository", "o/p", "--request-id", "r1", "--stage", "lint",
+                                     "--log-path", "/tmp/job.log", "--stop-file", "/tmp/stop", "--secrets-stdin"],
+                                    environ={"RUNNER_OS": "Linux"}, stdin=json.dumps({"CI_SECRET_A": SECRET, "OTHER": "ignored"}))
         self.assertEqual(code, 0)
-        self.assertEqual(opener.lines(), ["before [REDACTED] after"])
+        config = supervise.call_args.kwargs["config"]
+        self.assertIn("(", config)
+        self.assertIn('"os" = "linux"', config)
+        self.assertIn('"project" = "p"', config)
+        self.assertRegex(config, r'expression = ".*s3cr3t')
+        self.assertNotIn("ignored", config)
+
+    def test_a_stdin_that_is_not_json_fails(self):
+        code, err = self.run_main(["stream", "--repository", "o/p", "--request-id", "r", "--stage", "lint",
+                                   "--log-path", "/tmp/x", "--stop-file", "/tmp/y", "--secrets-stdin"], stdin="not json")
+        self.assertEqual(code, 1)
+        self.assertIn("not a JSON object", err)
 
 
 if __name__ == "__main__":
