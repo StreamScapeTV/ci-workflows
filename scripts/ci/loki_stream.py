@@ -40,6 +40,8 @@ from typing import Callable, Mapping
 DEFAULT_URL = "https://loki.faruqi.dev"
 PUSH_PATH = "/loki/api/v1/push"
 READ_LIMIT_BYTES = 1024 * 1024
+ANCHOR_BYTES = 4096
+MIN_ANCHOR_BYTES = 64
 MAX_LINE_BYTES = 60 * 1024
 MAX_BATCH_BYTES = 900 * 1024
 INTERVAL_SECONDS = 2
@@ -184,6 +186,8 @@ class LogStreamer:
         self.hold = max((len(v) for v in self.values), default=1) - 1
         self.raw_pos = 0
         self.identity: tuple[int, int] | None = None
+        self.anchor = b""    # the last bytes read, to find the resume point in a replaced log
+        self.skip_to_newline = False
         self.held = b""      # scrubbed bytes withheld against a split secret
         self.partial = b""   # emitted bytes of a line without its newline yet
         self.last_ts = 0
@@ -196,15 +200,39 @@ class LogStreamer:
             info = os.fstat(handle.fileno())
             identity = (info.st_dev, info.st_ino)
             if self.identity is not None and (identity != self.identity or info.st_size < self.raw_pos):
-                # The log was replaced (repository_log_capture.py compacts a log over its bound into a new file):
-                # what the old file held was already read, so continue at the end of the new one.
-                self.raw_pos = info.st_size
-                self.partial = b""
+                self._resync(handle, info.st_size)
             self.identity = identity
             handle.seek(self.raw_pos)
             data = handle.read(limit)
+        if self.skip_to_newline and data:
+            # no anchor was found in the replaced log: drop the first partial line so a secret cut by the gap
+            # can never start mid-value (held and partial were dropped with it)
+            cut = data.find(b"\n")
+            self.raw_pos += len(data)
+            data = b"" if cut < 0 else data[cut + 1:]
+            self.skip_to_newline = cut < 0
+            self.anchor = data[-ANCHOR_BYTES:] if data else b""
+            return data
         self.raw_pos += len(data)
+        self.anchor = (self.anchor + data)[-ANCHOR_BYTES:]
         return data
+
+    def _resync(self, handle, size: int) -> None:
+        """The log was replaced (repository_log_capture.py compacts a log over its bound into a new file that keeps
+        its startup prefix and the tail): resume right after the last bytes already read, found in the new file, so
+        no line is lost or cut and a secret split by the swap is still held back; without a match continue at the
+        end after dropping the first partial line."""
+        handle.seek(0)
+        data = handle.read()
+        at = data.rfind(self.anchor) if len(self.anchor) >= MIN_ANCHOR_BYTES else -1
+        if at >= 0:
+            self.raw_pos = at + len(self.anchor)
+            return
+        self.raw_pos = size
+        self.held = b""
+        self.partial = b""
+        self.skip_to_newline = bool(data) and not data.endswith(b"\n")
+        self.anchor = b""
 
     def _lines(self, data: bytes, *, final: bool) -> list[str]:
         data = self.partial + data
@@ -299,6 +327,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             command.add_argument("--log-path", required=True)
             command.add_argument("--stop-file", required=True)
             command.add_argument("--interval", type=float, default=INTERVAL_SECONDS)
+            command.add_argument("--secrets-stdin", action="store_true",
+                                 help="read the CI_SECRET_* values as one JSON object from stdin, so they are not in this process's environment")
     args = parser.parse_args(argv)
     try:
         push_url(args.loki_url)
@@ -311,6 +341,13 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                   "(private network not joined or Loki down)", file=sys.stderr)
             return 1
         return 0
+    if args.command == "stream" and args.secrets_stdin:
+        try:
+            given = json.loads(sys.stdin.read())
+            environ = {**environ, **{k: v for k, v in given.items() if k.startswith("CI_SECRET_") and isinstance(v, str)}}
+        except (ValueError, AttributeError):
+            print("Loki log push failed: the secret values on stdin are not a JSON object", file=sys.stderr)
+            return 1
     try:
         streamer = LogStreamer(LokiClient(args.loki_url), project=args.repository.rsplit("/", 1)[-1],
                                request_id=args.request_id, stage=args.stage, log_path=Path(args.log_path),

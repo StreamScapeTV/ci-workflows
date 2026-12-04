@@ -1372,6 +1372,11 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         self.assertLess(launch, script.index("unset \\"))  # while CI_SECRET_* is still in the environment
         self.assertLess(launch, script.index('"./${ENTRYPOINT}"'))
         self.assertIn('--stop-file "${loki_state}.stop"', script)
+        # the pusher holds no credential in its environment: values on stdin, minimal environment
+        self.assertIn("--secrets-stdin", script)
+        self.assertIn("env -i PATH=", script)
+        # an unreachable Loki does not stop the product; the end-of-run push reports it
+        self.assertTrue(connect["continue-on-error"])
         self.assertEqual(execute["env"]["LOKI_LIVE"], "${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}")
         # the end-of-run push stays only for runs that did not stream live (device-test)
         self.assertIn("steps.execute_contract.outputs.loki_live != 'true'", fallback_start["if"])

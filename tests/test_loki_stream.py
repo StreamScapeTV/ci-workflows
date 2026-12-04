@@ -259,31 +259,58 @@ class StreamerTests(unittest.TestCase):
         s.finish()
         self.assertEqual(self.opener.lines(), ["abcdef", "ghi"])
 
-    def test_a_replaced_log_continues_at_the_end_of_the_new_file(self):
-        # repository_log_capture.py compacts a log over its bound into a new file (ci-workflows #1289)
-        s = self.streamer()
-        self.append("one\ntwo\n")
-        s.step()
+    def replace_log(self, data):
         replacement = self.log.with_name("job.log.tmp")
-        replacement.write_bytes(b"prefix\n[rollover]\ntwo\n")
+        replacement.write_bytes(data)
         replacement.replace(self.log)
+
+    def test_a_replaced_log_resumes_after_the_last_bytes_read_without_losing_or_cutting_a_line(self):
+        # repository_log_capture.py compacts a log over its bound into prefix + marker + tail (ci-workflows #1289)
+        s = self.streamer()
+        head = "".join(f"line {i:04d} " + "x" * 60 + "\n" for i in range(30))
+        self.append(head + "unfinished ")
         s.step()
-        self.assertEqual(self.opener.lines(), ["one", "two"])
-        self.append("three\n")
+        pushed = list(self.opener.lines())
+        self.assertEqual(len(pushed), 30)
+        self.replace_log(b"prefix\n[rollover]\n" + head.encode() + b"unfinished " + b"written during the swap\n")
         s.step()
-        self.assertEqual(self.opener.lines(), ["one", "two", "three"])
+        self.append("after\n")
+        s.step()
+        self.assertEqual(self.opener.lines()[30:], ["unfinished written during the swap", "after"])
+
+    def test_a_replaced_log_without_a_match_continues_at_its_end_and_drops_the_cut_line(self):
+        s = self.streamer()
+        self.append("a" * 100 + "\n")
+        s.step()
+        self.replace_log(b"unrelated start of a cut line\nwhole one\npart")
+        s.step()
+        self.append("ial\nwhole two\n")
+        s.step()
+        self.assertEqual(self.opener.lines(), ["a" * 100, "whole two"])
+
+    def test_a_secret_split_by_the_swap_is_never_pushed(self):
+        s = self.streamer(environ={"CI_SECRET_X": SECRET})
+        half = len(SECRET) // 2
+        self.append("start " * 20 + SECRET[:half])
+        s.step()
+        self.replace_log(b"prefix\n" + ("start " * 20 + SECRET[:half] + SECRET[half:] + "\nmore\n").encode())
+        s.step()
+        s.finish()
+        pushed = "\n".join(self.opener.lines())
+        self.assertNotIn(SECRET[half:], pushed)
+        self.assertNotIn(SECRET[:half], pushed)
 
     def test_a_log_that_shrinks_in_place_continues_at_its_end(self):
         s = self.streamer()
-        self.append("one\ntwo\n")
+        self.append("one\ntwo\nthree\nfour\n")
         s.step()
-        self.log.write_bytes(b"x\n")
-        self.append("three\n")
+        self.log.write_bytes(b"x\ny\n")
         s.step()
-        self.assertEqual(self.opener.lines(), ["one", "two"])
-        self.append("four\n")
+        self.append("five\n")
         s.step()
-        self.assertEqual(self.opener.lines(), ["one", "two", "four"])
+        self.assertEqual(self.opener.lines()[:4], ["one", "two", "three", "four"])
+        self.assertEqual(self.opener.lines()[-1], "five")
+        self.assertNotIn("one", self.opener.lines()[4:])
 
     def test_long_lines_are_split(self):
         s = self.streamer()
@@ -364,6 +391,21 @@ class CliTests(unittest.TestCase):
                                        "--stop-file", f"{tmp}/s"])
         self.assertEqual(code, 1)
         self.assertIn("Loki log push failed", err)
+
+    def test_secrets_come_from_stdin_and_are_scrubbed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "job.log"
+            log.write_text("before " + SECRET + " after\n")
+            stop = Path(tmp) / "stop"
+            stop.write_text("")
+            opener = FakeOpener()
+            client = loki_stream.LokiClient(URL, opener=opener, sleep=lambda _: None)
+            with mock.patch.object(loki_stream, "LokiClient", lambda url: client), \
+                 mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"CI_SECRET_A": SECRET, "OTHER": "ignored"}))):
+                code = loki_stream.main(["stream", "--loki-url", URL, "--repository", "o/p", "--request-id", "r", "--stage", "lint",
+                                         "--log-path", str(log), "--stop-file", str(stop), "--interval", "0.01", "--secrets-stdin"], {})
+        self.assertEqual(code, 0)
+        self.assertEqual(opener.lines(), ["before [REDACTED] after"])
 
 
 if __name__ == "__main__":

@@ -1313,6 +1313,8 @@ jobs:
 
       - name: Connect Loki for the live CI log stream
         id: loki_connect
+        # Loki unreachable: the product still runs and the end-of-run push reports it (as before this stream)
+        continue-on-error: true
         if: ${{ (inputs.request_id != '' || inputs.upload_private_log) && inputs.operation != 'device-test' }}
         uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
         with:
@@ -1561,14 +1563,18 @@ jobs:
 
           # Live Loki stream (ci-workflows #1289): the pusher follows the private log while the entrypoint runs and is
           # stopped by the "Stop the live CI log stream" step before the final scrub. It starts here, before the
-          # unset below, because it scrubs every CI_SECRET_* value out of each line before the push (it is the one
-          # process besides the checkpoint helper that holds them); the same state files as the loki-log-stream action.
+          # unset below, because it scrubs every CI_SECRET_* value out of each line before the push (the values reach it on
+          # stdin); the same state files as the loki-log-stream action.
           if test "${LOKI_LIVE}" = true; then
             loki_state="${RUNNER_TEMP}/loki-log-stream-${LOKI_STAGE}"
             rm -f -- "${loki_state}.stop" "${loki_state}.pid" "${loki_state}.exit"
-            ( python3 central-ci/scripts/ci/loki_stream.py stream \
-                --repository "${SOURCE_REPOSITORY}" --request-id "${LOKI_REQUEST_ID}" --stage "${LOKI_STAGE}" \
-                --log-path "${CI_LOG}" --stop-file "${loki_state}.stop"; echo "$?" > "${loki_state}.exit" ) \
+            # the pusher gets the CI_SECRET_* values on stdin and a minimal environment: product code runs as the
+            # same user and must not read them from /proc/<pid>/environ
+            ( python3 -c 'import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith("CI_SECRET_")}))' \
+                | env -i PATH="${PATH}" HOME="${HOME}" RUNNER_OS="${RUNNER_OS:-}" \
+                  python3 central-ci/scripts/ci/loki_stream.py stream --secrets-stdin \
+                  --repository "${SOURCE_REPOSITORY}" --request-id "${LOKI_REQUEST_ID}" --stage "${LOKI_STAGE}" \
+                  --log-path "${CI_LOG}" --stop-file "${loki_state}.stop"; echo "${PIPESTATUS[1]}" > "${loki_state}.exit" ) \
               >"${loki_state}.out" 2>&1 &
             printf '%s\n' "$!" > "${loki_state}.pid"
             printf 'loki_live=true\n' >> "${GITHUB_OUTPUT}"
