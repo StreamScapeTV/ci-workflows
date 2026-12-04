@@ -494,6 +494,20 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
+      - name: Connect Loki for the live CI log stream
+        id: loki_connect
+        # Loki unreachable: the lane still runs and the end-of-run push reports it
+        continue-on-error: true
+        if: ${{ inputs.request_id != '' || inputs.upload_private_log }}
+        uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
+        with:
+          phase: connect
+          repository: ${{ inputs.repository || github.repository }}
+          request_id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage }}
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
       - name: Run fixed Apple lane
         id: commands
         shell: bash
@@ -521,6 +535,9 @@ jobs:
           CI_SECRET_APP_STORE_CONNECT_ISSUER_ID: ${{ inputs.test_profile == 'testflight' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
           CI_SECRET_APP_STORE_CONNECT_API_KEY: ${{ inputs.test_profile == 'testflight' && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
           NSUnbufferedIO: "YES"
+          LOKI_LIVE: ${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}
+          LOKI_REQUEST_ID: ${{ inputs.request_id || github.run_id }}
+          LOKI_STAGE: ${{ inputs.log_stage }}
           EXECUTION_LANE: ${{ matrix.lane }}
           TEST_PROFILE: ${{ inputs.test_profile }}
           SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
@@ -567,6 +584,22 @@ jobs:
               --seed-sha256 "${CHECKPOINT_SEED_SHA256}" \
               --status-path "${RUNNER_TEMP}/central-apple-log-checkpoint-status.json" &
             checkpoint_pid=$!
+          fi
+          # Live Loki stream (as repository.yml): the shipper follows the private log while the lane runs and is stopped by the
+          # "Stop the live CI log stream" step before the final scrub. It starts here, while CI_SECRET_* is in the
+          # environment, because it scrubs every CI_SECRET_* value out of each line before the push (the values reach it
+          # on stdin, in a minimal environment: product code must not read them from /proc/<pid>/environ).
+          if test "${LOKI_LIVE:-false}" = true; then
+            loki_state="${RUNNER_TEMP}/loki-log-stream-${LOKI_STAGE}"
+            rm -f -- "${loki_state}.stop" "${loki_state}.pid" "${loki_state}.exit"
+            ( python3 -c 'import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith("CI_SECRET_")}))' \
+                | env -i PATH="${PATH}" HOME="${HOME}" RUNNER_OS="${RUNNER_OS:-}" LOKI_ALLOY_DIR="${LOKI_ALLOY_DIR:-}" \
+                  python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/loki_stream.py" stream --secrets-stdin \
+                  --repository "${SOURCE_REPOSITORY}" --request-id "${LOKI_REQUEST_ID}" --stage "${LOKI_STAGE}" \
+                  --log-path "${CI_LOG}" --stop-file "${loki_state}.stop"; echo "${PIPESTATUS[1]}" > "${loki_state}.exit" ) \
+              >"${loki_state}.out" 2>&1 &
+            printf '%s\n' "$!" > "${loki_state}.pid"
+            printf 'loki_live=true\n' >> "${GITHUB_OUTPUT}"
           fi
           run_logged() {
             local label="$1"
@@ -945,6 +978,16 @@ jobs:
           github_token: ${{ github.token }}
           job_id: ${{ job.check_run_id }}
 
+      - name: Stop the live CI log stream to Loki
+        id: loki_live_stop
+        if: ${{ always() && steps.commands.outputs.loki_live == 'true' }}
+        uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
+        with:
+          phase: stop
+          repository: ${{ inputs.repository || github.repository }}
+          request_id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage }}
+
       - name: Scrub configured CI secrets from private log
         id: scrub
         if: ${{ always() }}
@@ -987,7 +1030,7 @@ jobs:
 
       - name: Start pushing the scrubbed CI log to Loki
         id: log_stream
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && steps.commands.outputs.loki_live != 'true' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
         with:
           phase: start
