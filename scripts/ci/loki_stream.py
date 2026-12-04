@@ -19,9 +19,11 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import ipaddress
 import re
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -80,10 +82,38 @@ def push_url(base: str) -> str:
     return base + PUSH_PATH
 
 
+def transport_url(base: str) -> str:
+    """Resolve HTTP tailnet peers when hosted macOS preserves its system DNS.
+
+    private-git intentionally joins with --accept-dns=false on macOS. Ask the
+    already joined Tailscale client for this exact peer rather than changing the
+    runner's DNS or hardcoding a peer address. HTTPS retains normal TLS/DNS.
+    """
+    parsed = urllib.parse.urlsplit(base)
+    host = parsed.hostname or ""
+    if parsed.scheme != "http" or not host.endswith(".ts.net"):
+        return base
+    try:
+        socket.getaddrinfo(host, parsed.port or 80, type=socket.SOCK_STREAM)
+        return base
+    except socket.gaierror:
+        pass
+    try:
+        result = subprocess.run(["tailscale", "ip", "-4", host], check=True,
+                                capture_output=True, text=True, timeout=8)
+        address = ipaddress.IPv4Address(result.stdout.strip())
+        if address not in ipaddress.IPv4Network("100.64.0.0/10"):
+            raise ValueError()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise LokiError("cannot resolve the configured tailnet log host") from None
+    netloc = str(address) + (f":{parsed.port}" if parsed.port else "")
+    return urllib.parse.urlunsplit(parsed._replace(netloc=netloc))
+
+
 class LokiClient:
     def __init__(self, base_url: str, *, opener: Callable[..., object] | None = None,
                  sleep: Callable[[float], None] = time.sleep) -> None:
-        self.url = push_url(base_url)
+        self.url = push_url(transport_url(base_url))
         self._opener = opener or (lambda *a, **k: urllib.request.urlopen(*a, **k))
         self._sleep = sleep
 
@@ -198,7 +228,10 @@ def run_stream(streamer: LogStreamer, stop: threading.Event, *, interval: float 
 
 
 def reachable(base_url: str, timeout: float = 8) -> bool:
-    parsed = urllib.parse.urlsplit(base_url)
+    try:
+        parsed = urllib.parse.urlsplit(transport_url(base_url))
+    except LokiError:
+        return False
     if not parsed.hostname:
         return False
     try:
