@@ -1616,6 +1616,8 @@ jobs:
                       --repository "${SOURCE_REPOSITORY}" \
                       --request-id "${QUALITY_REQUEST_ID}" \
                       --branch "${QUALITY_SOURCE_REF}"
+                  # The upload is not here: Agent State accepts a report only for a terminal request, so the
+                  # separate upload_quality job uploads it after this job (ci-workflows #1291).
                 else
                   false
                 fi
@@ -2261,6 +2263,15 @@ jobs:
           PY_REDACT
           rm -f -- "${CI_DYNAMIC_SECRET_FILE:-${RUNNER_TEMP}/central-apple-physical-device-secrets.txt}"
 
+      - name: Hand the quality report to the upload job
+        if: ${{ always() && inputs.operation == 'quality' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: quality-report-${{ inputs.request_id }}
+          path: ${{ env.CI_ARTIFACT_DIR }}/quality/report.json
+          if-no-files-found: ignore
+          retention-days: 1
+
       - name: Package bounded repository CI evidence
         id: evidence
         if: ${{ always() && steps.scrub.outcome == 'success' }}
@@ -2723,3 +2734,39 @@ jobs:
           TARGET_BRANCH: ${{ needs.execute.outputs.cache_target_branch }}
           SAVED_KEYS: ${{ needs.execute.outputs.saved_cache_keys }}
         run: python3 central-ci/scripts/ci/ci_cache_prune.py
+
+  # Quality report upload (ci-workflows #1291, owner 3 Dec 2026: the CI uploads straight to Agent State). Agent State
+  # accepts a quality report only for a terminal CI request, so this runs as its own job after `execute` has ended,
+  # never inside the stage. The Agent State access exists only in the env of the one upload command; the analyzers
+  # (the execute job) never receive it. `quality_report.py upload` retries `ci_mismatch` (request not yet terminal)
+  # a bounded number of times; a failed upload fails the run, findings never do.
+  upload_quality:
+    name: Upload quality report to Agent State
+    needs: [resolve_host, execute]
+    if: ${{ always() && inputs.operation == 'quality' && needs.execute.result != 'skipped' && needs.execute.result != 'cancelled' }}
+    runs-on: ${{ fromJSON(needs.resolve_host.outputs.runs_on) }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Download the quality report
+        uses: actions/download-artifact@v4
+        with:
+          name: quality-report-${{ inputs.request_id }}
+          path: quality-report
+
+      - name: Upload the quality report
+        shell: bash
+        env:
+          AGENT_STATE_SUPABASE_URL: ${{ inputs.operation == 'quality' && secrets.AGENT_STATE_SUPABASE_URL || '' }}
+          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ inputs.operation == 'quality' && secrets.AGENT_STATE_SUPABASE_SECRET_KEY || '' }}
+        run: python3 central-ci/scripts/ci/quality_report.py upload --report quality-report/report.json

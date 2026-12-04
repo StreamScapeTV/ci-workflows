@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -97,10 +98,91 @@ class Run(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(report.exists())
 
-    def test_no_upload_and_no_quality_secret(self):
-        source = Path(q.__file__).read_text()
-        self.assertNotIn("QUALITY_UPLOAD", source)
-        self.assertFalse(hasattr(q, "upload_report"))
+    def test_no_quality_secret(self):
+        root = Path(q.__file__).resolve().parents[2]
+        for path in (Path(q.__file__), root / ".github/workflows/repository.yml", root / "docs/repository-ci.md",
+                     root / "docs/ci-conventions/quality.md"):
+            self.assertNotIn("QUALITY_UPLOAD", path.read_text(), str(path))
+
+
+class Upload(unittest.TestCase):
+    RUN = "12345678-1234-4234-8234-123456789abc"
+
+    def report(self):
+        directory = tempfile.mkdtemp()
+        outcomes = [q.parse_swiftlint_json(SWIFTLINT, "1"), q.parse_cpd_xml(CPD, "7.9.0", Path("/src")),
+                    q.parse_detekt_sarif(SARIF, "1")]
+        q.main(["run", "--family", "swift", "--source", directory, "--out", directory + "/o", "--project", "iptv-apple",
+                "--request-id", self.RUN, "--commit", "b" * 40, "--branch", "develop"],
+               environ={}, analyzer=lambda f, s, o: outcomes)
+        return Path(directory) / "o/report.json"
+
+    def opener(self, answers, seen):
+        class Response:
+            def __init__(self, value): self.value = value
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(self.value).encode()
+        def call(request, timeout=0):
+            seen.append(request)
+            value = answers.pop(0)
+            if isinstance(value, Exception):
+                raise value
+            return Response(value)
+        return call
+
+    ENV = {"AGENT_STATE_SUPABASE_URL": "https://as.invalid", "AGENT_STATE_SUPABASE_SECRET_KEY": "k"}
+
+    def test_payload_matches_the_agent_state_contract(self):
+        import hashlib
+        path = self.report()
+        payload = q.to_agent_state(json.loads(path.read_text()), "a" * 64)
+        self.assertEqual(sorted(payload), ["artifact", "branch", "head_sha", "project_key", "run_id", "schema_version", "tools"])
+        finding = payload["tools"][0]["findings"][0]
+        self.assertEqual(hashlib.sha256(finding["identity"].encode()).hexdigest(), finding["fingerprint"])
+        self.assertEqual(sorted(finding), sorted(["rule", "origin", "fingerprint", "identity", "category", "severity", "title",
+                         "summary", "module", "affected_modules", "locations", "evidence", "measured_values"]))
+        self.assertTrue(all(t["outcome"] == "passed" and t["complete"] for t in payload["tools"]))
+
+    def test_upload_posts_to_the_rpc_with_existing_access(self):
+        seen = []
+        code = q.upload_report(self.report(), self.ENV, opener=self.opener([{"ok": True, "code": "imported"}], seen))
+        self.assertEqual(code, "imported")
+        self.assertTrue(seen[0].full_url.endswith("/rest/v1/rpc/upload_quality_report"))
+        body = json.loads(seen[0].data)
+        self.assertEqual(body["p_ci_request_id"], self.RUN)
+        self.assertEqual(body["p_report"]["run_id"], self.RUN)
+
+    def test_waits_for_a_terminal_request_then_succeeds(self):
+        seen, sleeps = [], []
+        answers = [{"ok": False, "code": "ci_mismatch"}, {"ok": True, "code": "imported"}]
+        q.upload_report(self.report(), self.ENV, opener=self.opener(answers, seen), sleep=sleeps.append)
+        self.assertEqual((len(seen), len(sleeps)), (2, 1))
+
+    def test_a_refused_upload_fails(self):
+        for answer in ({"ok": False, "code": "invalid_report"}, urllib_error()):
+            with self.assertRaises(q.UploadError):
+                q.upload_report(self.report(), self.ENV, opener=self.opener([answer], []))
+        path = self.report()
+        self.assertEqual(q.main(["upload", "--report", str(path)], environ={}), 1)
+
+    def test_run_returns_0_with_findings_and_upload_returns_1_without_access_or_when_refused(self):
+        directory = tempfile.mkdtemp()
+        outcomes = [q.parse_swiftlint_json(SWIFTLINT, "1")]
+        code = q.main(["run", "--family", "swift", "--source", directory, "--out", directory + "/o", "--project", "iptv-apple",
+                       "--request-id", self.RUN, "--commit", "b" * 40, "--branch", "develop"],
+                      environ={}, analyzer=lambda f, s, o: outcomes)
+        path = Path(directory) / "o/report.json"
+        self.assertEqual((code, json.loads(path.read_text())["counts"]["total"] > 0), (0, True))
+        self.assertEqual(q.main(["upload", "--report", str(path)], environ={}), 1)
+        refused = self.opener([{"ok": False, "code": "invalid_report"}], [])
+        with mock.patch.object(q.urllib.request, "urlopen", refused):
+            self.assertEqual(q.main(["upload", "--report", str(path)], environ=self.ENV), 1)
+
+
+def urllib_error():
+    import urllib.error
+    return urllib.error.HTTPError("u", 401, "no", {}, None)
 
 
 if __name__ == "__main__":

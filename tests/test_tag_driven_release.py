@@ -68,7 +68,7 @@ class TagDrivenReleaseTests(unittest.TestCase):
         )
         self.assertEqual(
             self.step["if"],
-            "${{\n  steps.claim.outputs.is_tag == 'true' &&\n  (\n    steps.claim.outputs.workflow_key == 'release.repository' ||\n    steps.claim.outputs.workflow_key == 'release.android' ||\n    steps.claim.outputs.workflow_key == 'release.apple' ||\n    steps.claim.outputs.workflow_key == 'release.maven' ||\n    steps.claim.outputs.workflow_key == 'release.library-package'\n  )\n}}",
+            "${{\n  steps.claim.outputs.is_tag == 'true' &&\n  (\n    steps.claim.outputs.workflow_key == 'release.repository' ||\n    steps.claim.outputs.workflow_key == 'release.mobile' ||\n    steps.claim.outputs.workflow_key == 'release.android' ||\n    steps.claim.outputs.workflow_key == 'release.apple' ||\n    steps.claim.outputs.workflow_key == 'release.maven' ||\n    steps.claim.outputs.workflow_key == 'release.library-package'\n  )\n}}",
         )
 
     def test_generic_repository_release_derives_only_host_and_tag_semantics(self) -> None:
@@ -131,7 +131,7 @@ class TagDrivenReleaseTests(unittest.TestCase):
         legacy = jobs["android_release"]
         self.assertEqual(
             legacy["if"],
-            "${{ needs.request.outputs.workflow_key == 'release.android' && needs.request.outputs.test_profile == 'play' }}",
+            "${{ (needs.request.outputs.workflow_key == 'release.android' && needs.request.outputs.test_profile == 'play') || (needs.request.outputs.workflow_key == 'release.mobile' && needs.request.outputs.test_profile == 'internal') }}",
         )
         self.assertEqual(legacy["uses"], "./.github/workflows/android.yml")
         self.assertNotIn("release.repository", str(legacy))
@@ -160,6 +160,26 @@ class TagDrivenReleaseTests(unittest.TestCase):
         self.assertIn('if test "${OPERATION}" = release; then', host["run"])
         self.assertIn('test "${SOURCE_IS_TAG}" = true', host["run"])
 
+    def test_directus_tag_starts_both_stores_with_one_identity(self) -> None:
+        completed, values, _ = self.run_resolver("release.mobile", "internal", "1.0.0_104")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(values["inputs_json"], '{"build_number":"104"}')
+        self.assertEqual(values["release_version"], "1.0.0")
+        for name, profile in (("apple_release", "testflight"), ("android_release", "play")):
+            job = self.workflow["jobs"][name]
+            self.assertEqual(job["needs"], "request")  # One store failure cannot skip the other.
+            self.assertIn("workflow_key == 'release.mobile'", job["if"])
+            self.assertIn("test_profile == 'internal'", job["if"])
+            self.assertEqual(job["with"]["test_profile"], profile)
+            self.assertEqual(job["with"]["ref"], "${{ needs.request.outputs.ref }}")
+            self.assertEqual(job["with"]["build_number"], "${{ fromJSON(needs.request.outputs.inputs_json).build_number }}")
+            self.assertFalse(job["concurrency"]["cancel-in-progress"])
+        self.assertNotEqual(self.workflow["jobs"]["apple_release"]["concurrency"]["group"],
+                            self.workflow["jobs"]["android_release"]["concurrency"]["group"])
+        for tag in ("1.0.0_2100000000", "1.0.0_2100000001"):
+            failed, _, _ = self.run_resolver("release.mobile", "internal", tag)
+            self.assertNotEqual(failed.returncode, 0)
+
     def test_android_mobile_tag_normalizes_build_and_version(self) -> None:
         completed, values, normalized = self.run_resolver(
             "release.android", "play", "1.0.0_257"
@@ -181,6 +201,7 @@ class TagDrivenReleaseTests(unittest.TestCase):
     def test_mobile_tags_fail_closed_on_malformed_identity(self) -> None:
         for workflow_key, profile in (
             ("release.android", "play"),
+            ("release.mobile", "internal"),
             ("release.apple", "testflight"),
         ):
             for tag in (

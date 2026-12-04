@@ -9,8 +9,9 @@ agent machine (``quality_report.py run --family swift --source .``) and inside t
 * Normalization: report contract v1 (``schemaVersion`` 1): tool versions, config hash, scope, branch, exact
   commit, request id, counts, findings with fingerprints, ``complete`` / ``partial`` / ``error`` per tool.
 * Report-only: findings never fail the run. A tool that could not run (``error``) does.
-* No upload here and no quality-specific secret: the report is a file (``--out/report.json``). Sending it to
-  Agent State is ci-workflows #1291.
+* ``upload`` (ci-workflows #1291) sends the report to Agent State with ``agent_api.upload_quality_report`` through the
+  Agent State access the CI already has (``AGENT_STATE_SUPABASE_URL`` + ``AGENT_STATE_SUPABASE_SECRET_KEY``); there is
+  no quality-specific token or secret. A failed upload exits 1.
 """
 from __future__ import annotations
 
@@ -20,10 +21,16 @@ import json
 import os
 import re
 import shutil
+import time
+import urllib.error
+import urllib.request
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agent_state_rpc import rpc_request  # noqa: E402
 
 SCHEMA_VERSION = 1
 FAMILIES = ("swift", "kotlin")
@@ -277,6 +284,101 @@ def git_value(source: Path, *args: str) -> str:
     return out.strip() if ok else ""
 
 
+SEVERITY_TO_STATE = {"error": "high", "warning": "medium", "info": "info"}
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+UPLOAD_RETRY_CODES = {"ci_mismatch"}  # the CI request is not terminal yet: wait up to ~10 min
+UPLOAD_ATTEMPTS = 30
+UPLOAD_DELAY_SECONDS = 20
+
+
+class UploadError(Exception):
+    pass
+
+
+def _token(value: str, default: str, limit: int) -> str:
+    value = re.sub(r"[^A-Za-z0-9._-]", "-", value or "").strip("-.")[:limit]
+    return value if re.match(r"^[A-Za-z0-9]", value) else default
+
+
+def _state_location(loc: dict) -> dict | None:
+    path = loc.get("path") or ""
+    if not path or path.startswith("/") or re.search(r"(^[A-Za-z]:|(^|/)\.\.?(/|$)|//|\\|:)", path):
+        return None
+    start = max(int(loc.get("line") or 1), 1)
+    end = max(int(loc.get("endLine") or start), start)
+    return {"path": path[:512], "start_line": start, "end_line": end, "symbol": "", "module": "root"}
+
+
+def to_agent_state(report: dict, raw_sha256: str, artifact_name: str = "report.json") -> dict:
+    """Map the normalized report to the Agent State quality report contract v1 (agent-state-supabase)."""
+    coverage = hashlib.sha256(json.dumps(report["scope"], sort_keys=True).encode()).hexdigest()
+    by_tool: dict[str, list[dict]] = {}
+    for finding in report["findings"]:
+        by_tool.setdefault(finding["tool"], []).append(finding)
+    tools = []
+    for tool in report["tools"]:
+        findings = []
+        for item in by_tool.get(tool["name"], []):
+            locations, seen = [], set()
+            for loc in item["locations"]:
+                mapped = _state_location(loc)
+                key = json.dumps(mapped, sort_keys=True)
+                if mapped and key not in seen:
+                    seen.add(key)
+                    locations.append(mapped)
+            if not locations:
+                locations = [{"path": "unknown", "start_line": 1, "end_line": 1, "symbol": "", "module": "root"}]
+            identity = f"{item['tool']}|{item['rule']}|{item['fingerprint']}"
+            findings.append({
+                "rule": _token(item["rule"], "rule", 128), "origin": "deterministic",
+                "fingerprint": hashlib.sha256(identity.encode()).hexdigest(), "identity": identity,
+                "category": "duplication" if item["tool"] == "cpd" else "static-analysis",
+                "severity": SEVERITY_TO_STATE[item["severity"]], "title": (item["message"] or item["rule"])[:256] or "finding",
+                "summary": (item["message"] or "")[:1024], "module": "root", "affected_modules": [],
+                "locations": locations[:64], "evidence": "", "measured_values": {}})
+        status = tool["status"]
+        tools.append({
+            "analyzer": _token(tool["name"], "analyzer", 64), "scope": "production", "version": str(tool["version"])[:128] or "unknown",
+            "config_sha256": report["configHash"], "coverage_sha256": coverage, "fingerprint_version": 1,
+            "outcome": "failed" if status == "error" else "passed", "complete": status == "complete",
+            "error_code": "tool_error" if status == "error" else None,
+            "findings": findings, "metrics": []})
+    return {"schema_version": 1, "project_key": report["project"], "run_id": report["requestId"],
+            "branch": report["branch"], "head_sha": report["commit"],
+            "artifact": {"name": artifact_name, "sha256": raw_sha256}, "tools": tools}
+
+
+def upload_report(report_path: Path, environ, opener=urllib.request.urlopen, sleep=time.sleep) -> str:
+    url, key = environ.get("AGENT_STATE_SUPABASE_URL", ""), environ.get("AGENT_STATE_SUPABASE_SECRET_KEY", "")
+    if not url or not key:
+        raise UploadError("Agent State access is missing")
+    raw = report_path.read_bytes()
+    report = json.loads(raw)
+    if not UUID_RE.match(report.get("requestId", "")):
+        raise UploadError("the report has no CI request id (uuid)")
+    payload = to_agent_state(report, hashlib.sha256(raw).hexdigest(), report_path.name)
+    params = {"p_project_key": report["project"], "p_branch": report["branch"], "p_commit": report["commit"],
+              "p_ci_request_id": report["requestId"], "p_report": payload}
+    code = "unknown"
+    for attempt in range(UPLOAD_ATTEMPTS):
+        request = rpc_request(url, key, "upload_quality_report", params, bearer=True)
+        try:
+            with opener(request, timeout=60) as response:
+                answer = json.loads(response.read().decode())
+        except urllib.error.HTTPError as exc:
+            raise UploadError(f"http_{exc.code}") from None
+        except (OSError, ValueError):
+            raise UploadError("transport") from None
+        code = answer.get("code", "unknown") if isinstance(answer, dict) else "invalid_response"
+        if isinstance(answer, dict) and answer.get("ok") is True:
+            return code
+        if code in UPLOAD_RETRY_CODES and attempt + 1 < UPLOAD_ATTEMPTS:
+            sleep(UPLOAD_DELAY_SECONDS)
+            continue
+        break
+    raise UploadError(code)
+
+
 def main(argv=None, environ=os.environ, analyzer=analyze) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -289,7 +391,18 @@ def main(argv=None, environ=os.environ, analyzer=analyze) -> int:
     run.add_argument("--request-id", default=environ.get("CI_REQUEST_ID", ""))
     run.add_argument("--branch", default="")
     run.add_argument("--commit", default="")
+    up = sub.add_parser("upload")
+    up.add_argument("--report", required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "upload":
+        try:
+            code = upload_report(Path(args.report), environ)
+        except (UploadError, OSError, KeyError, ValueError) as exc:
+            print(f"quality upload failed: {exc}", file=sys.stderr)
+            return 1
+        print(f"quality upload: {code}")
+        return 0
 
     source, out = Path(args.source).resolve(), Path(args.out).resolve()
     commit = args.commit or git_value(source, "rev-parse", "HEAD")
