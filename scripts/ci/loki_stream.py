@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import argparse
 import base64
-import json
 import ipaddress
+import json
+import os
 import re
 import signal
 import socket
@@ -182,6 +183,7 @@ class LogStreamer:
         self.values = scrub_values(environ)
         self.hold = max((len(v) for v in self.values), default=1) - 1
         self.raw_pos = 0
+        self.identity: tuple[int, int] | None = None
         self.held = b""      # scrubbed bytes withheld against a split secret
         self.partial = b""   # emitted bytes of a line without its newline yet
         self.last_ts = 0
@@ -191,6 +193,14 @@ class LogStreamer:
         if self.log_path.is_symlink() or not self.log_path.is_file():
             return b""
         with self.log_path.open("rb") as handle:
+            info = os.fstat(handle.fileno())
+            identity = (info.st_dev, info.st_ino)
+            if self.identity is not None and (identity != self.identity or info.st_size < self.raw_pos):
+                # The log was replaced (repository_log_capture.py compacts a log over its bound into a new file):
+                # what the old file held was already read, so continue at the end of the new one.
+                self.raw_pos = info.st_size
+                self.partial = b""
+            self.identity = identity
             handle.seek(self.raw_pos)
             data = handle.read(limit)
         self.raw_pos += len(data)
@@ -276,7 +286,6 @@ def reachable(base_url: str, timeout: float = 8) -> bool:
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
-    import os
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)

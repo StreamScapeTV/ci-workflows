@@ -259,6 +259,32 @@ class StreamerTests(unittest.TestCase):
         s.finish()
         self.assertEqual(self.opener.lines(), ["abcdef", "ghi"])
 
+    def test_a_replaced_log_continues_at_the_end_of_the_new_file(self):
+        # repository_log_capture.py compacts a log over its bound into a new file (ci-workflows #1300)
+        s = self.streamer()
+        self.append("one\ntwo\n")
+        s.step()
+        replacement = self.log.with_name("job.log.tmp")
+        replacement.write_bytes(b"prefix\n[rollover]\ntwo\n")
+        replacement.replace(self.log)
+        s.step()
+        self.assertEqual(self.opener.lines(), ["one", "two"])
+        self.append("three\n")
+        s.step()
+        self.assertEqual(self.opener.lines(), ["one", "two", "three"])
+
+    def test_a_log_that_shrinks_in_place_continues_at_its_end(self):
+        s = self.streamer()
+        self.append("one\ntwo\n")
+        s.step()
+        self.log.write_bytes(b"x\n")
+        self.append("three\n")
+        s.step()
+        self.assertEqual(self.opener.lines(), ["one", "two"])
+        self.append("four\n")
+        s.step()
+        self.assertEqual(self.opener.lines(), ["one", "two", "four"])
+
     def test_long_lines_are_split(self):
         s = self.streamer()
         self.append("a" * (loki_stream.MAX_LINE_BYTES * 2 + 5) + "\n")

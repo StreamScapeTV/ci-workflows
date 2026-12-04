@@ -1346,6 +1346,36 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
         for name in checkpoint_only:
             self.assertIn(name, script[unset_index:product_index])
 
+    def test_repository_log_streams_to_loki_while_the_entrypoint_runs(self) -> None:
+        # ci-workflows #1300: the pusher follows the private log from inside the entrypoint step (it holds the
+        # CI_SECRET_* values there and scrubs each line), never only after the run
+        steps = self.workflow["jobs"]["execute"]["steps"]
+        names = [step.get("name") for step in steps]
+        by_name = self.steps_by_name
+        connect = by_name["Connect Loki for the live CI log stream"]
+        execute = by_name["Execute fixed repository-owned entrypoint"]
+        stop = by_name["Stop the live CI log stream to Loki"]
+        fallback_start = by_name["Start pushing the scrubbed private repository CI log to Loki"]
+        scrub = by_name["Scrub configured CI secrets from private text evidence"]
+        self.assertLess(names.index(connect["name"]), names.index(execute["name"]))
+        self.assertLess(names.index(execute["name"]), names.index(stop["name"]))
+        self.assertLess(names.index(stop["name"]), names.index(scrub["name"]))
+        self.assertEqual(connect["uses"], "StreamScapeTV/ci-workflows/actions/loki-log-stream@main")
+        self.assertEqual(connect["with"]["phase"], "connect")
+        self.assertEqual(stop["with"]["phase"], "stop")
+        self.assertEqual(stop["with"]["stage"], "${{ inputs.log_stage || inputs.operation }}")
+        self.assertIn("always()", stop["if"])
+        self.assertIn("steps.execute_contract.outputs.loki_live == 'true'", stop["if"])
+        self.assertIn("inputs.operation != 'device-test'", connect["if"])
+        script = execute["run"]
+        launch = script.index("loki_stream.py stream")
+        self.assertLess(launch, script.index("unset \\"))  # while CI_SECRET_* is still in the environment
+        self.assertLess(launch, script.index('"./${ENTRYPOINT}"'))
+        self.assertIn('--stop-file "${loki_state}.stop"', script)
+        self.assertEqual(execute["env"]["LOKI_LIVE"], "${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}")
+        # the end-of-run push stays only for runs that did not stream live (device-test)
+        self.assertIn("steps.execute_contract.outputs.loki_live != 'true'", fallback_start["if"])
+
     def test_repository_log_checkpointing_replaces_one_seeded_s3_object(self) -> None:
         by_name = self.steps_by_name
         seed = by_name["Seed stable private repository CI log object"]

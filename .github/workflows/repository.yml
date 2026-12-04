@@ -1311,6 +1311,18 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
+      - name: Connect Loki for the live CI log stream
+        id: loki_connect
+        if: ${{ (inputs.request_id != '' || inputs.upload_private_log) && inputs.operation != 'device-test' }}
+        uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
+        with:
+          phase: connect
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage || inputs.operation }}
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
       - name: Execute fixed repository-owned entrypoint
         id: execute_contract
         shell: bash
@@ -1339,6 +1351,9 @@ jobs:
           APPLE_PHYSICAL_DEVICE_EXPIRES_AT: ${{ steps.capabilities.outputs.apple_physical_device_expires_at }}
           BACKUP_S3_READ_ENABLED: ${{ steps.capabilities.outputs.backup_s3_read }}
           SOURCE_REPOSITORY: ${{ inputs.repository }}
+          LOKI_LIVE: ${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}
+          LOKI_REQUEST_ID: ${{ inputs.request_id || github.run_id }}
+          LOKI_STAGE: ${{ inputs.log_stage || inputs.operation }}
           CHECKPOINT_ENABLED: ${{ inputs.operation != 'device-test' && steps.capabilities.outputs.backup_s3_read != 'true' && (inputs.request_id != '' || inputs.upload_private_log) && steps.log_seed.outcome == 'success' && 'true' || 'false' }}
           CHECKPOINT_OBJECT_KEY: ${{ steps.log_seed.outputs.object_key }}
           CHECKPOINT_SEED_SHA256: ${{ steps.log_seed.outputs.file_sha256 }}
@@ -1543,6 +1558,21 @@ jobs:
           print(maximum)
           PY_CAPTURE_OVERLAP
           )"
+
+          # Live Loki stream (ci-workflows #1300): the pusher follows the private log while the entrypoint runs and is
+          # stopped by the "Stop the live CI log stream" step before the final scrub. It starts here, before the
+          # unset below, because it scrubs every CI_SECRET_* value out of each line before the push (it is the one
+          # process besides the checkpoint helper that holds them); the same state files as the loki-log-stream action.
+          if test "${LOKI_LIVE}" = true; then
+            loki_state="${RUNNER_TEMP}/loki-log-stream-${LOKI_STAGE}"
+            rm -f -- "${loki_state}.stop" "${loki_state}.pid" "${loki_state}.exit"
+            ( python3 central-ci/scripts/ci/loki_stream.py stream \
+                --repository "${SOURCE_REPOSITORY}" --request-id "${LOKI_REQUEST_ID}" --stage "${LOKI_STAGE}" \
+                --log-path "${CI_LOG}" --stop-file "${loki_state}.stop"; echo "$?" > "${loki_state}.exit" ) \
+              >"${loki_state}.out" 2>&1 &
+            printf '%s\n' "$!" > "${loki_state}.pid"
+            printf 'loki_live=true\n' >> "${GITHUB_OUTPUT}"
+          fi
 
           unset \
             CHECKPOINT_S3_ACCESS_KEY \
@@ -1977,6 +2007,16 @@ jobs:
               --log-path "${CI_LOG}" \
               --state-path "${timeline}"
           fi
+
+      - name: Stop the live CI log stream to Loki
+        id: loki_live_stop
+        if: ${{ always() && steps.execute_contract.outputs.loki_live == 'true' }}
+        uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id || github.run_id }}
+          stage: ${{ inputs.log_stage || inputs.operation }}
 
       - name: Scrub configured CI secrets from private text evidence
         id: scrub
@@ -2480,7 +2520,7 @@ jobs:
 
       - name: Start pushing the scrubbed private repository CI log to Loki
         id: log_stream
-        if: ${{ always() && steps.scrub.outcome == 'success' && (inputs.request_id != '' || inputs.upload_private_log) }}
+        if: ${{ always() && steps.scrub.outcome == 'success' && steps.execute_contract.outputs.loki_live != 'true' && (inputs.request_id != '' || inputs.upload_private_log) }}
         uses: StreamScapeTV/ci-workflows/actions/loki-log-stream@main
         with:
           phase: start

@@ -623,6 +623,15 @@ with `if: always()` after it) pushes the scrubbed, growing log to Loki line by l
 `request_id`, `stage` and `source=github`, and a failed push fails the job. The scrub covers every `CI_SECRET_*`
 environment value and holds back the last bytes of each round so a secret split across two pushes is never exposed.
 
+`repository.yml` streams while the entrypoint runs (ci-workflows #1300): `Connect Loki for the live CI log stream`
+(`phase: connect`: joins the private network when needed and requires Loki) runs before the entrypoint, the
+entrypoint step launches the pusher on `central-repository-ci.log` before it unsets the `CI_SECRET_*` values (it is
+the one process besides the checkpoint helper that holds them, to scrub each line), and `Stop the live CI log stream
+to Loki` (`phase: stop`, `always()`) flushes the rest before the final scrub. A log compacted into a new file by the
+bounded capture is followed from the end of the new file. `device-test` keeps the end-of-run push
+(`Start pushing the scrubbed private repository CI log to Loki`); `apple.yml` and `android.yml` also still push at
+the end of the run.
+
 When the endpoint is not yet reachable on a GitHub-hosted runner, the action connects
 the reviewed Tailscale capability first. Log text is scrubbed of configured secrets
 before upload exactly as before. Older workflows keep their Agent State calls; Android's finish records the log's object key as `diagnostic_key`. Retention is a bucket lifecycle rule set by
