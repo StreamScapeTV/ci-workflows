@@ -249,6 +249,17 @@ class CliTests(unittest.TestCase):
         self.assertRegex(config, r'expression = ".*s3cr3t')
         self.assertNotIn("ignored", config)
 
+    def test_a_local_job_gets_the_source_and_machine_labels_instead_of_os(self):
+        with mock.patch.object(loki_stream, "supervise", return_value=0) as supervise, \
+             mock.patch.object(loki_stream, "ensure_binary", return_value="/opt/alloy"):
+            code, _ = self.run_main(["stream", "--repository", "p", "--request-id", "r1", "--stage", "test", "--log-path", "/tmp/job.log",
+                                     "--stop-file", "/tmp/stop", "--source", "local", "--machine", "mac-1"], environ={"RUNNER_OS": "macOS"})
+        config = supervise.call_args.kwargs["config"]
+        self.assertEqual(code, 0)
+        self.assertIn('"source" = "local"', config)
+        self.assertIn('"machine" = "mac-1"', config)
+        self.assertNotIn('"os"', config)
+
     def test_a_stdin_that_is_not_json_fails(self):
         code, err = self.run_main(["stream", "--repository", "o/p", "--request-id", "r", "--stage", "lint",
                                    "--log-path", "/tmp/x", "--stop-file", "/tmp/y", "--secrets-stdin"], stdin="not json")
