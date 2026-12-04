@@ -135,6 +135,9 @@ LEVEL_VECTORS = [
     ("PASSWORD error", "error"), ("ok 3 - handles failure", "info"), ("PASS tests/error.test.js", "info"),
     ("+ grep -c error log.txt", "info"), ("✖ throws on a network error (1.2ms)", "error"),
     ("not ok 3 - handles failure", "error"),
+    ("##[error]e: file:///A.kt:3:1 Unresolved reference", "error"), ("##[warning]WARNING: sun.misc.Unsafe", "warn"),
+    ("::error file=A.swift,line=3::cannot find 'Foo' in scope", "error"), ("::warning file=A.swift,line=9::unused", "warn"),
+    ("##[error]all good", "error"), ("::error::PASS tests", "error"), ("#[note] no marker", "info"),
 ]
 STEP_VECTORS = [
     ("== xcodebuild [test-KubeCore] test", "xcodebuild [test-KubeCore] test"), ("## stage lint", "lint"),
