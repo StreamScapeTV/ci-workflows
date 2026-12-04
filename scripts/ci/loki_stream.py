@@ -219,6 +219,21 @@ class LogStreamer:
         self.skip_to_newline = bool(data) and not data.endswith(b"\n")
         self.anchor = b""
 
+    def _unsafe_tail(self, data: bytes) -> int:
+        """How many bytes at the end of data could be the start of a secret that the next round completes: the longest
+        suffix that is a proper prefix of a secret value, 0 when there is none. Only those bytes wait for the next round;
+        everything else is pushed now, so a quiet job's lines are not held back behind the longest secret's length."""
+        if not self.values:
+            return 0
+        firsts = {value[:1] for value in self.values}
+        start = max(0, len(data) - self.hold)
+        for i in range(start, len(data)):
+            if data[i:i + 1] in firsts:
+                tail = data[i:]
+                if any(len(value) > len(tail) and value.startswith(tail) for value in self.values):
+                    return len(tail)
+        return 0
+
     def _lines(self, data: bytes, *, final: bool) -> list[str]:
         data = self.partial + data
         parts = data.split(b"\n")
@@ -259,7 +274,7 @@ class LogStreamer:
             if not new and not (final and (self.held or self.partial)):
                 return wrote
             data = scrub(self.held + new, self.values)
-            cut = len(data) if final and at_end else max(0, len(data) - self.hold)
+            cut = len(data) if final and at_end else len(data) - self._unsafe_tail(data)
             emit, self.held = data[:cut], data[cut:]
             if emit or (final and at_end):
                 wrote = self._push(self._lines(emit, final=final and at_end)) or wrote

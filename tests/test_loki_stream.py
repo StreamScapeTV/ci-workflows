@@ -202,6 +202,23 @@ class StreamerTests(unittest.TestCase):
         self.assertEqual(lines, ["using [REDACTED] now"])
         self.assertEqual([len(v) for b in self.opener.bodies for st in b["streams"] for v in st["values"]], [2])
 
+    def test_a_small_log_is_pushed_at_once_even_with_a_long_secret_configured(self):
+        # the last bytes are not withheld behind the longest secret's length, only a real partial secret prefix (ci-workflows #1289: regular streaming)
+        s = self.streamer(environ={"CI_SECRET_KEY": "k" * 4000 + "-END"})
+        self.append("line one\nline two\n")
+        s.step()
+        self.assertEqual(self.opener.lines(), ["line one", "line two"])
+
+    def test_only_a_partial_secret_prefix_waits_for_the_next_round(self):
+        s = self.streamer(environ={"CI_SECRET_X": SECRET})
+        half = len(SECRET) // 2
+        self.append("before\nstart " + SECRET[:half])
+        s.step()
+        self.assertEqual(self.opener.lines(), ["before"])
+        self.append(SECRET[half:] + " end\n")
+        s.step()
+        self.assertEqual(self.opener.lines(), ["before", "start [REDACTED] end"])
+
     def test_secret_split_across_steps_is_never_pushed(self):
         s = self.streamer({"CI_SECRET_TOKEN": SECRET})
         half = len(SECRET) // 2
