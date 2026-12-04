@@ -443,7 +443,7 @@ class CacheTargetBranchTests(unittest.TestCase):
         cls.steps = {s.get("name"): s for s in workflow["jobs"]["execute"]["steps"] if s.get("name")}
 
     def target(self, ref: str, *, is_tag: str = "false", reply: str = '{"default_branch": "develop"}',
-               curl_status: int = 0) -> dict[str, str]:
+               curl_status: int = 0, workflow_ref: str = "refs/heads/main", central_default: str = "main") -> dict[str, str]:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             fake = root / "bin/curl"
@@ -456,7 +456,8 @@ class CacheTargetBranchTests(unittest.TestCase):
             subprocess.run(["bash", "-c", step["run"]], check=True, capture_output=True, text=True,
                            env={**os.environ, "PATH": f"{fake.parent}:{os.environ['PATH']}",
                                 "SOURCE_REPOSITORY": "ExampleOrg/app", "SOURCE_REF": ref, "SOURCE_IS_TAG": is_tag,
-                                "SOURCE_TOKEN": "token", "GITHUB_OUTPUT": str(output)})
+                                "SOURCE_TOKEN": "token", "GITHUB_OUTPUT": str(output),
+                                "WORKFLOW_REF": workflow_ref, "CENTRAL_DEFAULT_BRANCH": central_default})
             return _outputs(output)
 
     def test_only_the_default_branch_saves(self) -> None:
@@ -468,6 +469,15 @@ class CacheTargetBranchTests(unittest.TestCase):
                          {"target_branch": "main", "save_ref": "true"})
         self.assertEqual(self.target("develop", reply='{"default_branch": "main"}')["save_ref"], "false")
 
+    def test_a_run_on_a_central_feature_branch_saves_nothing(self) -> None:
+        # A ci-workflows feature-branch test run of a develop build restores the caches and saves none: its caches would
+        # sit on its own ref, unreadable by production runs, counted against the 10 GB limit (owner, 4 Dec 2026).
+        self.assertEqual(self.target("develop", workflow_ref="refs/heads/issue-1219-target-branch-ci-caches"),
+                         {"target_branch": "develop", "save_ref": "false"})
+        self.assertEqual(self.target("develop", workflow_ref="refs/pull/258/merge")["save_ref"], "false")
+        self.assertEqual(self.target("develop", central_default="")["save_ref"], "false")
+        self.assertEqual(self.target("develop", workflow_ref="refs/heads/main")["save_ref"], "true")
+
     def test_an_unreadable_default_branch_saves_nothing(self) -> None:
         self.assertEqual(self.target("develop", curl_status=22), {"target_branch": "", "save_ref": "false"})
         self.assertEqual(self.target("develop", reply="{}"), {"target_branch": "", "save_ref": "false"})
@@ -476,6 +486,11 @@ class CacheTargetBranchTests(unittest.TestCase):
         step = self.steps["Resolve the cache target branch"]
         self.assertEqual(step["env"]["SOURCE_REF"], "${{ inputs.ref }}")
         self.assertEqual(step["env"]["SOURCE_IS_TAG"], "${{ inputs.source_is_tag }}")
+        # Only a run on ci-workflows' own default branch saves; a feature-branch test run of a develop build must not
+        # leave caches on its own ref (unreadable by production runs, counted against the 10 GB limit).
+        self.assertEqual(step["env"]["WORKFLOW_REF"], "${{ github.ref }}")
+        self.assertEqual(step["env"]["CENTRAL_DEFAULT_BRANCH"], "${{ github.event.repository.default_branch }}")
+        self.assertIn('test "${WORKFLOW_REF}" = "refs/heads/${CENTRAL_DEFAULT_BRANCH}"', step["run"])
         self.assertEqual(self.steps["Resolve bounded Gradle cache identity"]["env"]["TARGET_SAVE_REF"],
                          "${{ steps.cache_target.outputs.save_ref }}")
         for name in ("Save native Apple binary artifacts", "Record Swift compilation cache size"):

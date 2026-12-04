@@ -911,6 +911,8 @@ jobs:
           SOURCE_REF: ${{ inputs.ref }}
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
           SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+          WORKFLOW_REF: ${{ github.ref }}
+          CENTRAL_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -Eeuo pipefail
           target=""
@@ -924,8 +926,15 @@ jobs:
             target=""
           fi
           save_ref=false
-          if test -n "${target}" && test "${SOURCE_IS_TAG}" = false && test "${SOURCE_REF#refs/heads/}" = "${target}"; then
+          # Only a run of this workflow on ci-workflows' own default branch saves: GitHub scopes a cache to the ref of
+          # the workflow run, and only that ref (or the default branch) is readable by the runs that follow. A test run
+          # from a ci-workflows feature branch (a develop build to try a change) would save caches nothing can read and
+          # that count against the 10 GB limit (owner, 4 Dec 2026: the issue-1219 branch left 2 GiB of them).
+          if test -n "${target}" && test "${SOURCE_IS_TAG}" = false && test "${SOURCE_REF#refs/heads/}" = "${target}" \
+             && test -n "${CENTRAL_DEFAULT_BRANCH}" && test "${WORKFLOW_REF}" = "refs/heads/${CENTRAL_DEFAULT_BRANCH}"; then
             save_ref=true
+          elif test -n "${target}" && test "${SOURCE_IS_TAG}" = false && test "${SOURCE_REF#refs/heads/}" = "${target}"; then
+            echo "::notice::this run is on ${WORKFLOW_REF}, not on the default branch of ci-workflows: it restores the CI caches and saves none"
           fi
           printf 'target_branch=%s\nsave_ref=%s\n' "${target}" "${save_ref}" >> "${GITHUB_OUTPUT}"
 
