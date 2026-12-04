@@ -497,6 +497,41 @@ printf '%s\n' 'already-advanced-noop'
                 finally:
                     temp.cleanup()
 
+    def test_store_bump_reconciles_identical_sibling_commit_and_rejects_other_changes(self) -> None:
+        wrapper_body = """#!/usr/bin/env bash
+set -Eeuo pipefail
+printf '2\n' > "${CI_MOBILE_BUMP_WORKTREE}/version.txt"
+"""
+        for workflow_path, platform in self._store_bump_cases():
+            for unrelated in (False, True):
+                with self.subTest(workflow=workflow_path.name, unrelated=unrelated):
+                    completed, _, root, _, temp = self._run_isolated_product_wrapper(
+                        workflow_path, platform, wrapper_body,
+                    )
+                    try:
+                        self.assertEqual(completed.returncode, 0, completed.stderr)
+                        target, head = self._create_validation_checkout(root)
+                        (target / "version.txt").write_text("2\n", encoding="utf-8")
+                        if unrelated:
+                            (target / "unrelated.txt").write_text("concurrent edit\n", encoding="utf-8")
+                        subprocess.run(["git", "-C", str(target), "add", "."], check=True)
+                        subprocess.run(["git", "-C", str(target), "commit", "-qm", "sibling advance"], check=True)
+                        validated, outputs = self._run_validation(workflow_path, platform, root, head)
+                        if unrelated:
+                            self.assertNotEqual(validated.returncode, 0)
+                            self.assertIn("development branch moved", validated.stderr)
+                            self.assertEqual(outputs, {})
+                        else:
+                            self.assertEqual(validated.returncode, 0, validated.stderr)
+                            self.assertEqual(outputs, {"changed": "false", "canonical_path": ""})
+                        clean = subprocess.run(
+                            ["git", "-C", str(target), "status", "--porcelain"],
+                            capture_output=True, text=True, check=True,
+                        ).stdout
+                        self.assertEqual(clean, "")
+                    finally:
+                        temp.cleanup()
+
     def test_store_bump_rejects_assume_unchanged_index_attack(self) -> None:
         wrapper_body = """#!/usr/bin/env bash
 set -Eeuo pipefail
