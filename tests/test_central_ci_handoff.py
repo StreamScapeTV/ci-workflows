@@ -95,6 +95,7 @@ class RequestMappingTests(unittest.TestCase):
             "StreamScapeTV/iptv-android": ("gradle", "release.android", "play"),
             "StreamScapeTV/directus-front": ("xcode", "release.mobile", "internal"),
             "StreamScapeTV/iptv-apple": ("xcode", "release.apple", "testflight"),
+            "StreamScapeTV/kubepilot": ("xcode", "release.apple", "testflight"),
             "StreamScapeTV/streamscape-media": ("xcode", "release.library-package", "publish"),
             "StreamScapeTV/example-service": ("gradle", "release.repository", "linux"),
             "StreamScapeTV/example-app": ("xcode", "release.repository", "macos"),
