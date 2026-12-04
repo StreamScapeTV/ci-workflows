@@ -16,6 +16,25 @@ COMMAND = STEPS['Run fixed Apple lane']
 
 
 class AppleLogCheckpointTests(unittest.TestCase):
+    def test_the_lane_log_streams_live_to_loki_and_stops_before_the_scrub(self):
+        names = list(STEPS)
+        connect = STEPS['Connect Loki for the live CI log stream']
+        stop = STEPS['Stop the live CI log stream to Loki']
+        self.assertEqual(connect['with']['phase'], 'connect')
+        self.assertTrue(connect['continue-on-error'])
+        self.assertEqual(stop['with']['phase'], 'stop')
+        self.assertLess(names.index('Connect Loki for the live CI log stream'), names.index('Run fixed Apple lane'))
+        self.assertLess(names.index('Run fixed Apple lane'), names.index('Stop the live CI log stream to Loki'))
+        self.assertLess(names.index('Stop the live CI log stream to Loki'), names.index('Scrub configured CI secrets from private log'))
+        script = COMMAND['run']
+        # launched where CI_SECRET_* exists: values on stdin, minimal environment, scrubbed before the push
+        self.assertIn('--secrets-stdin', script)
+        self.assertIn('env -i PATH=', script)
+        self.assertLess(script.index('--secrets-stdin'), script.index('run_logged() {'))
+        self.assertEqual(COMMAND['env']['LOKI_LIVE'], "${{ steps.loki_connect.outcome == 'success' && 'true' || 'false' }}")
+        # the end-of-run push remains only for a run that was not streamed live
+        self.assertIn("steps.commands.outputs.loki_live != 'true'", STEPS['Start pushing the scrubbed CI log to Loki']['if'])
+
     def test_seed_and_terminal_upload_share_exact_private_object_identity(self):
         seed = STEPS['Seed stable private Apple CI log object']
         start = STEPS['Start pushing the scrubbed CI log to Loki']
