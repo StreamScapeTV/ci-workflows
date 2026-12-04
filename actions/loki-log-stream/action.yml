@@ -1,6 +1,6 @@
 name: Stream a stage log to Loki
 
-description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase connect only joins the private network when needed and requires Loki to be reachable (for a workflow step that launches the pusher itself, so the pusher can hold the job's secrets for scrubbing: repository.yml); phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background pusher that sends the scrubbed, growing log line by line with the labels project, request_id, stage, source=github, service_name=ci and os and the per-line fields level and step (log format v1) every few seconds, so the lines are visible in Grafana while the job runs; phase stop flushes the rest and ends it (run stop with if: always()). A failed push fails the job with a message naming Loki."
+description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase connect only joins the private network when needed and requires Loki to be reachable (for a workflow step that launches the shipper itself, so the shipper can hold the job's secrets for redaction: repository.yml); phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background supervisor of stock Grafana Alloy (pinned release, sha256 checked) that tails the growing log and pushes it with the labels project, request_id, stage, source=github, service_name=ci and os, redacting the job's secrets, so the lines are visible in Grafana within a second or two while the job runs (the level of a line is not computed: the repository writes [ERROR]/[WARNING]/logfmt/JSON and Loki detects it); phase stop waits until every line is sent and ends it (run stop with if: always()). A push that Loki refuses or drops fails the job with a message naming Loki."
 
 inputs:
   loki_url:
@@ -65,7 +65,7 @@ runs:
         LOKI_URL: ${{ inputs.loki_url }}
       run: python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" check --loki-url "${LOKI_URL}"
 
-    - name: Start or stop the background pusher (no credential in its environment)
+    - name: Start or stop the background shipper (no credential in its environment)
       if: ${{ inputs.phase != 'connect' }}
       shell: bash
       env:
@@ -84,7 +84,7 @@ runs:
           start)
             test -n "${STREAM_LOG_PATH}" || { echo "log_path is required for start" >&2; exit 2; }
             rm -f -- "${state}.stop" "${state}.pid" "${state}.exit"
-            # The pusher outlives this step, so a later step cannot `wait` for it (exit 127):
+            # The shipper outlives this step, so a later step cannot `wait` for it (exit 127):
             # record its real exit status in a file instead.
             ( python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" stream \
                 --loki-url "${STREAM_LOKI_URL}" \

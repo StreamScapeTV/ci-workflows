@@ -1,62 +1,59 @@
 #!/usr/bin/env python3
-"""Stream a growing stage log to Loki (standard library only).
+"""Ship a growing stage log to Loki with stock Grafana Alloy (standard library only).
 
-Central CI jobs push their log lines straight to Loki over the private network while the stage
-runs (owner decision, 2 Dec 2026: no log object is uploaded to S3; the lines are visible in Grafana
-as the job proceeds). Every line carries the labels project, request_id, stage, source=github, service_name=ci and
-os (RUNNER_OS), and the Loki structured metadata field step (shown by Grafana, never part of the line: the last "== <step>", "## stage <name>" or "##[group]<name>" marker line). This is log format v1, the
-same as the agent-runner's (codex-skills #680; its test vectors are the contract). The line text is unchanged.
+Central CI jobs push their log lines straight to Loki over the private network while the stage runs (owner
+decisions, 2 and 4 Dec 2026: no log object goes to S3; nothing is hand-built that an open-source shipper does).
+The tailing, batching, retrying and pushing is Grafana Alloy (loki.source.file, loki.process, loki.write); this file
+only supervises it: it fetches the pinned Alloy release (sha256 checked), writes its configuration (the labels
+project, request_id, stage, source=github, service_name=ci and os, and one stage.replace that redacts the job's
+CI_SECRET_* values, also as \\n-escaped, JSON-escaped, URL-quoted and base64), starts it, and at the stop file
+waits until Alloy has sent every line it read before it ends it. The level of a line is not computed anywhere: the
+repository writes `[ERROR]`, `[WARNING]`, logfmt or JSON and Loki's own detection reads it (`detected_level`).
 
-Secrets are scrubbed (CI_SECRET_* values, also as \\n-escaped, JSON-escaped, URL-quoted and base64)
-before any byte leaves the job. The last max-secret-length minus one scrubbed bytes are held back
-and re-scrubbed with the next bytes, so a secret split across two rounds is never pushed; a
-trailing partial line is held until its newline arrives or the stage ends.
-
-A failed push fails the job: every error names Loki and the cause, and the process exits 1.
-Loki on the private network takes no credential, so the uploader process holds none.
+The configuration holds the secret values, so it is written 0600 and deleted as soon as Alloy is ready; Alloy runs
+with a minimal environment. A push that Loki refuses or drops fails the job: every error names Loki and the cause,
+and the process exits 1.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import ipaddress
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
-import threading
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Mapping
 
 DEFAULT_URL = "https://loki.faruqi.dev"
 PUSH_PATH = "/loki/api/v1/push"
-READ_LIMIT_BYTES = 1024 * 1024
-ANCHOR_BYTES = 4096
-MIN_ANCHOR_BYTES = 64
-MAX_LINE_BYTES = 60 * 1024
-MAX_BATCH_BYTES = 900 * 1024
-INTERVAL_SECONDS = 2
-ATTEMPTS = 3
-RETRY_DELAYS_SECONDS = (1, 2)
-TIMEOUT_SECONDS = 15
+ALLOY_VERSION = "v1.22.0"
+ALLOY_SHA256 = {  # alloy-<os>-<arch>.zip of the release's SHA256SUMS
+    ("darwin", "amd64"): "6816ce05d140ff7ff1f96dfb1c2b7fa2078d9c916fc925ffb8137f393d7c138e",
+    ("darwin", "arm64"): "f7d758226b3c6d3dc05623c2f805ae1c7910b8caa5ab6790c9234d663161b071",
+    ("linux", "amd64"): "62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9",
+    ("linux", "arm64"): "cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3",
+}
+ALLOY_URL = "https://github.com/grafana/alloy/releases/download/{version}/alloy-{os}-{arch}.zip"
+READY_TIMEOUT_SECONDS = 30
+FLUSH_TIMEOUT_SECONDS = 60
+BATCH_WAIT = "1s"
 MIN_VARIANT_BYTES = 6
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
 SERVICE_NAME = "ci"
-STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
-
-
-def line_step(line: str) -> str | None:
-    """The step a marker line opens, or None for any other line."""
-    match = STEP_RE.match(line)
-    return (match.group(1).strip()[:80] or None) if match else None
 
 
 class LokiError(RuntimeError):
@@ -65,6 +62,7 @@ class LokiError(RuntimeError):
 
 
 def scrub_values(environ: Mapping[str, str]) -> list[bytes]:
+    """Every form of every CI_SECRET_* value a log line must never carry, longest first."""
     values: list[bytes] = []
     for name, value in environ.items():
         if not value or not name.startswith("CI_SECRET_"):
@@ -81,10 +79,28 @@ def scrub_values(environ: Mapping[str, str]) -> list[bytes]:
     return sorted(values, key=len, reverse=True)
 
 
-def scrub(data: bytes, values: list[bytes]) -> bytes:
+def go_quote(text: str) -> str:
+    """The text as a literal in a Go (RE2) regular expression."""
+    return re.sub(r"([\\.+*?()|\[\]{}^$])", r"\\\1", text)
+
+
+def scrub_expression(values: list[bytes]) -> str | None:
+    """One capture group matching any secret form, for Alloy's stage.replace; None when there is no secret."""
+    texts: list[str] = []
     for value in values:
-        data = data.replace(value, b"[REDACTED]")
-    return data
+        try:
+            text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if text and text not in texts:
+            texts.append(text)
+    if not texts:
+        return None
+    return "(" + "|".join(go_quote(text) for text in sorted(texts, key=len, reverse=True)) + ")"
+
+
+def alloy_string(text: str) -> str:
+    return json.dumps(text)
 
 
 def push_url(base: str) -> str:
@@ -95,211 +111,186 @@ def push_url(base: str) -> str:
     return base + PUSH_PATH
 
 
-def transport_url(base: str) -> str:
-    """Resolve HTTP tailnet peers when hosted macOS preserves its system DNS.
+def build_config(*, loki_url: str, log_path: str, labels: Mapping[str, str], expression: str | None) -> str:
+    target = {"__path__": log_path, **labels}
+    pairs = ", ".join(f"{alloy_string(key)} = {alloy_string(value)}" for key, value in target.items())
+    scrub = ""
+    forward = "loki.write.loki.receiver"
+    if expression is not None:
+        scrub = (f'loki.process "scrub" {{\n  stage.replace {{\n    expression = {alloy_string(expression)}\n'
+                 f'    replace    = "[REDACTED]"\n  }}\n  forward_to = [loki.write.loki.receiver]\n}}\n')
+        forward = "loki.process.scrub.receiver"
+    return (f'local.file_match "job" {{\n  path_targets = [{{{pairs}}}]\n  sync_period = "1s"\n}}\n'
+            f'loki.source.file "job" {{\n  targets    = local.file_match.job.targets\n  forward_to = [{forward}]\n}}\n'
+            f'{scrub}'
+            f'loki.write "loki" {{\n  endpoint {{\n    url        = {alloy_string(push_url(loki_url))}\n'
+            f'    batch_wait = "{BATCH_WAIT}"\n  }}\n}}\n')
 
-    private-git intentionally joins with --accept-dns=false on macOS. Ask the
-    already joined Tailscale client for this exact peer rather than changing the
-    runner's DNS or hardcoding a peer address. HTTPS retains normal TLS/DNS.
-    """
-    parsed = urllib.parse.urlsplit(base)
-    host = parsed.hostname or ""
-    if parsed.scheme != "http" or not host.endswith(".ts.net"):
-        return base
+
+def platform_key(system: str | None = None, machine: str | None = None) -> tuple[str, str]:
+    system = (system or sys.platform).lower()
+    machine = (machine or os.uname().machine).lower()
+    os_name = "darwin" if system.startswith("darwin") else "linux" if system.startswith("linux") else system
+    arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(machine, machine)
+    if (os_name, arch) not in ALLOY_SHA256:
+        raise LokiError(f"no pinned Alloy release for {os_name}/{arch}")
+    return os_name, arch
+
+
+def ensure_binary(environ: Mapping[str, str]) -> str:
+    """The Alloy executable: LOKI_ALLOY_BIN when set, else the pinned release, downloaded once and checked."""
+    given = environ.get("LOKI_ALLOY_BIN")
+    if given:
+        return given
+    os_name, arch = platform_key()
+    base = Path(environ.get("RUNNER_TOOL_CACHE") or environ.get("TMPDIR") or "/tmp") / f"alloy-{ALLOY_VERSION}-{os_name}-{arch}"
+    binary = base / f"alloy-{os_name}-{arch}"
+    if binary.is_file() and os.access(binary, os.X_OK):
+        return str(binary)
+    base.mkdir(parents=True, exist_ok=True)
+    archive = base / "alloy.zip"
+    url = ALLOY_URL.format(version=ALLOY_VERSION, os=os_name, arch=arch)
+    digest = hashlib.sha256()
     try:
-        socket.getaddrinfo(host, parsed.port or 80, type=socket.SOCK_STREAM)
-        return base
-    except socket.gaierror:
-        pass
-    try:
-        result = subprocess.run(["tailscale", "ip", "-4", host], check=True,
-                                capture_output=True, text=True, timeout=8)
-        address = ipaddress.IPv4Address(result.stdout.strip())
-        if address not in ipaddress.IPv4Network("100.64.0.0/10"):
-            raise ValueError()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise LokiError("cannot resolve the configured tailnet log host") from None
-    netloc = str(address) + (f":{parsed.port}" if parsed.port else "")
-    return urllib.parse.urlunsplit(parsed._replace(netloc=netloc))
+        with urllib.request.urlopen(url, timeout=60) as response, archive.open("wb") as output:
+            for chunk in iter(lambda: response.read(1 << 20), b""):
+                digest.update(chunk)
+                output.write(chunk)
+    except (OSError, urllib.error.URLError) as exc:
+        raise LokiError(f"cannot download Alloy {ALLOY_VERSION} ({getattr(exc, 'reason', exc)})") from None
+    if digest.hexdigest() != ALLOY_SHA256[(os_name, arch)]:
+        archive.unlink(missing_ok=True)
+        raise LokiError(f"the Alloy {ALLOY_VERSION} download does not match its pinned sha256")
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extract(binary.name, base)
+    archive.unlink(missing_ok=True)
+    binary.chmod(0o755)
+    return str(binary)
 
 
-class LokiClient:
-    def __init__(self, base_url: str, *, opener: Callable[..., object] | None = None,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
-        self.url = push_url(transport_url(base_url))
-        self._opener = opener or (lambda *a, **k: urllib.request.urlopen(*a, **k))
-        self._sleep = sleep
-
-    def push(self, labels: Mapping[str, str], entries: list[tuple], *,
-             attempts: int = ATTEMPTS, timeout: float = TIMEOUT_SECONDS) -> None:
-        body = json.dumps({"streams": [{"stream": dict(labels),
-                                        "values": [[str(entry[0]), entry[1], *entry[2:]] for entry in entries]}]}).encode()
-        last = ""
-        for attempt in range(1, attempts + 1):
-            request = urllib.request.Request(self.url, data=body, method="POST",
-                                             headers={"content-type": "application/json"})
+def metric_sum(text: str, name: str, *, reason_free: bool = True) -> float:
+    total = 0.0
+    for line in text.splitlines():
+        if line.startswith(name + "{") or line.startswith(name + " "):
             try:
-                with self._opener(request, timeout=timeout):  # type: ignore[operator]
-                    return
-            except urllib.error.HTTPError as exc:
-                last = f"HTTP {exc.code} from {self.url}"
-                if not (exc.code in (408, 429) or 500 <= exc.code <= 599):
-                    raise LokiError(last) from None
-            except (OSError, urllib.error.URLError) as exc:
-                last = f"cannot reach {self.url} ({getattr(exc, 'reason', exc)})"
-            if attempt < attempts:
-                self._sleep(RETRY_DELAYS_SECONDS[min(attempt - 1, len(RETRY_DELAYS_SECONDS) - 1)])
-        raise LokiError(last)
+                total += float(line.rsplit(" ", 1)[1])
+            except (IndexError, ValueError):
+                pass
+    return total
 
 
-class LogStreamer:
-    """Push the scrubbed growing log, line by line, in batches of one Loki stream."""
+def flush_state(metrics: str) -> dict[str, float]:
+    return {
+        "read_lines": metric_sum(metrics, "loki_source_file_read_lines_total"),
+        "sent": metric_sum(metrics, "loki_write_sent_entries_total"),
+        "dropped": metric_sum(metrics, "loki_write_dropped_entries_total"),
+    }
 
-    def __init__(self, client: LokiClient, *, project: str, request_id: str, stage: str, log_path: Path,
-                 environ: Mapping[str, str], clock_ns: Callable[[], int] = time.time_ns) -> None:
-        for value in (project, request_id, stage):
-            if not SEGMENT.match(value):
-                raise LokiError("project, request_id and stage must each be one bounded segment")
-        self.client = client
-        self.labels = {"project": project, "request_id": request_id, "stage": stage, "source": "github", "service_name": SERVICE_NAME}
-        runner_os = str(environ.get("RUNNER_OS", "")).lower()
-        if SEGMENT.match(runner_os):
-            self.labels["os"] = runner_os
-        self.step_name: str | None = None
-        self.log_path = log_path
-        self.values = scrub_values(environ)
-        self.hold = max((len(v) for v in self.values), default=1) - 1
-        self.raw_pos = 0
-        self.identity: tuple[int, int] | None = None
-        self.anchor = b""    # the last bytes read, to find the resume point in a replaced log
-        self.skip_to_newline = False
-        self.held = b""      # scrubbed bytes withheld against a split secret
-        self.partial = b""   # emitted bytes of a line without its newline yet
-        self.last_ts = 0
-        self.clock_ns = clock_ns
 
-    def _read_new(self, limit: int) -> bytes:
-        if self.log_path.is_symlink() or not self.log_path.is_file():
-            return b""
-        with self.log_path.open("rb") as handle:
-            info = os.fstat(handle.fileno())
-            identity = (info.st_dev, info.st_ino)
-            if self.identity is not None and (identity != self.identity or info.st_size < self.raw_pos):
-                self._resync(handle, info.st_size)
-            self.identity = identity
-            handle.seek(self.raw_pos)
-            data = handle.read(limit)
-        if self.skip_to_newline and data:
-            # no anchor was found in the replaced log: drop the first partial line so a secret cut by the gap
-            # can never start mid-value (held and partial were dropped with it)
-            cut = data.find(b"\n")
-            self.raw_pos += len(data)
-            data = b"" if cut < 0 else data[cut + 1:]
-            self.skip_to_newline = cut < 0
-            self.anchor = data[-ANCHOR_BYTES:] if data else b""
-            return data
-        self.raw_pos += len(data)
-        self.anchor = (self.anchor + data)[-ANCHOR_BYTES:]
-        return data
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
-    def _resync(self, handle, size: int) -> None:
-        """The log was replaced (repository_log_capture.py compacts a log over its bound into a new file that keeps
-        its startup prefix and the tail): resume right after the last bytes already read, found in the new file, so
-        no line is lost or cut and a secret split by the swap is still held back; without a match continue at the
-        end after dropping the first partial line."""
-        handle.seek(0)
-        data = handle.read()
-        at = data.rfind(self.anchor) if len(self.anchor) >= MIN_ANCHOR_BYTES else -1
-        if at >= 0:
-            self.raw_pos = at + len(self.anchor)
-            return
-        self.raw_pos = size
-        self.held = b""
-        self.partial = b""
-        self.skip_to_newline = bool(data) and not data.endswith(b"\n")
-        self.anchor = b""
 
-    def _unsafe_tail(self, data: bytes) -> int:
-        """How many bytes at the end of data could be the start of a secret that the next round completes: the longest
-        suffix that is a proper prefix of a secret value, 0 when there is none. Only those bytes wait for the next round;
-        everything else is pushed now, so a quiet job's lines are not held back behind the longest secret's length."""
-        if not self.values:
-            return 0
-        firsts = {value[:1] for value in self.values}
-        start = max(0, len(data) - self.hold)
-        for i in range(start, len(data)):
-            if data[i:i + 1] in firsts:
-                tail = data[i:]
-                if any(len(value) > len(tail) and value.startswith(tail) for value in self.values):
-                    return len(tail)
+def http_text(url: str, timeout: float = 5) -> str:
+    with urllib.request.urlopen(url, timeout=timeout) as response:
+        return response.read().decode("utf-8", "replace")
+
+
+def count_lines(log_path: Path | None) -> int:
+    """The non-empty lines the log holds now: what Alloy must have read and sent before it is ended."""
+    if log_path is None:
+        return 0
+    try:
+        return sum(1 for line in log_path.read_bytes().split(b"\n") if line)
+    except OSError:
         return 0
 
-    def _lines(self, data: bytes, *, final: bool) -> list[str]:
-        data = self.partial + data
-        parts = data.split(b"\n")
-        self.partial = b"" if final else parts.pop()
-        if final and parts and parts[-1] == b"":
-            parts.pop()
-        lines: list[str] = []
-        for part in parts:
-            part = part.rstrip(b"\r")
-            if not part:
-                part = b" "
-            for start in range(0, len(part), MAX_LINE_BYTES):
-                lines.append(part[start:start + MAX_LINE_BYTES].decode("utf-8", "replace"))
-        return lines
 
-    def _push(self, lines: list[str]) -> bool:
-        batch: list[tuple] = []
-        size = 0
-        for line in lines:
-            self.last_ts = max(self.last_ts + 1, self.clock_ns())
-            self.step_name = line_step(line) or self.step_name
-            # the level is not computed here: Loki's own detection reads what the repository wrote ([ERROR], level=error, JSON)
-            batch.append((self.last_ts, line, {"step": self.step_name}) if self.step_name else (self.last_ts, line))
-            size += len(line.encode()) + len(self.step_name or "") * 2 + 120  # the line, its step twice (JSON escapes) and the framing
-            if size >= MAX_BATCH_BYTES:
-                self.client.push(self.labels, batch)
-                batch, size = [], 0
-        if batch:
-            self.client.push(self.labels, batch)
-        return bool(lines)
+def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | None = None, port: int | None = None,
+              ready_timeout: float = READY_TIMEOUT_SECONDS, flush_timeout: float = FLUSH_TIMEOUT_SECONDS,
+              poll: float = 0.5) -> int:
+    port = port or free_port()
+    work = Path(tempfile.mkdtemp(prefix="loki-alloy-"))
+    os.chmod(work, 0o700)
+    config_path = work / "config.alloy"
+    config_path.write_text(config, encoding="utf-8")
+    config_path.chmod(0o600)
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
+    log = (work / "alloy.out").open("wb")
+    process = subprocess.Popen([binary, "run", f"--storage.path={work}/data", f"--server.http.listen-addr=127.0.0.1:{port}",
+                                "--disable-reporting", str(config_path)], stdout=log, stderr=subprocess.STDOUT, env=env)
+    base = f"http://127.0.0.1:{port}"
+    stopping = {"now": False}
+    signal.signal(signal.SIGTERM, lambda *_: stopping.update(now=True))
+    signal.signal(signal.SIGINT, lambda *_: stopping.update(now=True))
 
-    def step(self, *, final: bool = False) -> bool:
-        """Push newly safe lines; returns True when something was pushed."""
-        wrote = False
-        while True:
-            new = self._read_new(READ_LIMIT_BYTES)
-            at_end = len(new) < READ_LIMIT_BYTES
-            if not new and not (final and (self.held or self.partial)):
-                return wrote
-            data = scrub(self.held + new, self.values)
-            cut = len(data) if final and at_end else len(data) - self._unsafe_tail(data)
-            emit, self.held = data[:cut], data[cut:]
-            if emit or (final and at_end):
-                wrote = self._push(self._lines(emit, final=final and at_end)) or wrote
-            if at_end:
-                return wrote
+    def tail() -> str:
+        try:
+            return (work / "alloy.out").read_bytes()[-400:].decode("utf-8", "replace").strip().replace("\n", " | ")
+        except OSError:
+            return ""
 
-    def finish(self) -> None:
-        self.step(final=True)
+    def finish(code: int, message: str = "") -> int:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        log.close()
+        if message:
+            print(LokiError(message), file=sys.stderr)
+        shutil.rmtree(work, ignore_errors=True)
+        return code
 
+    deadline = time.monotonic() + ready_timeout
+    while True:
+        if process.poll() is not None:
+            return finish(1, f"Alloy exited at start ({tail()})")
+        try:
+            if "ready" in http_text(base + "/-/ready", 2).lower():
+                break
+        except (OSError, urllib.error.URLError):
+            pass
+        if time.monotonic() > deadline:
+            return finish(1, f"Alloy was not ready within {int(ready_timeout)} s ({tail()})")
+        time.sleep(0.2)
+    config_path.unlink(missing_ok=True)  # the secret values are in memory only from here on
 
-def run_stream(streamer: LogStreamer, stop: threading.Event, *, interval: float = INTERVAL_SECONDS) -> int:
-    try:
-        while not stop.wait(interval):
-            streamer.step()
-        streamer.finish()
-    except LokiError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    return 0
+    while not stop_file.exists() and not stopping["now"]:
+        if process.poll() is not None:
+            return finish(1, f"Alloy stopped while the job ran ({tail()})")
+        time.sleep(poll)
+
+    # everything Alloy read must be sent before it is ended: it has read every line the log holds and sent every line it read
+    expected = count_lines(log_path)
+    deadline = time.monotonic() + flush_timeout
+    last = None
+    stable = 0
+    while True:
+        try:
+            state = flush_state(http_text(base + "/metrics"))
+        except (OSError, urllib.error.URLError):
+            return finish(1, f"Alloy stopped before its last lines were sent ({tail()})")
+        if state["dropped"] > 0:
+            return finish(1, f"Alloy dropped {int(state['dropped'])} log line(s) ({tail()})")
+        done = state["read_lines"] >= expected and state["sent"] >= state["read_lines"]
+        stable = stable + 1 if done and state == last else 0
+        last = state
+        if stable >= 3:
+            return finish(0)
+        if time.monotonic() > deadline:
+            return finish(1, f"Loki did not take every line within {int(flush_timeout)} s "
+                             f"(read {int(state['read_lines'])}, sent {int(state['sent'])}; {tail()})")
+        time.sleep(max(poll, 0.5))
 
 
 def reachable(base_url: str, timeout: float = 8) -> bool:
     try:
-        parsed = urllib.parse.urlsplit(transport_url(base_url))
-    except LokiError:
+        parsed = urllib.parse.urlsplit(base_url)
+    except ValueError:
         return False
     if not parsed.hostname:
         return False
@@ -324,7 +315,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             command.add_argument("--stage", required=True)
             command.add_argument("--log-path", required=True)
             command.add_argument("--stop-file", required=True)
-            command.add_argument("--interval", type=float, default=INTERVAL_SECONDS)
+            command.add_argument("--interval", type=float, default=2, help="ignored (Alloy batches every second)")
             command.add_argument("--secrets-stdin", action="store_true",
                                  help="read the CI_SECRET_* values as one JSON object from stdin, so they are not in this process's environment")
     args = parser.parse_args(argv)
@@ -339,33 +330,30 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
                   "(private network not joined or Loki down)", file=sys.stderr)
             return 1
         return 0
-    if args.command == "stream" and args.secrets_stdin:
+    if args.secrets_stdin:
         try:
             given = json.loads(sys.stdin.read())
             environ = {**environ, **{k: v for k, v in given.items() if k.startswith("CI_SECRET_") and isinstance(v, str)}}
         except (ValueError, AttributeError):
             print("Loki log push failed: the secret values on stdin are not a JSON object", file=sys.stderr)
             return 1
+    project = args.repository.rsplit("/", 1)[-1]
+    for value in (project, args.request_id, args.stage):
+        if not SEGMENT.match(value):
+            print(LokiError("project, request_id and stage must each be one bounded segment"), file=sys.stderr)
+            return 1
+    labels = {"project": project, "request_id": args.request_id, "stage": args.stage, "source": "github", "service_name": SERVICE_NAME}
+    runner_os = str(environ.get("RUNNER_OS", "")).lower()
+    if SEGMENT.match(runner_os):
+        labels["os"] = runner_os
     try:
-        streamer = LogStreamer(LokiClient(args.loki_url), project=args.repository.rsplit("/", 1)[-1],
-                               request_id=args.request_id, stage=args.stage, log_path=Path(args.log_path),
-                               environ=environ)
+        binary = ensure_binary(environ)
+        config = build_config(loki_url=args.loki_url, log_path=str(Path(args.log_path).absolute()), labels=labels,
+                              expression=scrub_expression(scrub_values(environ)))
     except LokiError as exc:
         print(exc, file=sys.stderr)
         return 1
-    stop = threading.Event()
-    stop_file = Path(args.stop_file)
-
-    def watch() -> None:
-        while not stop.is_set():
-            if stop_file.exists():
-                stop.set()
-            time.sleep(0.5)
-
-    threading.Thread(target=watch, daemon=True).start()
-    signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
-    return run_stream(streamer, stop, interval=args.interval)
+    return supervise(binary=binary, config=config, stop_file=Path(args.stop_file), log_path=Path(args.log_path))
 
 
 if __name__ == "__main__":

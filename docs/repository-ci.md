@@ -619,13 +619,18 @@ these key layouts:
 - `releases/<project>/<release version>/<file>` (plain version, no hashes)
 
 Stage logs are not written to S3: `actions/loki-log-stream` (`phase: start` before the stage, `phase: stop`
-with `if: always()` after it) pushes the scrubbed, growing log to Loki line by line with the labels `project`,
-`request_id`, `stage` and `source=github`, and a failed push fails the job. The scrub covers every `CI_SECRET_*`
-environment value and holds back the last bytes of each round so a secret split across two pushes is never exposed.
+with `if: always()` after it) ships the growing log to Loki with stock Grafana Alloy (pinned release, sha256 checked;
+`scripts/ci/loki_stream.py` only fetches, configures and supervises it), line by line with the labels `project`,
+`request_id`, `stage`, `source=github`, `service_name=ci` and `os`. The redaction covers every `CI_SECRET_*`
+environment value (also `\n`-escaped, JSON-escaped, URL-quoted and base64) in one `stage.replace`; its configuration
+holds the values, so it is written 0600 and deleted as soon as Alloy is ready. At the stop the supervisor waits until
+Alloy has sent every line it read; a line Loki refuses or drops, or that is not sent within 60 s, fails the job. The
+level of a line is not computed anywhere: the repository writes `[ERROR]`, `[WARNING]`, logfmt `level=` or JSON and
+Loki's own detection reads it (`detected_level`).
 
 `repository.yml` streams while the entrypoint runs (ci-workflows #1289): `Connect Loki for the live CI log stream`
 (`phase: connect`: joins the private network when needed and requires Loki) runs before the entrypoint, the
-entrypoint step launches the pusher on `central-repository-ci.log` before it unsets the `CI_SECRET_*` values (it is
+entrypoint step launches the Alloy supervisor on `central-repository-ci.log` before it unsets the `CI_SECRET_*` values (it is
 the one process besides the checkpoint helper that holds them, to scrub each line), and `Stop the live CI log stream
 to Loki` (`phase: stop`, `always()`) flushes the rest before the final scrub. A log compacted into a new file by the
 bounded capture is followed from the end of the new file. `device-test` keeps the end-of-run push
