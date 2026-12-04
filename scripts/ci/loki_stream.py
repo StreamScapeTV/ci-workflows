@@ -3,7 +3,10 @@
 
 Central CI jobs push their log lines straight to Loki over the private network while the stage
 runs (owner decision, 2 Dec 2026: no log object is uploaded to S3; the lines are visible in Grafana
-as the job proceeds). Every line carries the labels project, request_id, stage and source=github.
+as the job proceeds). Every line carries the labels project, request_id, stage, source=github, service_name=ci and
+os (RUNNER_OS), and Loki structured metadata (shown as fields by Grafana, never part of the line): level (error | warn |
+info) and step (the last "== <step>", "## stage <name>" or "##[group]<name>" marker line). This is log format v1, the
+same as the agent-runner's (codex-skills #680; its test vectors are the contract). The line text is unchanged.
 
 Secrets are scrubbed (CI_SECRET_* values, also as \\n-escaped, JSON-escaped, URL-quoted and base64)
 before any byte leaves the job. The last max-secret-length minus one scrubbed bytes are held back
@@ -33,7 +36,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable, Mapping
 
-DEFAULT_URL = "http://loki.pizzly-bull.ts.net"
+DEFAULT_URL = "https://loki.faruqi.dev"
 PUSH_PATH = "/loki/api/v1/push"
 READ_LIMIT_BYTES = 1024 * 1024
 MAX_LINE_BYTES = 60 * 1024
@@ -44,6 +47,24 @@ RETRY_DELAYS_SECONDS = (1, 2)
 TIMEOUT_SECONDS = 15
 MIN_VARIANT_BYTES = 6
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
+SERVICE_NAME = "ci"
+ERROR_RE = re.compile(r"\b(errors?|fatal|failed|failures?|exceptions?|traceback|panic)\b", re.IGNORECASE)
+NOT_ERROR_RE = re.compile(r"\b(0|no|zero) (errors?|failures?|failed)\b", re.IGNORECASE)
+WARN_RE = re.compile(r"\bwarn(ing)?s?\b", re.IGNORECASE)
+STEP_RE = re.compile(r"^(?:== |## stage |##\[group\])(.+)$")
+
+
+def line_level(line: str) -> str:
+    """error | warn | info. A line that says nothing failed is not an error; "0 errors, 3 failed" counts as info (known limit)."""
+    if ERROR_RE.search(line) and not NOT_ERROR_RE.search(line):
+        return "error"
+    return "warn" if WARN_RE.search(line) else "info"
+
+
+def line_step(line: str) -> str | None:
+    """The step a marker line opens, or None for any other line."""
+    match = STEP_RE.match(line)
+    return (match.group(1).strip()[:80] or None) if match else None
 
 
 class LokiError(RuntimeError):
@@ -117,10 +138,10 @@ class LokiClient:
         self._opener = opener or (lambda *a, **k: urllib.request.urlopen(*a, **k))
         self._sleep = sleep
 
-    def push(self, labels: Mapping[str, str], entries: list[tuple[int, str]], *,
+    def push(self, labels: Mapping[str, str], entries: list[tuple], *,
              attempts: int = ATTEMPTS, timeout: float = TIMEOUT_SECONDS) -> None:
         body = json.dumps({"streams": [{"stream": dict(labels),
-                                        "values": [[str(ts), line] for ts, line in entries]}]}).encode()
+                                        "values": [[str(entry[0]), entry[1], *entry[2:]] for entry in entries]}]}).encode()
         last = ""
         for attempt in range(1, attempts + 1):
             request = urllib.request.Request(self.url, data=body, method="POST",
@@ -148,7 +169,11 @@ class LogStreamer:
             if not SEGMENT.match(value):
                 raise LokiError("project, request_id and stage must each be one bounded segment")
         self.client = client
-        self.labels = {"project": project, "request_id": request_id, "stage": stage, "source": "github"}
+        self.labels = {"project": project, "request_id": request_id, "stage": stage, "source": "github", "service_name": SERVICE_NAME}
+        runner_os = str(environ.get("RUNNER_OS", "")).lower()
+        if SEGMENT.match(runner_os):
+            self.labels["os"] = runner_os
+        self.step_name: str | None = None
         self.log_path = log_path
         self.values = scrub_values(environ)
         self.hold = max((len(v) for v in self.values), default=1) - 1
@@ -183,12 +208,16 @@ class LogStreamer:
         return lines
 
     def _push(self, lines: list[str]) -> bool:
-        batch: list[tuple[int, str]] = []
+        batch: list[tuple] = []
         size = 0
         for line in lines:
             self.last_ts = max(self.last_ts + 1, self.clock_ns())
-            batch.append((self.last_ts, line))
-            size += len(line) + 40
+            self.step_name = line_step(line) or self.step_name
+            meta = {"level": line_level(line)}
+            if self.step_name:
+                meta["step"] = self.step_name
+            batch.append((self.last_ts, line, meta))
+            size += len(line) + 60
             if size >= MAX_BATCH_BYTES:
                 self.client.push(self.labels, batch)
                 batch, size = [], 0

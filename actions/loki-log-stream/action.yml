@@ -1,12 +1,12 @@
 name: Stream a stage log to Loki
 
-description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background pusher that sends the scrubbed, growing log line by line with the labels project, request_id, stage and source=github every few seconds, so the lines are visible in Grafana while the job runs; phase stop flushes the rest and ends it (run stop with if: always()). A failed push fails the job with a message naming Loki."
+description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background pusher that sends the scrubbed, growing log line by line with the labels project, request_id, stage, source=github, service_name=ci and os and the per-line fields level and step (log format v1) every few seconds, so the lines are visible in Grafana while the job runs; phase stop flushes the rest and ends it (run stop with if: always()). A failed push fails the job with a message naming Loki."
 
 inputs:
   loki_url:
-    description: Base URL of Loki on the private network (the gateway published on the tailnet)
+    description: Base URL of Loki on the private network (https://loki.faruqi.dev, the gateway published on the tailnet with a valid certificate)
     required: false
-    default: "http://loki.pizzly-bull.ts.net"
+    default: "https://loki.faruqi.dev"
   phase:
     description: start or stop
     required: true

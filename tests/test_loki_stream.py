@@ -123,6 +123,37 @@ class ClientTests(unittest.TestCase):
             loki_stream.LokiClient("ftp://x")
 
 
+LEVEL_VECTORS = [
+    ("error: cannot find 'Foo' in scope", "error"), ("** BUILD FAILED **", "error"),
+    ("Test Case '-[A t]' failed (0.1 seconds).", "error"), ("Traceback (most recent call last):", "error"),
+    ("FATAL: out of memory", "error"), ("Executed 12 tests, with 0 failures (0 unexpected)", "info"),
+    ("no errors found", "info"), ("Executed 5 tests, with 2 failures (0 unexpected)", "error"),
+    ("2 errors generated.", "error"), ("Uncaught exceptions: 1", "error"), ("warning: unused variable 'x'", "warn"),
+    ("WARN deprecated API", "warn"), ("Compiling Foo.swift", "info"), ("", "info"),
+]
+STEP_VECTORS = [
+    ("== xcodebuild [test-KubeCore] test", "xcodebuild [test-KubeCore] test"), ("## stage lint", "lint"),
+    ("##[group]Run tests", "Run tests"), ("+ .ci/test.sh", None), ("# header", None), ("==", None),
+]
+
+
+class LogFormatTests(unittest.TestCase):
+    """Log format v1: the vectors are the same as agent-runner/test/ci-loki-push.test.mjs (codex-skills #680)."""
+
+    def test_level_vectors(self):
+        for line, want in LEVEL_VECTORS:
+            self.assertEqual(loki_stream.line_level(line), want, line)
+
+    def test_step_vectors(self):
+        for line, want in STEP_VECTORS:
+            self.assertEqual(loki_stream.line_step(line), want, line)
+
+    def test_default_address_is_the_loki_domain(self):
+        self.assertEqual(loki_stream.DEFAULT_URL, "https://loki.faruqi.dev")
+        self.assertIn('default: "https://loki.faruqi.dev"',
+                      (Path(__file__).resolve().parents[1] / "actions" / "loki-log-stream" / "action.yml").read_text())
+
+
 class StreamerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -146,8 +177,43 @@ class StreamerTests(unittest.TestCase):
         self.append("hello\n")
         s.step()
         self.assertEqual(self.opener.bodies[0]["streams"][0]["stream"],
-                         {"project": "proj", "request_id": "req-1", "stage": "test", "source": "github"})
+                         {"project": "proj", "request_id": "req-1", "stage": "test", "source": "github",
+                          "service_name": "ci"})
         self.assertEqual(self.opener.lines(), ["hello"])
+
+    def test_os_label_comes_from_runner_os(self):
+        s = self.streamer(environ={"RUNNER_OS": "macOS"})
+        self.append("hello\n")
+        s.step()
+        self.assertEqual(self.opener.bodies[0]["streams"][0]["stream"]["os"], "macos")
+
+    def test_lines_carry_level_and_step_metadata_and_the_text_is_unchanged(self):
+        s = self.streamer()
+        self.append("# header\n== xcodebuild [t] test\nCompiling A.swift\nerror: boom\n")
+        s.step()
+        s.finish()
+        values = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]]
+        self.assertEqual([(v[1], v[2]) for v in values], [
+            ("# header", {"level": "info"}),
+            ("== xcodebuild [t] test", {"level": "info", "step": "xcodebuild [t] test"}),
+            ("Compiling A.swift", {"level": "info", "step": "xcodebuild [t] test"}),
+            ("error: boom", {"level": "error", "step": "xcodebuild [t] test"}),
+        ])
+        self.append("warning: later\n")
+        s.step()
+        s.finish()
+        last = [v for b in self.opener.bodies for st in b["streams"] for v in st["values"]][-1]
+        self.assertEqual((last[1], last[2]), ("warning: later", {"level": "warn", "step": "xcodebuild [t] test"}))
+
+    def test_the_scrubbed_text_is_what_is_classified_and_pushed(self):
+        s = self.streamer(environ={"CI_SECRET_X": "failed-token-1234"})
+        self.append("using failed-token-1234 now\n")
+        s.step()
+        s.finish()
+        lines = self.opener.lines()
+        self.assertEqual(lines, ["using [REDACTED] now"])
+        meta = [v[2] for b in self.opener.bodies for st in b["streams"] for v in st["values"]]
+        self.assertEqual(meta, [{"level": "info"}])
 
     def test_secret_split_across_steps_is_never_pushed(self):
         s = self.streamer({"CI_SECRET_TOKEN": SECRET})
