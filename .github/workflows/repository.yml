@@ -1649,6 +1649,11 @@ jobs:
                 export CI_INPUTS_JSON='{"inputs":{},"schemaVersion":1}'
               fi
               printf '## stage %s\n' "${stage}"
+              if test "${stage}" = "${OPERATION}"; then
+                # ci-workflows #1298: a targeted request names its tests in the log, so a run that did not
+                # receive them is visible; the repository's .ci script maps them to its own test filter.
+                python3 -c 'import json,sys; s=json.loads(sys.argv[1]).get("inputs",{}).get("test_selectors"); s is None or print("## test_selectors (%d): %s" % (len(s), " ".join(s)))' "${CI_INPUTS_JSON}"
+              fi
               stage_started="$(date +%s)"
               if test "${OPERATION}" = device-test; then
                 python3 ../central-ci/scripts/ci/repository_apple_physical_device.py execute
