@@ -1230,6 +1230,58 @@ jobs:
           MATCHED_KEY: ${{ steps.android_sdk_cache_restore.outputs.cache-matched-key }}
         run: printf '\n===== android-sdk-cache =====\ncache_hit=%s\nmatched_key=%s\n' "${CACHE_HIT:-false}" "${MATCHED_KEY:-none}" >> "${CI_LOG}"
 
+      # Flutter SDK cache (ci-workflows #1297, owner 7 Dec 2026): the pinned Flutter SDK is the same for every
+      # Flutter project, so it is one cache per SDK version, runner OS and architecture, shared by all repositories
+      # (no repository or target branch in the key). The version is the `flutter` pin of the source's `.fvmrc`; a
+      # repository without a pin, or a pin that is not an exact version (a channel name moves), gets no cache. Only
+      # the SDK is cached, never the pub cache or build output: the pub cache (about 0.4 GiB for directus-front) is
+      # specific to a lockfile and grows with every Flutter project. The repository's .ci receives the directory as
+      # CI_FLUTTER_SDK_DIR and provisions the pinned SDK there when `bin/flutter` is not already in it.
+      - name: Resolve Flutter SDK cache identity
+        id: flutter_sdk_cache
+        if: >-
+          ${{ contains(fromJSON('["lint","build","test","full","ui-test","quality"]'), inputs.operation)
+              && runner.environment == 'github-hosted' }}
+        shell: bash
+        env:
+          SAVE_REF: ${{ steps.cache_target.outputs.save_ref }}
+        run: |
+          set -Eeuo pipefail
+          enabled=false
+          version=""
+          if test -f source/.fvmrc && test ! -L source/.fvmrc; then
+            version="$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get("flutter"); print(v if isinstance(v,str) else "")' source/.fvmrc 2>/dev/null || true)"
+          fi
+          if [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            enabled=true
+            {
+              printf 'sdk_dir=%s\n' "${RUNNER_TEMP}/streamscape-ci-flutter-sdk/${version}"
+              printf 'cache_key=flutter-sdk-v1-%s-%s-%s\n' "${RUNNER_OS}" "${RUNNER_ARCH}" "${version}"
+              printf 'version=%s\n' "${version}"
+              printf 'save_ref=%s\n' "${SAVE_REF}"
+            } >> "${GITHUB_OUTPUT}"
+          else
+            echo "::notice::no exact Flutter version pin in .fvmrc; no Flutter SDK cache"
+          fi
+          printf 'enabled=%s\n' "${enabled}" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore Flutter SDK
+        id: flutter_sdk_cache_restore
+        if: ${{ steps.flutter_sdk_cache.outputs.enabled == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.flutter_sdk_cache.outputs.sdk_dir }}
+          key: ${{ steps.flutter_sdk_cache.outputs.cache_key }}
+
+      - name: Record Flutter SDK cache restoration
+        if: ${{ steps.flutter_sdk_cache.outputs.enabled == 'true' }}
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.flutter_sdk_cache_restore.outputs.cache-hit }}
+          MATCHED_KEY: ${{ steps.flutter_sdk_cache_restore.outputs.cache-matched-key }}
+          SAVE_REF: ${{ steps.cache_target.outputs.save_ref }}
+        run: printf '\n===== flutter-sdk-cache =====\ncache_hit=%s\nmatched_key=%s\nsaves_cache=%s\n' "${CACHE_HIT:-false}" "${MATCHED_KEY:-none}" "${SAVE_REF}" >> "${CI_LOG}"
+
       - name: Configure ephemeral OCI publication authentication
         id: oci_publish_auth
         if: ${{ steps.capabilities.outputs.registry_oci_publish == 'true' }}
@@ -1346,6 +1398,7 @@ jobs:
           HOST_CLASS: ${{ needs.resolve_host.outputs.host_class }}
           NORMALIZED_INPUTS: ${{ steps.request.outputs.semantic_inputs_json }}
           COMPILATION_CACHE_DIR: ${{ steps.apple_compilation_cache.outputs.path }}
+          FLUTTER_SDK_DIR: ${{ steps.flutter_sdk_cache.outputs.sdk_dir }}
           AUTH_ENABLED: ${{ steps.capabilities.outputs.auth_enabled }}
           AUTH_HOME: ${{ steps.registry_auth.outputs.auth_home }}
           AUTH_GIT_CONFIG: ${{ steps.registry_auth.outputs.git_config }}
@@ -1451,6 +1504,10 @@ jobs:
           if test -n "${COMPILATION_CACHE_DIR:-}"; then
             mkdir -p "${COMPILATION_CACHE_DIR}"
             export CI_COMPILATION_CACHE_DIR="${COMPILATION_CACHE_DIR}"
+          fi
+          if test -n "${FLUTTER_SDK_DIR:-}"; then
+            mkdir -p "$(dirname "${FLUTTER_SDK_DIR}")"
+            export CI_FLUTTER_SDK_DIR="${FLUTTER_SDK_DIR}"
           fi
           export CI_PROTECTED_DEPLOYED_CONFORMANCE="${PROTECTED_CONFORMANCE_ENABLED}"
           export CI_APPLE_PHYSICAL_DEVICE_AUTHORIZED="${APPLE_PHYSICAL_DEVICE_ENABLED}"
@@ -1967,10 +2024,60 @@ jobs:
             ${{ steps.android_sdk_cache_identity.outputs.sdk_root }}/system-images
           key: ${{ steps.android_sdk_cache_identity.outputs.cache_key }}
 
+      # Flutter SDK: saved only by a successful non-lint run of the target branch (lane lint never saves), only
+      # when the exact key was not hit, and only a clean checkout of the pinned tag at the cache path.
+      - name: Check Flutter SDK is safe to save
+        id: flutter_sdk_cache_guard
+        if: >-
+          ${{ always()
+              && steps.flutter_sdk_cache.outputs.enabled == 'true'
+              && steps.flutter_sdk_cache.outputs.save_ref == 'true'
+              && steps.flutter_sdk_cache_restore.outputs.cache-hit != 'true'
+              && steps.execute_contract.outcome == 'success'
+              && inputs.operation != 'lint' && inputs.lane != 'lint' }}
+        shell: bash
+        env:
+          SDK_DIR: ${{ steps.flutter_sdk_cache.outputs.sdk_dir }}
+          SDK_VERSION: ${{ steps.flutter_sdk_cache.outputs.version }}
+        run: |
+          set -Eeuo pipefail
+          allowed=false
+          files=0
+          kib=0
+          if test -d "${SDK_DIR}" && test ! -L "${SDK_DIR}" && test -x "${SDK_DIR}/bin/flutter"; then
+            tag="$(git -C "${SDK_DIR}" describe --tags --exact-match HEAD 2>/dev/null || true)"
+            dirty="$(git -C "${SDK_DIR}" status --porcelain --untracked-files=no 2>/dev/null)" || dirty=unreadable
+            if test "${tag}" = "${SDK_VERSION}" && test -z "${dirty}"; then
+              files="$(find "${SDK_DIR}" -type f | wc -l | tr -d ' ')"
+              kib="$(du -sk "${SDK_DIR}" | cut -f1)"
+              allowed=true
+              if test "${kib}" -gt $((2 * 1024 * 1024)); then
+                echo "::warning::Flutter SDK cache save skipped: cache exceeds the reviewed 2 GiB limit"
+                allowed=false
+              fi
+            else
+              echo "::warning::Flutter SDK cache save skipped: ${SDK_DIR} is not a clean checkout of tag ${SDK_VERSION}"
+            fi
+          else
+            echo "::notice::Flutter SDK cache save skipped: the repository .ci did not provision the SDK in CI_FLUTTER_SDK_DIR"
+          fi
+          printf '\n===== flutter-sdk-cache-save =====\ncache_files=%s\ncache_kib=%s\nsave_allowed=%s\n' "${files}" "${kib}" "${allowed}" >> "${CI_LOG}"
+          printf 'save_allowed=%s\n' "${allowed}" >> "${GITHUB_OUTPUT}"
+
+      - name: Save Flutter SDK
+        id: flutter_sdk_cache_save
+        if: ${{ always() && steps.flutter_sdk_cache_guard.outputs.save_allowed == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.flutter_sdk_cache.outputs.sdk_dir }}
+          key: ${{ steps.flutter_sdk_cache.outputs.cache_key }}
+
       # The keys this target-branch run saved (ci-workflows #1235), for the prune_cache job: a save step that
       # ran and succeeded contributes its key. A feature branch, a tag or a pull request saves nothing, so the
       # list stays empty and prune_cache does not run. The native Apple binary artifacts are not pruned: their
-      # key names no target branch and apple.yml's release saves the same kind (one entry per SwiftPM fingerprint).
+      # key names no target branch and apple.yml's release saves the same kind (one entry per SwiftPM fingerprint). The Flutter SDK
+      # cache is not pruned either: its key names a version, not a repository or target branch, and a version another
+      # repository still pins must stay (GitHub evicts unused versions by least recent use).
       - name: Collect saved CI cache keys
         id: saved_cache_keys
         if: ${{ always() && steps.cache_target.outputs.save_ref == 'true' }}
