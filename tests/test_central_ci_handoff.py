@@ -90,6 +90,46 @@ class RequestMappingTests(unittest.TestCase):
         semantic = json.loads(json.loads(result["inputs_json"])["semantic_inputs"])
         self.assertEqual(semantic, {"product_target": "App", "test_selectors": ["AppTests/Foo"], "ui_mode": "smoke"})
 
+    def test_targeted_test_selectors_reach_the_stage_inputs_for_gradle_and_xcode(self):
+        # proves: ci-workflows #1298 (the request's test_selectors are carried to the repository script, never dropped)
+        selectors = ["com.example.FooTest", "com.example.BarTest#baz", ":lib::pkg.QuxTest", "AppTests/Suite/testCase"]
+        for ecosystem in ("gradle", "xcode"):
+            for operation in ("test", "ui-test"):
+                with self.subTest(ecosystem=ecosystem, operation=operation):
+                    result = resolve(ecosystem=ecosystem, operation=operation,
+                                     options_raw=json.dumps({"test_selectors": selectors, "runner_label": "x"}))
+                    semantic = json.loads(json.loads(result["inputs_json"])["semantic_inputs"])
+                    self.assertEqual(semantic, {"test_selectors": selectors})
+
+    def test_unusable_test_selectors_fail_the_request_with_a_named_line(self):
+        # proves: ci-workflows #1298 (a typo or an unsupported argument never turns into a full run)
+        cases = (
+            ({"test_selectors": []}, "test", "non-empty list"),
+            ({"test_selectors": "Foo"}, "test", "non-empty list"),
+            ({"test_selectors": ["--tests"]}, "test", "invalid selector"),
+            ({"test_selectors": ["a b"]}, "test", "invalid selector"),
+            ({"test_selectors": [1]}, "test", "invalid selector"),
+            ({"test_selectors": ["a.B", "a.B"]}, "test", "duplicate"),
+            ({"test_selectors": [f"a.T{n}" for n in range(65)]}, "test", "at most 64"),
+            ({"test_selectors": [f"{n}" + "x" * 239 for n in range(10)]}, "test", "more than 2048 bytes"),
+            ({"test_selectors": ["a.B"]}, "build", "only to the test and ui-test"),
+            ({"test_selectors": ["a.B"]}, "full", "only to the test and ui-test"),
+            ({"test_args": ["--tests", "a.B"]}, "test", "test_args is not supported"),
+        )
+        for options, operation, expected in cases:
+            for ecosystem in ("gradle", "xcode"):
+                with self.subTest(options=str(options)[:60], operation=operation, ecosystem=ecosystem):
+                    with self.assertRaises(SystemExit) as raised:
+                        resolve(ecosystem=ecosystem, operation=operation, options_raw=json.dumps(options))
+                    self.assertIn(expected, str(raised.exception))
+                    self.assertTrue(str(raised.exception).startswith("central CI request: "))
+
+    def test_the_requested_stage_logs_its_test_selectors(self):
+        # proves: ci-workflows #1298 (the log shows the selectors the stage received)
+        text = (WORKFLOWS / "repository.yml").read_text()
+        self.assertIn('## test_selectors (%d): %s', text)
+        self.assertIn('if test "${stage}" = "${OPERATION}"; then\n                # ci-workflows #1298', text)
+
     def test_a_release_takes_the_route_each_repository_had_and_no_inputs(self):
         routes = {
             "StreamScapeTV/iptv-android": ("gradle", "release.android", "play"),

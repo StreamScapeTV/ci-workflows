@@ -43,11 +43,35 @@ RELEASE_ROUTES = {
     "kubepilot": ("release.apple", "testflight"),
     "streamscape-media": ("release.library-package", "publish"),
 }
+# Targeted tests (ci-workflows #1298): test_selectors reach the stage's .ci script as CI_INPUTS_JSON and the repository
+# script turns them into its own test filter (Gradle --tests, Xcode -only-testing). Nothing may drop them silently, so a
+# selector the request cannot carry fails here with a named line instead of becoming a full run.
+SELECTOR_OPERATIONS = ("test", "ui-test")
+SELECTOR_PATTERN = re.compile(r"[A-Za-z0-9_.$/:+#-]{1,240}")
+MAX_SELECTORS = 64
+MAX_SEMANTIC_BYTES = 2048
+# Option names that look like targeted-test arguments but are not the reviewed `test_selectors`.
+UNSUPPORTED_TEST_OPTIONS = ("test_args", "test_filter", "tests", "test_selector", "only_testing")
 REPOSITORY_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 
 
 def _fail(message: str):
     raise SystemExit(f"central CI request: {message}")
+
+
+def _check_test_selectors(selectors, operation: str):
+    if operation not in SELECTOR_OPERATIONS:
+        _fail(f"test_selectors apply only to the test and ui-test operations, not {operation}; "
+              "the request would otherwise run without them")
+    if not isinstance(selectors, list) or not selectors:
+        _fail("test_selectors must be a non-empty list of test names (an empty list would run the whole suite)")
+    if len(selectors) > MAX_SELECTORS:
+        _fail(f"test_selectors holds {len(selectors)} items; at most {MAX_SELECTORS}")
+    for selector in selectors:
+        if not isinstance(selector, str) or selector.startswith("-") or SELECTOR_PATTERN.fullmatch(selector) is None:
+            _fail(f"test_selectors contains an invalid selector: {selector!r}")
+    if len(set(selectors)) != len(selectors):
+        _fail("test_selectors contains a duplicate selector")
 
 
 def resolve(*, ecosystem: str, repository: str, ref: str, is_tag: str, operation: str, options_raw: str) -> dict:
@@ -73,11 +97,16 @@ def resolve(*, ecosystem: str, repository: str, ref: str, is_tag: str, operation
                 _fail("quality runs only from a branch or commit, not a tag")
             if any(key in options for key in SEMANTIC_OPTIONS):
                 _fail("quality accepts no product semantic options")
+        for key in UNSUPPORTED_TEST_OPTIONS:
+            if key in options:
+                _fail(f"option {key} is not supported and would be dropped; send test_selectors (a list of test names)")
+        if "test_selectors" in options:
+            _check_test_selectors(options["test_selectors"], operation)
         semantic = {key: options[key] for key in SEMANTIC_OPTIONS if key in options}
-        inputs = {
-            "host_os": host_os,
-            "semantic_inputs": json.dumps(semantic, sort_keys=True, separators=(",", ":")),
-        }
+        semantic_json = json.dumps(semantic, sort_keys=True, separators=(",", ":"))
+        if len(semantic_json.encode("utf-8")) > MAX_SEMANTIC_BYTES:
+            _fail(f"the request options encode to more than {MAX_SEMANTIC_BYTES} bytes; send fewer or shorter test_selectors")
+        inputs = {"host_os": host_os, "semantic_inputs": semantic_json}
         workflow_key, test_profile = "validation.repository", operation
     elif operation == "release":
         if is_tag != "true":
