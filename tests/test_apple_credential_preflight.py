@@ -490,14 +490,14 @@ class CredentialPreflightTests(unittest.TestCase):
             (ValueError("secret-looking text"),"PREFLIGHT_FAILED_CHECK=ValueError"),
         ):
             output=io.StringIO()
-            with patch.dict(preflight.os.environ,env,clear=True),patch.object(preflight.signing,"acquire_fence",side_effect=raised),redirect_stdout(output):
+            with patch.dict(preflight.os.environ,env,clear=True),patch.object(preflight,"distribution_setup",side_effect=raised),redirect_stdout(output):
                 self.assertEqual(preflight.main(["distribution-setup"]),2)
             self.assertIn(expected,output.getvalue())
             self.assertNotIn("secret-looking text",output.getvalue())
             self.assertNotIn("/tmp/central-ci.lock",output.getvalue())
 
 
-    def test_no_default_keychain_is_saved_as_none_and_not_restored(self):
+    def test_a_missing_default_keychain_is_refused_before_any_keychain_is_touched(self):
         calls=[]
         def private_call(args,**kwargs):
             calls.append(args)
@@ -505,20 +505,15 @@ class CredentialPreflightTests(unittest.TestCase):
                 return b'"/Users/runner/Library/Keychains/login.keychain-db"\n'
             if args[:2]==["security","default-keychain"] and len(args)==4:
                 raise RuntimeError("private command unsuccessful")
-            if args[:2]==["security","create-keychain"]:
-                Path(args[-1]).write_bytes(b"stub")
-            if args[:2]==["security","delete-keychain"]:
-                Path(args[-1]).unlink()
             return b""
         with tempfile.TemporaryDirectory() as td:
             p=preflight.Preflight(Path(td))
             p._secure_root()
             with patch.object(preflight,"_call",side_effect=private_call):
-                p._create_keychain("pw")
-                self.assertEqual(json.loads(p.state.read_text())["default"],"")
-                p.cleanup()
-            self.assertFalse(any(a[:2]==["security","default-keychain"] and len(a)==6 for a in calls))
-            self.assertFalse(p.root.exists())
+                with self.assertRaises(RuntimeError):
+                    p._create_keychain("pw")
+            self.assertFalse(any(a[:2]==["security","create-keychain"] for a in calls))
+            self.assertFalse(p.state.exists())
 
     def test_main_names_failed_check_for_non_runtime_errors(self):
         out=io.StringIO()

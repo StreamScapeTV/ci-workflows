@@ -210,6 +210,19 @@ and `system-images` the repository's `.ci` installs.
   Credentials stay outside the cached paths and a Gradle save is refused when a
   cached file holds a configured credential value. The CI log records each restore (hit, matched key) and each
   save's file count and size (`gradle-cache-save`, `apple-compilation-cache-save`).
+- **Flutter SDK cache** (ci-workflows #1297, owner 7 Dec 2026). The pinned Flutter SDK is the same for every
+  Flutter project, so it is one cache entry per SDK version, runner OS and architecture, shared by every repository:
+  `flutter-sdk-v1-<OS>-<arch>-<version>`, no repository or target branch in the key. The version is the `flutter`
+  pin of the source's `.fvmrc` (an exact `x.y.z`; no pin or a channel name gets no cache). It applies to GitHub-hosted
+  `lint`, `build`, `test`, `full`, `ui-test` and `quality` runs. Central restores the cache to
+  `$RUNNER_TEMP/streamscape-ci-flutter-sdk/<version>` and passes that directory to the repository's `.ci` as
+  `CI_FLUTTER_SDK_DIR`; the `.ci` provisions the pinned SDK there (a clone of the tag) when `bin/flutter` is not in
+  it, and uses it. Only a successful non-lint run of the target branch saves, only on an exact miss, and only a clean
+  checkout of the pinned tag (not above 2 GiB); the CI log records `flutter-sdk-cache` and `flutter-sdk-cache-save`.
+  The pub cache and build output are not cached (measured 7 Dec 2026, Flutter 3.47.3, macOS arm64: SDK 894 MiB on
+  disk, 349 MiB compressed; the directus-front pub cache 424 MiB, specific to its lockfile and growing with every
+  Flutter project). The entry is not pruned (a version another repository still pins must stay); GitHub evicts
+  unused versions by least recent use.
 - **Warm-up after a merge.** `gradle-develop-warmup.yml` checks, every 15 minutes, the
   develop head of each repository that has a develop Gradle cache (or the repository a
   manual dispatch names) and requests one hosted `build` of a new develop commit through
@@ -244,6 +257,7 @@ Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-a
 | Gradle build outputs (`...-outputs-<fingerprint>-<commit>`) | 1 per repository and target | 257 MB |
 | Swift compilation (`apple-compilation-v1-...`) | 1 per repository and target | 424 MB |
 | Apple binary artifacts (`apple-binary-artifacts-v1-...`, not pruned) | 1 per SwiftPM fingerprint and machine | 188 MB |
+| Flutter SDK (`flutter-sdk-v1-...`, not pruned) | 1 per version and OS | about 350 MB |
 | Tailscale (not pruned here) | 1 | 68 MB |
 | Pre-#1219 Gradle full caches | 0 (deleted) | 0 |
 | **Total** | | **about 4.7 GB of 10 GB** |

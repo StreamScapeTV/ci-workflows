@@ -553,6 +553,101 @@ class CacheTargetBranchTests(unittest.TestCase):
         self.assertIn('export CI_COMPILATION_CACHE_DIR="${COMPILATION_CACHE_DIR}"', execute["run"])
 
 
+class FlutterSdkCacheTests(unittest.TestCase):
+    """ci-workflows #1297 (owner, 7 Dec 2026): one shared cache of the pinned Flutter SDK, nothing else."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.steps = {s.get("name"): s for s in workflow["jobs"]["execute"]["steps"] if s.get("name")}
+
+    def identity(self, fvmrc: str | None, *, save_ref: str = "true") -> dict[str, str]:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "source").mkdir()
+            if fvmrc is not None:
+                (root / "source/.fvmrc").write_text(fvmrc, encoding="utf-8")
+            output = root / "out"
+            output.write_text("", encoding="utf-8")
+            subprocess.run(["bash", "-c", self.steps["Resolve Flutter SDK cache identity"]["run"]], cwd=root,
+                           check=True, capture_output=True,
+                           env={**os.environ, "SAVE_REF": save_ref, "RUNNER_TEMP": "/tmp/rt", "RUNNER_OS": "Linux",
+                                "RUNNER_ARCH": "X64", "GITHUB_OUTPUT": str(output)})
+            return _outputs(output)
+
+    def test_key_is_the_pinned_version_shared_by_every_repository(self) -> None:
+        values = self.identity('{"flutter": "3.47.3"}')
+        self.assertEqual(values["enabled"], "true")
+        self.assertEqual(values["cache_key"], "flutter-sdk-v1-Linux-X64-3.47.3")
+        self.assertEqual(values["sdk_dir"], "/tmp/rt/streamscape-ci-flutter-sdk/3.47.3")
+        self.assertEqual(values["save_ref"], "true")
+        self.assertEqual(self.identity('{"flutter": "3.47.3"}', save_ref="false")["save_ref"], "false")
+
+    def test_no_exact_pin_means_no_cache(self) -> None:
+        for fvmrc in (None, "{}", "not json", '{"flutter": "stable"}', '{"flutter": "3.47"}',
+                      '{"flutter": "3.47.3/../x"}', '{"flutter": 3}', '{"flutter": "3.47.3 x"}'):
+            with self.subTest(fvmrc=fvmrc):
+                self.assertEqual(self.identity(fvmrc), {"enabled": "false"})
+
+    def test_restore_and_save_use_one_path_and_one_key_and_cache_only_the_sdk(self) -> None:
+        identity = self.steps["Resolve Flutter SDK cache identity"]
+        self.assertIn("runner.environment == 'github-hosted'", identity["if"])
+        restore = self.steps["Restore Flutter SDK"]
+        save = self.steps["Save Flutter SDK"]
+        self.assertTrue(restore["uses"].startswith("actions/cache/restore@"))
+        self.assertTrue(save["uses"].startswith("actions/cache/save@"))
+        self.assertEqual(restore["with"], save["with"])
+        self.assertEqual(restore["with"]["path"], "${{ steps.flutter_sdk_cache.outputs.sdk_dir }}")
+        self.assertNotIn("restore-keys", restore["with"])
+        self.assertNotIn("pub", restore["with"]["path"])
+        self.assertNotIn("pub-cache", WORKFLOW.read_text(encoding="utf-8"))
+        guard = self.steps["Check Flutter SDK is safe to save"]
+        for needle in ("steps.flutter_sdk_cache.outputs.save_ref == 'true'",
+                       "steps.flutter_sdk_cache_restore.outputs.cache-hit != 'true'",
+                       "steps.execute_contract.outcome == 'success'", "inputs.operation != 'lint'",
+                       "inputs.lane != 'lint'"):
+            self.assertIn(needle, guard["if"])
+        self.assertIn("steps.flutter_sdk_cache_guard.outputs.save_allowed == 'true'", save["if"])
+        execute = self.steps["Execute fixed repository-owned entrypoint"]
+        self.assertEqual(execute["env"]["FLUTTER_SDK_DIR"], "${{ steps.flutter_sdk_cache.outputs.sdk_dir }}")
+        self.assertIn('export CI_FLUTTER_SDK_DIR="${FLUTTER_SDK_DIR}"', execute["run"])
+
+    def test_save_guard_accepts_only_a_clean_checkout_of_the_pinned_tag(self) -> None:
+        guard = self.steps["Check Flutter SDK is safe to save"]
+
+        def allowed(prepare) -> str:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                sdk = root / "sdk"
+                prepare(sdk)
+                output = root / "out"
+                output.write_text("", encoding="utf-8")
+                subprocess.run(["bash", "-c", guard["run"]], check=True, capture_output=True,
+                               env={**os.environ, "SDK_DIR": str(sdk), "SDK_VERSION": "3.47.3",
+                                    "CI_LOG": str(root / "ci.log"), "GITHUB_OUTPUT": str(output)})
+                return _outputs(output)["save_allowed"]
+
+        def checkout(sdk: Path, tag: str = "3.47.3") -> None:
+            (sdk / "bin").mkdir(parents=True)
+            flutter = sdk / "bin/flutter"
+            flutter.write_text("#!/bin/sh\n", encoding="utf-8")
+            flutter.chmod(0o755)
+            git = ["git", "-C", str(sdk)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], check=True)
+            subprocess.run([*git, "tag", tag], check=True)
+
+        def tampered(sdk: Path) -> None:
+            checkout(sdk)
+            (sdk / "bin/flutter").write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
+
+        self.assertEqual(allowed(checkout), "true")
+        self.assertEqual(allowed(lambda sdk: checkout(sdk, "3.47.2")), "false")
+        self.assertEqual(allowed(tampered), "false")
+        self.assertEqual(allowed(lambda sdk: None), "false")  # .ci did not provision the SDK at the cache path
+
+
 class WarmupWorkflowTests(unittest.TestCase):
     def test_warmup_requests_one_build_of_develop_through_ci_gradle(self) -> None:
         workflow = yaml.safe_load(WARMUP.read_text(encoding="utf-8"))

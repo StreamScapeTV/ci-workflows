@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import fcntl
 import hashlib
 import json
 import os
@@ -20,7 +19,6 @@ import tempfile
 from datetime import datetime, timezone
 from typing import BinaryIO, Callable, NoReturn
 
-LOCK_PATH = Path('/tmp/streamscapetv-central-apple-physical-device-v1.lock')
 ENTRYPOINT = Path('.ci/device-test.sh')
 CONTEXT_NAME = 'central-apple-physical-device-context.json'
 SECRET_NAME = 'central-apple-physical-device-secrets.txt'
@@ -887,27 +885,6 @@ def run_entrypoint(entrypoint: Path, source_root: Path, context_path: Path, iden
     return min(255, 128 + (-returncode))
 
 
-def acquire_fence() -> int:
-    if LOCK_PATH.is_symlink():
-        fail('Apple physical-device fence path is invalid')
-    flags = os.O_RDWR | os.O_CREAT
-    if hasattr(os, 'O_CLOEXEC'):
-        flags |= os.O_CLOEXEC
-    if hasattr(os, 'O_NOFOLLOW'):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(LOCK_PATH, flags, 0o600)
-    os.fchmod(fd, 0o600)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        fail('Apple physical-device fence is not a regular file')
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError as exc:
-        os.close(fd)
-        raise DeviceError('Apple physical-device fence is already held by another execution') from exc
-    return fd
-
-
 def _signal_interrupt(signum: int, _frame: object) -> NoReturn:
     raise DeviceError(f'Apple physical-device execution interrupted by signal {signum}')
 
@@ -916,7 +893,6 @@ def execute() -> int:
     context_path, secret_path, _expires_at = validate_environment()
     source_root = Path.cwd()
     entrypoint = validate_entrypoint(source_root)
-    fence_fd = acquire_fence()
     original_handlers = {signal.SIGTERM: signal.getsignal(signal.SIGTERM), signal.SIGINT: signal.getsignal(signal.SIGINT)}
     for signum in original_handlers:
         signal.signal(signum, _signal_interrupt)
@@ -946,10 +922,6 @@ def execute() -> int:
     finally:
         for signum, handler in original_handlers.items():
             signal.signal(signum, handler)
-        try:
-            fcntl.flock(fence_fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fence_fd)
 
 
 def main(argv: list[str] | None = None) -> int:

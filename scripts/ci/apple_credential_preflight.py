@@ -7,7 +7,6 @@ This helper deliberately cannot sign or install a product app or modify Apple st
 from __future__ import annotations
 
 import base64
-import fcntl
 import binascii
 import json
 import os
@@ -231,15 +230,11 @@ class Preflight:
 
     def _create_keychain(self, password: str) -> None:
         search = signing._keychains(_call(["security","list-keychains","-d","user"]), "keychains")
-        try:
-            defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
-        except RuntimeError:
-            # A runner user without a default keychain is supported: remember "none".
-            defaults = []
-        if len(defaults) > 1:
+        defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
+        if len(defaults) != 1:
             raise RuntimeError("keychain context invalid")
         # Persist safe private cleanup state BEFORE touching the user keychain.
-        state = json.dumps({"search":search,"default":defaults[0] if defaults else ""},separators=(",", ":")).encode()
+        state = json.dumps({"search":search,"default":defaults[0]},separators=(",", ":")).encode()
         _write_secret(self.state, state, limit=16 * 1024)
         _call(["security","create-keychain","-p",password,str(self.keychain)])
         _call(["security","unlock-keychain","-p",password,str(self.keychain)])
@@ -434,14 +429,14 @@ class Preflight:
                 default=state["default"]
                 if (set(state)!={"search","default"} or not isinstance(search,list)
                     or any(not isinstance(v,str) or not v.startswith("/") or any(c in v for c in "\x00\r\n") for v in search)
-                    or not isinstance(default,str) or (default and not default.startswith("/")) or any(c in default for c in "\x00\r\n")):
+                    or not isinstance(default,str) or not default.startswith("/") or any(c in default for c in "\x00\r\n")):
                     raise ValueError
             except (OSError,ValueError,RuntimeError,KeyError,TypeError):
                 errors.append("context")
             else:
                 for command in (
                     *([["security","list-keychains","-d","user","-s",*search]] if search else []),
-                    *([["security","default-keychain","-d","user","-s",default]] if default else []),
+                    ["security","default-keychain","-d","user","-s",default],
                 ):
                     try:
                         _call(command)
@@ -546,21 +541,16 @@ def main(argv: list[str]|None=None) -> int:
     try:
         os.umask(0o077)
         root = _distribution_admission() if arguments[0].startswith("distribution-") else _admission()
-        fence=signing.acquire_fence()
-        try:
-            if arguments == ["distribution-setup"]:
-                return distribution_setup(root)
-            if arguments == ["distribution-cleanup"]:
-                return distribution_cleanup(root)
-            preflight=Preflight(root)
-            if arguments==["cleanup"]:
-                preflight.cleanup()
-                print("PREFLIGHT_CLEANUP=PASS")
-                return 0
-            return preflight.run()
-        finally:
-            fcntl.flock(fence,fcntl.LOCK_UN)
-            os.close(fence)
+        if arguments == ["distribution-setup"]:
+            return distribution_setup(root)
+        if arguments == ["distribution-cleanup"]:
+            return distribution_cleanup(root)
+        preflight=Preflight(root)
+        if arguments==["cleanup"]:
+            preflight.cleanup()
+            print("PREFLIGHT_CLEANUP=PASS")
+            return 0
+        return preflight.run()
     except (RuntimeError,OSError,ValueError,signing.DeviceError) as exc:
         print("PREFLIGHT_CLEANUP_OR_ADMISSION=FAIL")
         # Messages of these errors are fixed check names, never credential values.
