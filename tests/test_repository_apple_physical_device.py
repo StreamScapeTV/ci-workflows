@@ -3,7 +3,6 @@ from __future__ import annotations
 from contextlib import redirect_stdout
 import base64
 from datetime import datetime, timedelta, timezone
-import fcntl
 import hashlib
 import importlib.util
 import io
@@ -311,7 +310,7 @@ class RepositoryApplePhysicalDeviceTests(unittest.TestCase):
         self.assertIn("not currently active", result.stderr)
         self.assertIsNone(marker)
 
-    def test_fence_contention_fails_before_discovery_or_product(self) -> None:
+    def test_success_runs_the_entrypoint_without_a_host_lock(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             runner_temp = root / "runner-temp"
@@ -320,43 +319,14 @@ class RepositoryApplePhysicalDeviceTests(unittest.TestCase):
             repo = self.make_repo(root, marker)
             bin_dir = self.make_xcrun(root, [self.eligible()])
             env = self.env(root, repo, marker, bin_dir)
-            lock = root / "device.lock"
-            fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                with patch.dict(os.environ, env, clear=True), patch.object(device, "LOCK_PATH", lock), patch.object(Path, "cwd", return_value=repo):
-                    with self.assertRaisesRegex(device.DeviceError, "fence is already held"):
-                        device.execute()
-                self.assertFalse(marker.exists())
-            finally:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                os.close(fd)
-
-    def test_success_releases_host_global_fence(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            runner_temp = root / "runner-temp"
-            runner_temp.mkdir()
-            marker = root / "marker"
-            repo = self.make_repo(root, marker)
-            bin_dir = self.make_xcrun(root, [self.eligible()])
-            env = self.env(root, repo, marker, bin_dir)
-            lock = root / "device.lock"
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(device, "LOCK_PATH", lock),
                 patch.object(Path, "cwd", return_value=repo),
                 patch.object(device, "setup_signing", return_value=()),
                 patch.object(device, "cleanup_signing"),
             ):
                 self.assertEqual(device.execute(), 0)
-            fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
-
+            self.assertTrue(marker.exists())
 
     def signing_env(self, runner_temp: Path) -> dict[str, str]:
         return {
