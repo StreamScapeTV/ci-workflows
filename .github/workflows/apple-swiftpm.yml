@@ -280,17 +280,21 @@ jobs:
           fi
           printf 'normalized=%s\n' "${normalized}" >> "${GITHUB_OUTPUT}"
 
-      # Before 20 Nov an Agent State project setting could relax this; with no Agent State grant the workflow keeps
-      # its strict default: every Swift binary read authenticates to the private registry (reached over Tailscale with
-      # the registry read token), AS#1225, owner decision 157.
+      # Registry read policy of the consumer side (artifact control and fresh consumers). Central's reviewed
+      # allow-list in swiftpm_binary.py decides it per repository; callers cannot select it.
+      # Publication always reads its own bytes back authenticated (feature-specs/release.md).
       - name: Resolve private package read policy
         id: read_policy
         shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
         run: |
           source "${CI_STEP_LOG_SH}" apple-swiftpm "Resolve private package read policy"
           set -Eeuo pipefail
-          printf 'mode=authenticated\n' >>"${GITHUB_OUTPUT}"
-          printf 'registry_read_policy=authenticated source=strict-default\n' >>"${CI_LOG}"
+          mode="$(python3 central-ci/scripts/ci/swiftpm_binary.py resolve-read-policy --repository "${SOURCE_REPOSITORY}")"
+          printf 'mode=%s\n' "${mode}" >>"${GITHUB_OUTPUT}"
+          printf 'registry_read_policy=%s\n' "${mode}" >>"${CI_LOG}"
+
       - name: Validate fixed private package publication credentials
         shell: bash
         env:
@@ -307,7 +311,6 @@ jobs:
           done
 
       - name: Validate authenticated package read credential
-        if: ${{ steps.read_policy.outputs.mode == 'authenticated' }}
         shell: bash
         env:
           CI_PACKAGE_READ_TOKEN: ${{ secrets.PACKAGE_READ_TOKEN }}
@@ -331,8 +334,8 @@ jobs:
         env:
           CI_SWIFTPM_BINARY_PACKAGE_USERNAME: ${{ secrets.PACKAGE_PUBLISH_USERNAME }}
           CI_SWIFTPM_BINARY_PACKAGE_TOKEN: ${{ secrets.PACKAGE_PUBLISH_TOKEN }}
-          CI_SWIFTPM_BINARY_PACKAGE_READ_TOKEN: ${{ steps.read_policy.outputs.mode == 'authenticated' && secrets.PACKAGE_READ_TOKEN || '' }}
-          CI_SWIFTPM_BINARY_READ_POLICY: ${{ steps.read_policy.outputs.mode }}
+          CI_SWIFTPM_BINARY_PACKAGE_READ_TOKEN: ${{ secrets.PACKAGE_READ_TOKEN }}
+          CI_SWIFTPM_BINARY_READ_POLICY: authenticated
           NORMALIZED_PLAN: ${{ steps.plan.outputs.normalized }}
           SOURCE_SHA: ${{ steps.source_identity.outputs.source_sha }}
           PACKAGE_URL: ${{ steps.request.outputs.package_url }}

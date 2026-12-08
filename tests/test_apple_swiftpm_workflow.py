@@ -11,6 +11,8 @@ import unittest
 
 import yaml
 
+from scripts.ci import swiftpm_binary
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/apple-swiftpm.yml"
 DISPATCH = ROOT / ".github/workflows/central-ci-dispatch.yml"
@@ -58,73 +60,48 @@ class AppleSwiftPMWorkflowTests(unittest.TestCase):
             if step.get("name") == "Validate private GitHub and artifact read policy"
         )
 
-    def _read_policy_script(self) -> str:
+    def _publish_step(self, name: str) -> dict:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-        return next(
-            step["run"]
-            for step in workflow["jobs"]["publish"]["steps"]
-            if step.get("name") == "Resolve trusted private package read policy"
-        )
+        return next(step for step in workflow["jobs"]["publish"]["steps"] if step.get("name") == name)
 
-    def _run_read_policy_step(
-        self, project_response: object
-    ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], str]:
+    def _resolve_read_policy(self, repository: str) -> str:
+        step = self._publish_step("Resolve private package read policy")
+        self.assertEqual(step["env"], {"SOURCE_REPOSITORY": "${{ inputs.repository }}"})
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            fake_bin = root / "bin"
-            fake_bin.mkdir()
-            curl = fake_bin / "curl"
-            curl.write_text(
-                "#!/usr/bin/env python3\n"
-                "import json\n"
-                "import os\n"
-                "import sys\n"
-                "url = sys.argv[-1] if len(sys.argv) > 1 else ''\n"
-                "if url.endswith('/rpc/claim_ci_run'):\n"
-                "    print(json.dumps({\"ok\": True, \"run\": {\"project_key\": \"fixture-project\", \"repository\": \"StreamScapeTV/example-swift\", \"ref\": \"2.1.7\", \"is_tag\": True, \"workflow_key\": \"release.apple\", \"test_profile\": \"swiftpm-package\"}}))\n"
-                "    raise SystemExit(0)\n"
-                "if url.endswith('/rpc/get_project_state'):\n"
-                "    print(os.environ['PROJECT_STATE_RESPONSE'])\n"
-                "    raise SystemExit(0)\n"
-                "raise SystemExit(97)\n",
-                encoding="utf-8",
-            )
-            curl.chmod(0o755)
-            work = root / "work"
-            work.mkdir()
-            (work / "central-ci").symlink_to(ROOT, target_is_directory=True)
-            github_output = root / "github-output.txt"
-            ci_log = root / "ci.log"
-            ci_log.write_text("", encoding="utf-8")
-            result = subprocess.run(
-                ["bash", "-c", self._read_policy_script()],
-                cwd=work,
+            (root / "central-ci").symlink_to(ROOT, target_is_directory=True)
+            step_log = root / "step-log.sh"
+            step_log.write_text("", encoding="utf-8")
+            output = root / "github-output.txt"
+            subprocess.run(
+                ["bash", "-c", step["run"]],
+                cwd=root,
                 env={
                     **os.environ,
-                    "PATH": f"{fake_bin}:{os.environ['PATH']}",
-                    "PROJECT_STATE_RESPONSE": json.dumps(project_response),
-                    "AGENT_STATE_SUPABASE_URL": "https://agent-state.invalid",
-                    "AGENT_STATE_SUPABASE_SECRET_KEY": "fixture-secret",
-                    "LIFECYCLE_CI_RUN_ID": "11111111-1111-4111-8111-111111111111",
-                    "TRUSTED_CAPABILITY_CI_RUN_ID": "",
-                    "SOURCE_REPOSITORY": "StreamScapeTV/example-swift",
-                    "SOURCE_REF": "2.1.7",
-                    "SOURCE_IS_TAG": "true",
-                    "RUNNER_TEMP": str(root),
-                    "GITHUB_OUTPUT": str(github_output),
-                    "CI_LOG": str(ci_log),
+                    "SOURCE_REPOSITORY": repository,
+                    "CI_STEP_LOG_SH": str(step_log),
+                    "GITHUB_OUTPUT": str(output),
+                    "CI_LOG": str(root / "ci.log"),
                 },
-                text=True,
-                capture_output=True,
-                check=False,
+                check=True,
             )
-            outputs: dict[str, str] = {}
-            if github_output.exists():
-                for line in github_output.read_text(encoding="utf-8").splitlines():
-                    key, separator, value = line.partition("=")
-                    if separator:
-                        outputs[key] = value
-            return result, outputs, ci_log.read_text(encoding="utf-8", errors="replace")
+            return output.read_text(encoding="utf-8")
+
+    def test_read_policy_step_emits_the_central_allow_list_decision(self) -> None:
+        self.assertEqual(self._resolve_read_policy("StreamScapeTV/example-swift"), "mode=authenticated\n")
+        for name in swiftpm_binary.CREDENTIAL_FREE_READ_REPOSITORIES:
+            self.assertEqual(self._resolve_read_policy(f"StreamScapeTV/{name}"), "mode=credential-free\n")
+
+    def test_publication_readback_stays_authenticated_and_consumers_follow_the_policy(self) -> None:
+        env = self._publish_step("Publish and read back immutable binary cohort")["env"]
+        self.assertEqual(env["CI_SWIFTPM_BINARY_READ_POLICY"], "authenticated")
+        self.assertEqual(env["CI_SWIFTPM_BINARY_PACKAGE_READ_TOKEN"], "${{ secrets.PACKAGE_READ_TOKEN }}")
+        self.assertNotIn("if", self._publish_step("Validate authenticated package read credential"))
+        for name in ("Validate private GitHub and artifact read policy", "Run two fresh ordinary SwiftPM/Xcode consumers"):
+            env = self._publish_step(name)["env"]
+            self.assertEqual(env["REGISTRY_READ_POLICY"], "${{ steps.read_policy.outputs.mode }}")
+            for key in ("CI_PACKAGE_USERNAME", "CI_PACKAGE_READ_TOKEN"):
+                self.assertIn("steps.read_policy.outputs.mode == 'authenticated' &&", env[key])
 
     def _run_private_controls(
         self, anonymous_mode: str, read_policy: str = "authenticated"

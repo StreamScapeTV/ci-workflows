@@ -29,14 +29,9 @@ SAFE_FILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,255}")
 FIXED_WRAPPER = Path("scripts/ci/run-swiftpm-binary.sh")
 REGISTRY_HOST = "git.faruqi.dev"
 REGISTRY_PREFIX = ("api", "packages", "mimranfaruqi", "generic")
-KNOWN_REPOSITORY_CAPABILITIES = {
-    "private_network",
-    "github_git",
-    "registry_netrc",
-    "gradle_maven",
-    "registry_oci_publish",
-    "apple_physical_device",
-}
+# Reviewed allow-list of StreamScapeTV repository names (exact, case-sensitive) whose owner-approved policy is
+# credential-free private registry reads. Every other repository reads authenticated; no caller can select this.
+CREDENTIAL_FREE_READ_REPOSITORIES = frozenset({"streamscape-media"})
 READ_POLICIES = {"authenticated", "credential-free"}
 
 
@@ -358,38 +353,15 @@ def basic_auth(username: str, token: str) -> str:
     return "Basic " + base64.b64encode(f"{username}:{token}".encode()).decode()
 
 
-def repository_registry_read_policy(project_state: object, repository: str) -> str:
-    if not isinstance(project_state, dict):
-        fail("Agent State project configuration must be one object")
-    grant = project_state.get("repository_ci")
-    if not isinstance(grant, dict):
-        fail("trusted repository CI capability grant is required for Swift binary read policy")
-    version = grant.get("schemaVersion")
-    expected_fields = {"schemaVersion", "repository", "capabilities"}
-    if version in {2, 3}:
-        expected_fields.add("hostPolicy")
-    if set(grant) != expected_fields or version not in {1, 2, 3}:
-        fail("trusted repository CI capability grant version is invalid")
-    if version in {2, 3} and not isinstance(grant.get("hostPolicy"), dict):
-        fail("trusted repository CI host policy is invalid")
-    if grant.get("repository") != repository:
-        fail("trusted repository CI capability grant is bound to a different repository")
-    capabilities = grant.get("capabilities")
-    if not isinstance(capabilities, list) or len(capabilities) != len(set(capabilities)):
-        fail("trusted repository CI capability grant must be one unique list")
-    if any(not isinstance(value, str) or value not in KNOWN_REPOSITORY_CAPABILITIES for value in capabilities):
-        fail("trusted repository CI capability grant contains an unknown capability")
-    return "authenticated" if "registry_netrc" in capabilities else "credential-free"
+def repository_registry_read_policy(repository: str) -> str:
+    if not REPOSITORY_RE.fullmatch(repository):
+        fail("Swift binary read policy requires one StreamScapeTV repository")
+    name = repository.partition("/")[2]
+    return "credential-free" if name in CREDENTIAL_FREE_READ_REPOSITORIES else "authenticated"
 
 
 def command_resolve_read_policy(args: argparse.Namespace) -> None:
-    if not REPOSITORY_RE.fullmatch(args.repository):
-        fail("Swift binary read policy requires one StreamScapeTV repository")
-    policy = repository_registry_read_policy(read_json(Path(args.project_state)), args.repository)
-    write_json(
-        Path(args.output),
-        {"schemaVersion": 1, "registryReadPolicy": policy},
-    )
+    print(repository_registry_read_policy(args.repository))
 
 
 def read_remote_identity(
@@ -605,9 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan.set_defaults(func=command_validate_plan)
 
     policy = subparsers.add_parser("resolve-read-policy")
-    policy.add_argument("--project-state", required=True)
     policy.add_argument("--repository", required=True)
-    policy.add_argument("--output", required=True)
     policy.set_defaults(func=command_resolve_read_policy)
 
     publish = subparsers.add_parser("publish")
