@@ -681,5 +681,12 @@ The native runner controls execution parallelism. Existing bounds remain:
 The reviewed runner label `xcode-27` maps to the existing `macos-hosted` class.
 It is GitHub's arm64 Xcode 27 image, selected through the existing Agent State
 per-project macOS runner setting. It does not change other projects' defaults.
+The class only names the host; the job's `runs-on` is the admitted label itself
+(ci-workflows #1299).
 A multi-OS request carrying this macOS label still resolves its Linux leg to
 `ubuntu-latest`. No repository script or new workflow input selects a host.
+
+A hosted macOS job that ends `cancelled` with no runner and no steps was ended by
+GitHub, not by a workflow, ci-broker or the agent runner: its check-run annotation
+reads `The job was not acquired by Runner of type hosted even after multiple
+attempts`. It means GitHub assigned no runner of that label. Request it again.

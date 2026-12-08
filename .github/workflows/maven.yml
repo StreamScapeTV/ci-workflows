@@ -119,25 +119,23 @@ jobs:
           PARENT: ${{ inputs.parent }}
         run: |
           set -Eeuo pipefail
+          # runs-on is the admitted label itself, never one derived from the class (ci-workflows #1299).
           emit_host() {
-            local host_class="$1"
-            local runs_on
+            local host_class="$1" runner_label="$2"
             case "${host_class}" in
-              linux-hosted) runs_on='["ubuntu-latest"]' ;;
-              macos-hosted) runs_on='["macos-latest"]' ;;
-              macos-high-capacity) runs_on='["macos-latest-xl"]' ;;
+              linux-hosted|macos-hosted|macos-high-capacity) ;;
               *) echo "Maven publication resolved an unsupported host class" >&2; exit 2 ;;
             esac
             {
               printf 'host_class=%s\n' "${host_class}"
-              printf 'runs_on=%s\n' "${runs_on}"
+              printf 'runs_on=["%s"]\n' "${runner_label}"
             } >> "${GITHUB_OUTPUT}"
           }
 
           case "${PARENT}" in
             "")
               # No caller reaches this: library-package-release.yml is the only caller of maven.yml (parent library-package).
-              emit_host linux-hosted
+              emit_host linux-hosted ubuntu-latest
               ;;
             library-package)
               test -n "${SOURCE_REPOSITORY}" && test -n "${SOURCE_REF}" && test "${SOURCE_IS_TAG}" = true || {
@@ -147,7 +145,7 @@ jobs:
               resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
                 --repository "${SOURCE_REPOSITORY}" --host-os macos --options "${REQUEST_OPTIONS}")"
               echo "${resolved}"
-              emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")"
+              emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")" "$(sed -n 's/^runner_label=//p' <<<"${resolved}")"
               ;;
             *)
               echo "Maven publication parent must be empty or library-package" >&2
