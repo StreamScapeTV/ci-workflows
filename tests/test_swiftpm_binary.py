@@ -198,76 +198,20 @@ class SwiftPMBinaryHelperTests(unittest.TestCase):
             self.assertIn("approved private Generic Package host", result.stderr)
 
 
-    def test_trusted_repository_policy_selects_credential_free_only_for_valid_grant_without_netrc(self) -> None:
-        repository = "StreamScapeTV/example-swift"
-        base = {
-            "schemaVersion": 3,
-            "repository": repository,
-            "capabilities": [],
-            "hostPolicy": {"operatingSystems": {}},
-        }
-        self.assertEqual(
-            swiftpm_binary.repository_registry_read_policy({"repository_ci": base}, repository),
-            "credential-free",
-        )
-        strict = {**base, "capabilities": ["registry_netrc"]}
-        self.assertEqual(
-            swiftpm_binary.repository_registry_read_policy({"repository_ci": strict}, repository),
-            "authenticated",
-        )
-        device = {**base, "capabilities": ["private_network", "apple_physical_device"]}
-        self.assertEqual(
-            swiftpm_binary.repository_registry_read_policy({"repository_ci": device}, repository),
-            "credential-free",
-        )
-        self.assertEqual(
-            swiftpm_binary.repository_registry_read_policy(
-                {"repository_ci": {**device, "capabilities": device["capabilities"] + ["registry_netrc"]}},
-                repository,
-            ),
-            "authenticated",
-        )
-        for invalid in (
-            {},
-            {"repository_ci": {**base, "repository": "StreamScapeTV/other"}},
-            {"repository_ci": {**base, "capabilities": ["not-a-capability"]}},
-            {"repository_ci": {**base, "capabilities": ["registry_netrc", "registry_netrc"]}},
-            {"repository_ci": {**device, "capabilities": ["apple_physical_device", "apple_physical_device"]}},
-            {"repository_ci": {**device, "capabilities": ["apple_physical_device", "not-a-capability"]}},
-            {"repository_ci": {**base, "hostPolicy": "invalid"}},
-        ):
-            with self.subTest(invalid=invalid):
-                with self.assertRaises(swiftpm_binary.ContractError):
-                    swiftpm_binary.repository_registry_read_policy(invalid, repository)
+    def test_read_policy_is_credential_free_only_for_the_reviewed_allow_list(self) -> None:
+        self.assertEqual(swiftpm_binary.CREDENTIAL_FREE_READ_REPOSITORIES, {"streamscape-media"})
+        policy = swiftpm_binary.repository_registry_read_policy
+        self.assertEqual(policy(f"StreamScapeTV/{min(swiftpm_binary.CREDENTIAL_FREE_READ_REPOSITORIES)}"), "credential-free")
+        for repository in ("StreamScapeTV/example-swift", "StreamScapeTV/example-media"):
+            self.assertEqual(policy(repository), "authenticated")
+        for invalid in ("", "streamscape-media", "other-org/streamscape-media"):
+            with self.subTest(invalid=invalid), self.assertRaises(swiftpm_binary.ContractError):
+                policy(invalid)
 
     def test_resolve_read_policy_command_emits_only_bounded_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            state = root / "state.json"
-            output = root / "policy.json"
-            state.write_text(
-                json.dumps(
-                    {
-                        "repository_ci": {
-                            "schemaVersion": 1,
-                            "repository": "StreamScapeTV/example-swift",
-                            "capabilities": [],
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
-            result = self.run_helper(
-                "resolve-read-policy",
-                "--project-state", str(state),
-                "--repository", "StreamScapeTV/example-swift",
-                "--output", str(output),
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(
-                json.loads(output.read_text(encoding="utf-8")),
-                {"schemaVersion": 1, "registryReadPolicy": "credential-free"},
-            )
+        result = self.run_helper("resolve-read-policy", "--repository", "StreamScapeTV/example-swift")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "authenticated\n")
 
     def test_remote_read_sends_auth_only_for_authenticated_policy(self) -> None:
         artifact = b"exact-private-artifact"

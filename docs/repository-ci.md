@@ -276,13 +276,12 @@ artifact cache.
 Capability authorization is private Agent State policy. Repository source cannot enable a capability,
 choose a secret, select a private host, or provide an environment map.
 
-For Central-managed Swift binary publication, the exact trusted Agent State grant also determines
-registry read authentication without adding a caller-controlled switch. A valid bound grant containing
-`registry_netrc` keeps strict authenticated reads. A valid bound grant without `registry_netrc` permits
-credential-free reads only on the lane's required private network/TLS path and only when the exact
-artifact digest and size match. Missing, malformed, or unbound policy never enables that mode. Registry
-publication remains separately authenticated, and read-only consumers never receive publication
-credentials.
+For Central-managed Swift binary publication, a reviewed Central allow-list decides the consumer-side
+registry read policy per repository; callers cannot select it. A listed repository has an owner-approved
+credential-free read policy: the artifact control and the fresh consumers receive no registry credential, run
+on the lane's required private network/TLS path and pass only when the exact artifact digest and size match.
+Every other repository keeps strict authenticated reads. Publication and its own readback are always
+authenticated, and consumers never receive publication credentials.
 
 When an authentication capability is active, Central may materialize an ephemeral `HOME`, Git
 configuration, `.netrc`, or Gradle properties for the duration of the operation. These are
