@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -135,6 +138,34 @@ class RouteRunnerTests(unittest.TestCase):
                 with self.subTest(workflow=name, options=options), self.assertRaises(execution.RunnerLabelError) as caught:
                     pick(name, options)
                 self.assertIn("options.runner_label is required", str(caught.exception))
+
+
+class HostStepTests(unittest.TestCase):
+    """ci-workflows #1299: runs-on is the admitted label itself, run through the real `host` step of the workflow."""
+
+    def host_outputs(self, name: str, env: dict) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "central-ci").symlink_to(ROOT)
+            out = Path(tmp) / "out"
+            done = subprocess.run(["bash", "-c", resolve_step(name)["run"]], cwd=tmp, capture_output=True, text=True,
+                                  env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out), "PYTHONDONTWRITEBYTECODE": "1", **env})
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+    def test_the_admitted_label_is_the_runs_on_label(self):
+        cases = {
+            "repository.yml": [(label, host_os) for label, (host_os, _) in execution.LABEL_HOST.items()],
+            "maven.yml": [(label, "macos") for label, (host_os, _) in execution.LABEL_HOST.items() if host_os == "macos"],
+        }
+        for name, labels in cases.items():
+            for label, host_os in labels:
+                with self.subTest(workflow=name, label=label):
+                    values = self.host_outputs(name, {
+                        "REQUEST_OPTIONS": json.dumps({"runner_label": label}), "SOURCE_REPOSITORY": OTHER,
+                        "SOURCE_REF": "1.0.0", "SOURCE_IS_TAG": "true", "OPERATION": "full", "LEGACY_HOST_OS": host_os,
+                        "PARENT": "library-package"})
+                    self.assertEqual(json.loads(values["runs_on"]), [label])
+                    self.assertEqual(values["host_class"], execution.LABEL_HOST[label][1])
 
 
 if __name__ == "__main__":

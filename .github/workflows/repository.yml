@@ -186,26 +186,14 @@ jobs:
           LEGACY_HOST_OS: ${{ inputs.host_os }}
         run: |
           set -Eeuo pipefail
+          # The class says only the OS; runs-on is the admitted label itself, so a label that shares a class with another
+          # (xcode-27 and macos-latest are both macos-hosted) reaches the job (ci-workflows #1299).
           emit_host() {
-            local host_class="$1"
-            local host_os runs_on
+            local host_class="$1" runner_label="$2"
+            local host_os
             case "${host_class}" in
-              linux-hosted)
-                host_os=linux
-                runs_on='["ubuntu-latest"]'
-                ;;
-              linux-high-capacity)
-                host_os=linux
-                runs_on='["ubuntu-latest-xl"]'
-                ;;
-              macos-hosted)
-                host_os=macos
-                runs_on='["macos-latest"]'
-                ;;
-              macos-high-capacity)
-                host_os=macos
-                runs_on='["macos-latest-xl"]'
-                ;;
+              linux-hosted|linux-high-capacity) host_os=linux ;;
+              macos-hosted|macos-high-capacity) host_os=macos ;;
               *)
                 echo "repository CI resolved an unsupported host class" >&2
                 exit 2
@@ -214,7 +202,7 @@ jobs:
             {
               printf 'host_class=%s\n' "${host_class}"
               printf 'host_os=%s\n' "${host_os}"
-              printf 'runs_on=%s\n' "${runs_on}"
+              printf 'runs_on=["%s"]\n' "${runner_label}"
             } >> "${GITHUB_OUTPUT}"
           }
 
@@ -253,7 +241,7 @@ jobs:
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
             --repository "${SOURCE_REPOSITORY}" --host-os "${LEGACY_HOST_OS}" --options "${REQUEST_OPTIONS}")"
           echo "${resolved}"
-          emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")"
+          emit_host "$(sed -n 's/^host_class=//p' <<<"${resolved}")" "$(sed -n 's/^runner_label=//p' <<<"${resolved}")"
 
   execute:
     needs: resolve_host
