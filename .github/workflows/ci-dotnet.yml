@@ -1,8 +1,9 @@
 # Ecosystem workflow: .NET in a Linux container (ci-workflows #1302; docs/ci-conventions/dotnet.md). Dispatched directly by the
 # agent runner (or the ci-broker), which finds the run by the request id in run-name. No Agent State. Central installs no
 # language toolchain: the repository's own tracked .ci/<stage>.sh (build, test, full; lint when present) runs in the Central-fixed
-# toolchain image (scripts/ci/dotnet-container), one stage after the other in ONE job ('dotnet / stages'). There is no release
-# operation (a release is the Central image+Helm route) and no ui-test.
+# toolchain image (scripts/ci/dotnet-container), one stage after the other in ONE job ('dotnet / stages'). Operation release (#1302)
+# runs that whole ladder and then the Central image+Helm release stage (ci-oci-release-stage.yml, as ci-python.yml and ci-node.yml;
+# tag only, tag = root VERSION); there is no ui-test.
 name: Central CI dotnet
 
 run-name: CI dotnet ${{ inputs.request_id }}
@@ -27,7 +28,7 @@ run-name: CI dotnet ${{ inputs.request_id }}
         type: string
         required: true
       operation:
-        description: Top operation lint, build, test or full; every operation below it runs first as a stage (lint < build < test < full)
+        description: Top operation lint, build, test, full or release; every operation below it runs first as a stage (lint < build < test < full < release)
         type: string
         required: true
       target:
@@ -87,10 +88,10 @@ jobs:
           {
             printf 'stages=%s\n' "$(jq -c '.stages' <<<"${result}")"
             printf 'options=%s\n' "$(jq -c '.options' <<<"${result}")"
-            printf 'job_stages=%s\n' "$(jq -c '.stages' <<<"${result}")"
+            printf 'job_stages=%s\n' "$(jq -c 'map(select(. != "release"))' <<<"$(jq -c '.stages' <<<"${result}")")"
           } >> "${GITHUB_OUTPUT}"
 
-      # The runs-on label of the stage job (ci-workflows #1226): options.runner_label, which the agent
+      # The runs-on label of the stage and release jobs (ci-workflows #1226): options.runner_label, which the agent
       # runner reads from Agent State (get_ci_runner_label) and sends; an absent or unknown label fails the run. No workflow
       # calls Agent State.
       - name: Resolve runner label
@@ -116,7 +117,7 @@ jobs:
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation }}
+      top: ${{ inputs.operation == 'release' && 'full' || inputs.operation }}
       options: ${{ needs.plan.outputs.options }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
@@ -126,6 +127,31 @@ jobs:
       TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
       FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
       CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
+      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+  release:
+    needs: [plan, dotnet]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' }}
+    uses: ./.github/workflows/ci-oci-release-stage.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      stage: release
+      runner_label: ${{ needs.plan.outputs.runner_label }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+      FORGEJO_REGISTRY_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
       S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
