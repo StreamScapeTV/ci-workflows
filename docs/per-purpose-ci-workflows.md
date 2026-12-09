@@ -45,9 +45,9 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
    lines, child environment); `ci_cache.py`, `ci_registry_auth.py`, `ci_scrub_log.py`.
 2. **Reusable stage workflows**: `ci-gradle-stage.yml`, `ci-xcode-stage.yml`, `ci-node-stage.yml`,
    `ci-python-stage.yml`, `ci-dotnet-stage.yml` (`workflow_call`, explicit secrets only, never `secrets: inherit`); each holds ONE
-   job named `stages`. Release stages: `ci-oci-release-stage.yml` (Node, Python), `ci-xcode-release-stage.yml`
+   job named `stages`. Release stages: `ci-oci-release-stage.yml` (Node, Python, .NET), `ci-xcode-release-stage.yml`
    and `ci-gradle-release-stage.yml` (one job named `release` each).
-3. **Entry workflows**: `ci-node.yml`, `ci-python.yml`, `ci-dotnet.yml` (the repository's `.ci` scripts in the fixed container of `scripts/ci/dotnet-container`, run by `ci_run_container_job.py`; `docs/ci-conventions/dotnet.md`; no release stage) (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
+3. **Entry workflows**: `ci-node.yml`, `ci-python.yml`, `ci-dotnet.yml` (the repository's `.ci` scripts in the fixed container of `scripts/ci/dotnet-container`, run by `ci_run_container_job.py`; `docs/ci-conventions/dotnet.md`; operation `release` after `full`, tag only) (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
    `central-ci-dispatch.yml` instead, see Status): job `plan`
    (validate), then ONE job named after the ecosystem (`gradle`, `xcode`, `node`, `python`; GitHub shows `<ecosystem> / stages`) that runs every requested stage; every ecosystem adds a `release` job after it (operation `release` only). There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/full/ui-test/release.
    Concurrency: none at workflow level (ci-workflows #1231). The agent runner decides what runs per project and branch and cancels by request id, and no workflow cancels another request (the central-ci-dispatch.yml validation lane is per request); a GitHub concurrency group would keep only one pending run, so a second queued request on the same branch would cancel the first before any job starts. All ecosystems: all requested stages run in ONE job (`<ecosystem> / stages`): Gradle in one Gradle invocation (compilation, daemon and build cache shared), Xcode with `build-for-testing` once, `test-without-building` and SwiftLint alongside on one macOS runner, Node and Python with one install and then parallel processes (Node starts lint after the build when both are requested); each stage has its own Loki log stream and the job carries the stage states as static steps (`stage <op> requested`, `stage <op> passed|failed`, plus `skipped` for Xcode, Node and Python) that ci-broker reads. A failed lint is a warning and never fails a build/test request; it fails the request only when lint is the requested top operation.
@@ -251,7 +251,7 @@ No new secret is invented by these workflows; they use names that already exist 
 | `S3_ENDPOINT` / `S3_BUCKET` | artifact uploads, legacy uploads | GitHub Actions secrets, mapped explicitly; also scrubbed from logs. A repository variable of the same name is only a fallback. |
 | `SOURCE_APP_ID` / `SOURCE_APP_PRIVATE_KEY` | every workflow | Token is scoped to the one source repository. |
 | `TS_OAUTH_CLIENT_ID` / `TS_OAUTH_SECRET` | every workflow | Private network for the registry and S3 endpoint. |
-| `FORGEJO_REGISTRY_USERNAME` / `FORGEJO_REGISTRY_TOKEN` | node and python `release` operation only | Registry write; exists only in the publish step (`ci-oci-release-stage.yml`). Optional `DOCKERHUB_USERNAME` / `DOCKERHUB_READ_TOKEN` for authenticated base image pulls. |
+| `FORGEJO_REGISTRY_USERNAME` / `FORGEJO_REGISTRY_TOKEN` | node, python and dotnet `release` operation only | Registry write; exists only in the publish step (`ci-oci-release-stage.yml`). Optional `DOCKERHUB_USERNAME` / `DOCKERHUB_READ_TOKEN` for authenticated base image pulls. |
 | `FORGEJO_REGISTRY_USERNAME` / `CIW_MAVEN_PACKAGE_READ_TOKEN` | gradle, xcode, python, node | Private registry read access. |
 | `STREAMSCAPE_*`, `XTREAM_*` fixture secrets | xcode `test` job only | Already used by the legacy path. |
 | Project setting: ecosystem workflow | runner/OpenProject | The project names `gradle`, `xcode` or `python`; nothing is auto-detected. |
@@ -284,7 +284,7 @@ per stage (`lint / lint`) are still read by the broker.
 
 ## Release (images and charts)
 
-`ci-node.yml` and `ci-python.yml` accept operation `release` (lint, test, build, then release; lint never gates it). The release stage is the reusable
+`ci-node.yml` and `ci-python.yml` accept operation `release` (lint, test, build, then release; lint never gates it); `ci-dotnet.yml` accepts it too (lint, build, test, full, then release, from a tag only; `docs/ci-conventions/dotnet.md`). The release stage is the reusable
 `ci-oci-release-stage.yml` with the building block `actions/ci-release` (`scripts/ci/ci_release.py`). See `docs/ci-conventions/node.md` for the `.ci/release.json` declaration, the
 version authority (tag equal to the root `VERSION`, or `main`), the immutable publication and read-back.
 

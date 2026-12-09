@@ -30,12 +30,14 @@ MAX_OPTIONS_BYTES = 4096
 HIERARCHY = ("lint", "test", "build")
 OPERATIONS = {name: HIERARCHY[: index + 1] for index, name in enumerate(HIERARCHY)}
 # Ecosystems whose workflow also publishes (operation release runs lint, test, build, release).
-RELEASE_ECOSYSTEMS = ("node", "python", "xcode", "gradle")
+RELEASE_ECOSYSTEMS = ("node", "python", "xcode", "gradle", "dotnet")
 RELEASE_OPERATIONS = {**OPERATIONS, "release": (*HIERARCHY, "release")}
 # The .NET container workflow (ci-dotnet.yml, #1302) follows the runner hierarchy lint < build < test < full (#1234); it has no
-# release (a release is the Central image+Helm route) and no ui-test (that needs a host browser toolchain).
+# ui-test (that needs a host browser toolchain). Its operation release (#1302) runs that whole ladder as stages and then the Central
+# image+Helm release stage (ci-oci-release-stage.yml), from an immutable tag only (see validate).
 DOTNET_HIERARCHY = ("lint", "build", "test", "full")
 DOTNET_OPERATIONS = {name: DOTNET_HIERARCHY[: index + 1] for index, name in enumerate(DOTNET_HIERARCHY)}
+DOTNET_OPERATIONS["release"] = (*DOTNET_HIERARCHY, "release")
 # Native releases run the repository's .ci/release.sh (App Store Connect, Play internal draft, prepare only) from a tag.
 NATIVE_RELEASE_ECOSYSTEMS = ("xcode", "gradle")
 # Mobile release tag <marketing-version>_<build> (the Apple and Android app tag form, as before OP 7160). Gradle (Android)
@@ -106,6 +108,8 @@ def validate(*, contract: dict, ecosystem: str, request_id: str, repository: str
     operations_table = DOTNET_OPERATIONS if ecosystem == "dotnet" else RELEASE_OPERATIONS if ecosystem in RELEASE_ECOSYSTEMS else OPERATIONS
     if operation not in operations_table:
         _fail("operation must be one of: " + ", ".join(operations_table))
+    if operation == "release" and ecosystem == "dotnet" and is_tag != "true":
+        _fail("a dotnet release runs only from an immutable tag (is_tag true); the tag must equal the root VERSION")
     if len(options_raw.encode("utf-8")) > MAX_OPTIONS_BYTES:
         _fail("options exceed the reviewed bound")
     try:

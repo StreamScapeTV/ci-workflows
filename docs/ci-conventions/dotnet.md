@@ -11,16 +11,32 @@ Central installs **no language toolchain** for this workflow. It runs the reposi
 | `build` | `.ci/build.sh` | same |
 | `test` | `.ci/test.sh` | same |
 | `full` | `.ci/test-full.sh` | same |
+| `release` | none: publishes what `.ci/release.json` declares | fails with the missing file named |
 
 The ladder is the runner hierarchy `lint < build < test < full` (ci-workflows #1234): a request for `test` runs
 `lint`, `build` and `test` as stages, one after the other in ONE job (`dotnet / stages`). A failed `lint` is a warning
 (reported, never fails a `build`/`test`/`full` request); a failed `build`, `test` or `full` stops the later stages (reported
 `skipped`) and fails the request. There is no `ui-test` (the product's Playwright setup installs browser system packages as
-root) and no `release` (a release is the reviewed Central image+Helm route, `feature-specs/release.md`). A script must be a
+root). A script must be a
 tracked regular file with mode `100755`; anything else fails closed. The script is executed as `./.ci/<name>.sh` without arguments
 (`CI_HOST_OS=linux`) with the usual `CI_HOST_OS`, `CI_OPERATION`, `CI_INPUTS_JSON`, `CI_LOG_DIR`, `CI_ARTIFACT_DIR`, `CI_PROGRESS_FILE`, `CI_HOST_CLASS`
 (`docs/repository-ci.md`). Product scripts that already include the lower stages (a `test-full.sh` that calls `build.sh` and
 `test.sh`) simply repeat that work; the repository decides whether to slim the higher script.
+
+## Operation `release`
+
+`release` (ci-workflows #1302) runs the whole ladder `lint`, `build`, `test` and `full` in `dotnet / stages` (the top for the
+decision is `full`: a failed lint is only a warning; a missing `.ci/test-full.sh` fails the request, so a release is never
+published without the full gate) and then, only when that job succeeded, the same Central image+Helm release stage as
+`ci-node.yml` and `ci-python.yml` (`ci-oci-release-stage.yml`, `actions/ci-release`, `scripts/ci/ci_release.py`; job `release / release`).
+It is accepted **from an immutable tag only** (`is_tag true`; `plan` rejects a branch request) and the tag must equal the tracked
+root `VERSION` (plain SemVer, `feature-specs/release.md`). The repository declares what to publish in the tracked
+`.ci/release.json` (`schemaVersion` 1, one to four artifacts of exactly `image`, `chart`, `chart_path`, `dockerfile`, `context`;
+see `docs/ci-conventions/node.md`). The stage builds each image and chart without the registry write credential, then publishes
+`git.faruqi.dev/mimranfaruqi/<image>:<VERSION>` and `oci://git.faruqi.dev/mimranfaruqi/helm-charts/<chart>:<VERSION>`
+immutably (an existing version fails the run), reads the result back authenticated and writes `release-evidence.json`. The
+repository's own `.ci/release.sh`, if any, is not used by this route. The image build is a Docker build of the declared
+Dockerfile on the runner, not inside the fixed toolchain container.
 
 ## The fixed toolchain profile
 
@@ -54,8 +70,8 @@ DerivedData, SwiftPM and Maven are cached).
 
 ## Profile entry
 
-`runner_config.ci.remote = {"workflow": "ci-dotnet.yml", "operations": {"build": {"options": {}}, "test": {"options": {}}, "full": {"options": {}}}}`
-(lint only when the repository has `.ci/lint.sh`). Options are the reviewed semantic fields of
+`runner_config.ci.remote = {"workflow": "ci-dotnet.yml", "operations": {"build": {"options": {}}, "test": {"options": {}}, "full": {"options": {}}, "release": {"options": {}}}}`
+(lint only when the repository has `.ci/lint.sh`; `release` only for a repository with `.ci/release.json`). Options are the reviewed semantic fields of
 `contracts/repository-ci-v1.json` (`build_configuration`, `test_selectors`, `product_target`).
 
 ## Where the output goes
