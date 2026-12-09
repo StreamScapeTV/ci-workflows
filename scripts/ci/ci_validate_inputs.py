@@ -32,6 +32,10 @@ OPERATIONS = {name: HIERARCHY[: index + 1] for index, name in enumerate(HIERARCH
 # Ecosystems whose workflow also publishes (operation release runs lint, test, build, release).
 RELEASE_ECOSYSTEMS = ("node", "python", "xcode", "gradle")
 RELEASE_OPERATIONS = {**OPERATIONS, "release": (*HIERARCHY, "release")}
+# The .NET container workflow (ci-dotnet.yml, #1302) follows the runner hierarchy lint < build < test < full (#1234); it has no
+# release (a release is the Central image+Helm route) and no ui-test (that needs a host browser toolchain).
+DOTNET_HIERARCHY = ("lint", "build", "test", "full")
+DOTNET_OPERATIONS = {name: DOTNET_HIERARCHY[: index + 1] for index, name in enumerate(DOTNET_HIERARCHY)}
 # Native releases run the repository's .ci/release.sh (App Store Connect, Play internal draft, prepare only) from a tag.
 NATIVE_RELEASE_ECOSYSTEMS = ("xcode", "gradle")
 # Mobile release tag <marketing-version>_<build> (the Apple and Android app tag form, as before OP 7160). Gradle (Android)
@@ -42,6 +46,7 @@ EXTRA_FIELDS = {
     "xcode": {"scheme": {"type": "string", "maxLength": 64, "pattern": r"[A-Za-z0-9._-]{1,64}"}},
     "gradle": {},
     "python": {},
+    "dotnet": {},
 }
 REPOSITORY = re.compile(ORGANIZATION + r"/[A-Za-z0-9_.-]{1,100}")
 REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{7,63}")
@@ -98,7 +103,7 @@ def validate(*, contract: dict, ecosystem: str, request_id: str, repository: str
         _fail("ref is outside the reviewed bound")
     if is_tag not in ("true", "false"):
         _fail("is_tag must be true or false")
-    operations_table = RELEASE_OPERATIONS if ecosystem in RELEASE_ECOSYSTEMS else OPERATIONS
+    operations_table = DOTNET_OPERATIONS if ecosystem == "dotnet" else RELEASE_OPERATIONS if ecosystem in RELEASE_ECOSYSTEMS else OPERATIONS
     if operation not in operations_table:
         _fail("operation must be one of: " + ", ".join(operations_table))
     if len(options_raw.encode("utf-8")) > MAX_OPTIONS_BYTES:

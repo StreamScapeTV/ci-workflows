@@ -1,0 +1,330 @@
+# All requested stages (lint, build, test, full) of a .NET repository in ONE job (ci-workflows #1302). Central installs no
+# language toolchain on the runner: scripts/ci/ci_run_container_job.py builds the fixed toolchain image (scripts/ci/dotnet-container,
+# pinned .NET SDK digest, Node/corepack, Helm, Python 3) and runs the repository's own tracked .ci/<stage>.sh in it, one stage after the
+# other, with the host Docker socket for Testcontainers. Each stage has its own Loki log stream; the job carries the stage states as
+# static step names the broker reads (stage <op> requested / passed / failed / skipped). A lint failure is a warning unless lint is
+# the requested top operation. Credentials are fixed for this purpose and passed explicitly (never inherited wholesale); none reaches
+# the container.
+name: Central CI dotnet stages
+
+"on":
+  workflow_call:
+    inputs:
+      request_id:
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+      is_tag:
+        type: string
+        required: true
+      stages:
+        description: JSON array of the requested stages (lint, build, test, full)
+        type: string
+        required: true
+      top:
+        description: Requested top operation; lint decides the request only when it is the top
+        type: string
+        required: true
+      options:
+        type: string
+        required: false
+        default: "{}"
+      runner_label:
+        description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
+        type: string
+        required: true
+    secrets:
+      SOURCE_APP_ID:
+        required: true
+      SOURCE_APP_PRIVATE_KEY:
+        required: true
+      TS_OAUTH_CLIENT_ID:
+        required: true
+      TS_OAUTH_SECRET:
+        required: true
+      FORGEJO_REGISTRY_USERNAME:
+        required: true
+      CIW_MAVEN_PACKAGE_READ_TOKEN:
+        required: true
+      S3_GITHUB_TRANSPORT_ACCESS_KEY:
+        required: true
+      S3_GITHUB_TRANSPORT_SECRET_KEY:
+        required: true
+      S3_ENDPOINT:
+        required: false
+      S3_BUCKET:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  stages:
+    name: stages
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 120
+    steps:
+      - name: stage lint requested
+        if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
+        shell: bash
+        run: echo "lint is part of this request"
+      - name: stage build requested
+        if: ${{ contains(fromJSON(inputs.stages), 'build') }}
+        shell: bash
+        run: echo "build is part of this request"
+      - name: stage test requested
+        if: ${{ contains(fromJSON(inputs.stages), 'test') }}
+        shell: bash
+        run: echo "test is part of this request"
+      - name: stage full requested
+        if: ${{ contains(fromJSON(inputs.stages), 'full') }}
+        shell: bash
+        run: echo "full is part of this request"
+
+      # As repository.yml: an ubuntu-latest-xl label must land on the self-hosted Linux high-capacity runner.
+      - name: Assert reviewed Linux high-capacity runner
+        if: ${{ inputs.runner_label == 'ubuntu-latest-xl' }}
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNER_OS: ${{ runner.os }}
+        run: |
+          set -Eeuo pipefail
+          test "${RUNNER_ENVIRONMENT}" = self-hosted || {
+            echo "linux-high-capacity must execute on a self-hosted runner" >&2
+            exit 1
+          }
+          test "${RUNNER_OS}" = Linux || {
+            echo "linux-high-capacity must execute on Linux" >&2
+            exit 1
+          }
+          echo "linux-high-capacity matched the reviewed ubuntu-latest-xl selector"
+
+      - name: Check out Central CI contract and helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts/ci
+            contracts
+
+      - name: Set up source, private network and registry authentication
+        id: setup
+        uses: ./central-ci/actions/ci-setup
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          app_id: ${{ secrets.SOURCE_APP_ID }}
+          private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          registry_netrc: "true"
+
+      - name: Prepare one log file per stage
+        shell: bash
+        env:
+          STAGES: ${{ inputs.stages }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "${RUNNER_TEMP}/ci-work"
+          for stage in $(jq -r '.[]' <<<"${STAGES}"); do
+            : > "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
+            chmod 600 "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
+          done
+
+      - name: Start live log stream to Loki (lint)
+        if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: lint
+          log_path: ${{ runner.temp }}/ci-work/stage-lint.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Start live log stream to Loki (build)
+        if: ${{ contains(fromJSON(inputs.stages), 'build') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: build
+          log_path: ${{ runner.temp }}/ci-work/stage-build.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Start live log stream to Loki (test)
+        if: ${{ contains(fromJSON(inputs.stages), 'test') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: test
+          log_path: ${{ runner.temp }}/ci-work/stage-test.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Start live log stream to Loki (full)
+        if: ${{ contains(fromJSON(inputs.stages), 'full') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: full
+          log_path: ${{ runner.temp }}/ci-work/stage-full.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Show the container runtime the stages use
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker version --format 'docker client {{.Client.Version}} server {{.Server.Version}}'
+          test -S /var/run/docker.sock
+
+      - name: Run the requested stages in the fixed .NET container
+        id: run
+        shell: bash
+        env:
+          CI_OPTIONS_JSON: ${{ inputs.options }}
+          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+          STAGES: ${{ inputs.stages }}
+          TOP: ${{ inputs.top }}
+          REPOSITORY: ${{ inputs.repository }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
+          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+        run: |
+          set -Eeuo pipefail
+          python3 central-ci/scripts/ci/ci_run_container_job.py \
+            --stages "${STAGES}" \
+            --top "${TOP}" \
+            --source source \
+            --contract central-ci/contracts/repository-ci-v1.json \
+            --work-dir "${RUNNER_TEMP}/ci-work" \
+            --log-dir "${RUNNER_TEMP}/ci-work" \
+            --s3-base "logs/${REPOSITORY##*/}/${REQUEST_ID}/" \
+            --home "${AUTH_HOME}" \
+            --git-config "${GIT_CONFIG_PATH}"
+
+      - name: Stop live log stream and flush the rest (lint)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: lint
+
+      - name: Stop live log stream and flush the rest (build)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'build') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: build
+
+      - name: Stop live log stream and flush the rest (test)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'test') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: test
+
+      - name: Stop live log stream and flush the rest (full)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'full') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: full
+
+      - name: stage lint passed
+        if: ${{ always() && steps.run.outputs.lint == 'passed' }}
+        shell: bash
+        run: echo "lint passed"
+      - name: stage lint failed
+        if: ${{ always() && steps.run.outputs.lint == 'failed' }}
+        shell: bash
+        run: echo "lint failed"
+      - name: stage lint skipped
+        if: ${{ always() && steps.run.outputs.lint == 'skipped' }}
+        shell: bash
+        run: echo "lint skipped"
+      - name: stage build passed
+        if: ${{ always() && steps.run.outputs.build == 'passed' }}
+        shell: bash
+        run: echo "build passed"
+      - name: stage build failed
+        if: ${{ always() && steps.run.outputs.build == 'failed' }}
+        shell: bash
+        run: echo "build failed"
+      - name: stage build skipped
+        if: ${{ always() && steps.run.outputs.build == 'skipped' }}
+        shell: bash
+        run: echo "build skipped"
+      - name: stage test passed
+        if: ${{ always() && steps.run.outputs.test == 'passed' }}
+        shell: bash
+        run: echo "test passed"
+      - name: stage test failed
+        if: ${{ always() && steps.run.outputs.test == 'failed' }}
+        shell: bash
+        run: echo "test failed"
+      - name: stage test skipped
+        if: ${{ always() && steps.run.outputs.test == 'skipped' }}
+        shell: bash
+        run: echo "test skipped"
+      - name: stage full passed
+        if: ${{ always() && steps.run.outputs.full == 'passed' }}
+        shell: bash
+        run: echo "full passed"
+      - name: stage full failed
+        if: ${{ always() && steps.run.outputs.full == 'failed' }}
+        shell: bash
+        run: echo "full failed"
+      - name: stage full skipped
+        if: ${{ always() && steps.run.outputs.full == 'skipped' }}
+        shell: bash
+        run: echo "full skipped"
+
+      - name: Decide the request result (build and test decide; lint only as the top operation)
+        if: ${{ always() && steps.run.outputs.request_ok != 'true' }}
+        shell: bash
+        run: |
+          echo "request failed: see the stage logs in Grafana (Loki)" >&2
+          exit 1
+
+      - name: Remove credentials, source and private logs
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" \
+            "${GITHUB_WORKSPACE}/source"
