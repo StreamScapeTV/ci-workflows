@@ -1,5 +1,5 @@
 # The production-backup rehearsal gate of a .NET release (ci-workflows; IncomeTax #329; docs/ci-conventions/dotnet.md). Called by
-# ci-dotnet.yml only for operation release, after the whole ladder (lint, build, test, full) passed and before the image+Helm
+# ci-dotnet.yml only for operation release, after the whole ladder (lint, build, test) passed and before the image+Helm
 # release stage, which needs this job to succeed. Opt-in per repository: when the tracked source has no
 # .ci/production-backup-rehearsal.sh the job reports `rehearsal skipped` and succeeds. When it has, scripts/ci/ci_run_dotnet_rehearsal.py
 # runs it in the same Central-fixed .NET container as the stages (host Docker socket for a throwaway PostgreSQL), with the read-only

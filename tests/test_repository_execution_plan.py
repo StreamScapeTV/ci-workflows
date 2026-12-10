@@ -49,7 +49,7 @@ class RepositoryExecutionPlanTests(unittest.TestCase):
                     self.assertEqual(json.loads(result.stdout)["operatingSystems"], [host])
 
     def test_missing_plan_preserves_one_legacy_host_only(self) -> None:
-        result = self.run_plan(operation="full", host_os="macos")
+        result = self.run_plan(operation="test", host_os="macos")
         self.assertEqual(result.returncode, 0, result.stderr)
         value = json.loads(result.stdout)
         self.assertEqual(value["source"], "legacy-host-os-compatibility")

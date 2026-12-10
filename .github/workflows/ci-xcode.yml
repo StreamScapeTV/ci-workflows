@@ -1,7 +1,7 @@
 # Entry workflow Xcode (ci-broker allow-list: ci-gradle, ci-xcode, ci-python, ci-node). The broker dispatches it
 # with the request of `agent-runner ci run` or of a tag; it hands the request to the restored pre-20 Nov 2026
 # workflows (restore point e50c11e, AS#1225) through central-ci-dispatch.yml, which routes it to repository-plan /
-# repository (lint, test, build, full, ui-test, a repository release), android.yml (iptv-android Play release),
+# repository (lint, test, build, ui-test, a repository release), android.yml (iptv-android Play release),
 # apple.yml (iptv-apple TestFlight release) or library-package-release.yml (streamscape-media Swift PM and Maven).
 # The runner finds the run by the request id in run-name.
 name: Central CI Xcode
@@ -28,7 +28,7 @@ run-name: CI xcode ${{ inputs.request_id }}
         type: string
         required: true
       operation:
-        description: Operation lint, test, build, full, ui-test, quality or release (release from a tag only); central-ci-dispatch.yml routes it to the restored workflow of the repository (AS#1225), which runs that operation's .ci script
+        description: Operation lint, test, build, ui-test, quality or release (release from a tag only); central-ci-dispatch.yml routes it to the restored workflow of the repository (AS#1225), which runs that operation's .ci script
         type: string
         required: true
       target:

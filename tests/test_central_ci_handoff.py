@@ -67,7 +67,7 @@ class RequestMappingTests(unittest.TestCase):
 
 
     def test_validation_operations_map_to_the_repository_route_with_the_ecosystem_host(self):
-        for operation in ("lint", "build", "test", "full", "ui-test", "quality"):
+        for operation in ("lint", "build", "test", "ui-test", "quality"):
             for ecosystem, host_os in (("gradle", "linux"), ("xcode", "macos")):
                 result = resolve(ecosystem=ecosystem, operation=operation)
                 self.assertEqual(result["workflow_key"], "validation.repository")
@@ -102,7 +102,7 @@ class RequestMappingTests(unittest.TestCase):
                     self.assertEqual(semantic, {"test_selectors": selectors})
 
     def test_unusable_test_selectors_fail_the_request_with_a_named_line(self):
-        # proves: ci-workflows #1298 (a typo or an unsupported argument never turns into a full run)
+        # proves: ci-workflows #1298 (a typo or an unsupported argument never turns into an unfiltered run)
         cases = (
             ({"test_selectors": []}, "test", "non-empty list"),
             ({"test_selectors": "Foo"}, "test", "non-empty list"),
@@ -113,7 +113,6 @@ class RequestMappingTests(unittest.TestCase):
             ({"test_selectors": [f"a.T{n}" for n in range(65)]}, "test", "at most 64"),
             ({"test_selectors": [f"{n}" + "x" * 239 for n in range(10)]}, "test", "more than 2048 bytes"),
             ({"test_selectors": ["a.B"]}, "build", "only to the test and ui-test"),
-            ({"test_selectors": ["a.B"]}, "full", "only to the test and ui-test"),
             ({"test_args": ["--tests", "a.B"]}, "test", "test_args is not supported"),
         )
         for options, operation, expected in cases:
@@ -278,7 +277,7 @@ class HandOffWiringTests(unittest.TestCase):
         step = next(s for s in repository["jobs"]["execute"]["steps"] if s.get("id") == "capabilities")
         script = step["run"]
         self.assertIn('enabled = {"private_network", "github_git", "registry_netrc", "gradle_maven"}', script)
-        self.assertIn('if stages & {"test", "full", "ui-test"} and parent != "library-package":', script)
+        self.assertIn('if stages & {"test", "ui-test"} and parent != "library-package":', script)
         for off in ("backup_s3_read", "protected_deployed_conformance", "apple_physical_device"):
             self.assertNotIn(f'enabled.add("{off}")', script)
 

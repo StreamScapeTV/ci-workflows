@@ -185,10 +185,10 @@ jobs:
 
           # Ordinary branch validation gets one lane per request (ci-workflows #1231): the agent runner
           # decides what runs per project and branch and cancels by request id; a workflow never cancels
-          # another request. A shared lane would cancel a running test when a full arrives, and GitHub
+          # another request. A shared lane would cancel a running test when a ui-test arrives, and GitHub
           # keeps only one pending job per group, so a third request would be cancelled before it starts.
           ordinary_profiles = {
-              "validation.repository": frozenset(("lint", "build", "test", "full", "ui-test", "quality")),
+              "validation.repository": frozenset(("lint", "build", "test", "ui-test", "quality")),
           }
           if is_tag == "false" and profile in ordinary_profiles.get(workflow, ()):
               if lane_pattern.fullmatch(request_id) is None:
@@ -341,8 +341,8 @@ jobs:
               raise SystemExit("validation.repository inputs must be one JSON object") from exc
           if not isinstance(inputs, dict):
               raise SystemExit("validation.repository inputs must be one JSON object")
-          if profile not in {"lint", "build", "test", "full", "ui-test", "device-test", "quality"}:
-              raise SystemExit("validation.repository supports only lint, build, test, full, ui-test, device-test, or quality")
+          if profile not in {"lint", "build", "test", "ui-test", "device-test", "quality"}:
+              raise SystemExit("validation.repository supports only lint, build, test, ui-test, device-test, or quality")
 
           provider_operation_id = inputs.pop("provider_operation_id", None)
           if provider_operation_id is not None:
@@ -380,7 +380,6 @@ jobs:
               "lint": {"product_target"},
               "build": {"product_target"},
               "test": {"product_target", "test_selectors"},
-              "full": {"product_target"},
               "ui-test": {"product_target", "ui_mode", "test_selectors"},
               "device-test": {"device_platform", "test_selectors"},
               "quality": set(),

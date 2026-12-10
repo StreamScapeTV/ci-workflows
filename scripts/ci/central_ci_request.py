@@ -9,7 +9,7 @@ ci-broker now dispatches the entry workflows ``ci-gradle`` and ``ci-xcode`` with
 same request the claim used to return, so the restored routing and its tag-version checks run
 unchanged.
 
-* ``lint``, ``test``, ``build``, ``full``, ``ui-test``, ``quality`` -> ``validation.repository`` with that
+* ``lint``, ``test``, ``build``, ``ui-test``, ``quality`` -> ``validation.repository`` with that
   profile and ``{host_os, semantic_inputs}``; ``host_os`` is ``linux`` for Gradle and ``macos``
   for Xcode, ``semantic_inputs`` carries the request options the repository scripts accepted
   before (``product_target``, ``test_selectors``, ``ui_mode``, ``device_platform``).
@@ -32,7 +32,7 @@ import sys
 
 ORGANIZATION = "StreamScapeTV"
 ECOSYSTEM_HOST_OS = {"gradle": "linux", "xcode": "macos"}
-VALIDATION_OPERATIONS = ("lint", "build", "test", "full", "ui-test", "quality")
+VALIDATION_OPERATIONS = ("lint", "build", "test", "ui-test", "quality")
 # Request options the pre-20 Nov repository scripts accepted (validation.repository semantic_inputs).
 SEMANTIC_OPTIONS = ("product_target", "test_selectors", "ui_mode", "device_platform")
 # Release route of each repository before 20 Nov (workflow_key, test_profile); others: release.repository.

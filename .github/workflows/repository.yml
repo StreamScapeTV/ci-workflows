@@ -26,7 +26,7 @@ name: Repository-owned CI
         required: false
         default: ""
       lane:
-        description: "Stage lane of a Linux validation request of repository-plan (ci-workflows #1234): lint (lint only, its own job in parallel), main (build < test < full / ui-test in one job) or all (every stage in order)"
+        description: "Stage lane of a Linux validation request of repository-plan (ci-workflows #1234): lint (lint only, its own job in parallel), main (build < test < ui-test in one job) or all (every stage in order)"
         type: string
         required: false
         default: all
@@ -358,7 +358,6 @@ jobs:
               ;;
             build) entrypoint=.ci/build.sh ;;
             test) entrypoint=.ci/test.sh ;;
-            full) entrypoint=.ci/test-full.sh ;;
             ui-test) entrypoint=.ci/test-ui.sh ;;
             device-test) entrypoint=.ci/device-test.sh ;;
             release)
@@ -496,8 +495,8 @@ jobs:
           )
 
           # Stage ladder (AS#1229, ci-workflows #1234): a hosted Gradle (Linux) validation request of repository-plan
-          # runs the stages below its operation first, in the agent runner's order (lint < build < test < full,
-          # ui-test), one fixed .ci entrypoint per stage. Build comes first and test, full and ui-test reuse its
+          # runs the stages below its operation first, in the agent runner's order (lint < build < test <
+          # ui-test), one fixed .ci entrypoint per stage. Build comes first and test and ui-test reuse its
           # output in the same job (owner, 1 Dec 2026: nothing is built twice and no output moves between stages
           # through the GitHub cache). repository-plan runs lint as its own job in parallel (lane lint) and the
           # rest in one job (lane main); lane all runs every stage in order. Lower stages get no semantic inputs:
@@ -506,7 +505,6 @@ jobs:
               "lint": [],
               "build": ["lint"],
               "test": ["lint", "build"],
-              "full": ["lint", "build", "test"],
               "ui-test": ["lint", "build", "test"],
           }
           lane = os.environ.get("LANE") or "all"
@@ -518,8 +516,7 @@ jobs:
               if lane == "lint":
                   ladder = ["lint"]
               elif lane == "main":
-                  # full runs every test and lint itself (.ci/test-full.sh): after build it needs no separate test stage
-                  main = {"lint": ["lint"], "build": ["build"], "test": ["build", "test"], "full": ["build", "full"],
+                  main = {"lint": ["lint"], "build": ["build"], "test": ["build", "test"],
                           "ui-test": ["build", "test", "ui-test"]}
                   ladder = main[operation]
           elif lane != "all":
@@ -730,7 +727,7 @@ jobs:
           if os.environ.get("LANE", "all") != "lint":  # the lint job (#1234) gets only what lint needs
               stages |= {operation}
           enabled = {"private_network", "github_git", "registry_netrc", "gradle_maven"}
-          if stages & {"test", "full", "ui-test"} and parent != "library-package":
+          if stages & {"test", "ui-test"} and parent != "library-package":
               enabled.add("integration_test_fixtures")
           if operation == "release" and host_os == "linux" and parent != "library-package":
               enabled.add("registry_oci_publish")
@@ -957,7 +954,7 @@ jobs:
         id: apple_compilation_cache
         if: >-
           ${{ needs.resolve_host.outputs.host_os == 'macos' && runner.environment == 'github-hosted'
-              && contains(fromJSON('["build","test","full","ui-test"]'), inputs.operation)
+              && contains(fromJSON('["build","test","ui-test"]'), inputs.operation)
               && steps.cache_target.outputs.target_branch != '' }}
         shell: bash
         env:
@@ -995,7 +992,7 @@ jobs:
       - name: Resolve bounded Gradle cache identity
         id: gradle_cache_identity
         if: >-
-          ${{ contains(fromJSON('["lint","build","test","full","ui-test","quality"]'), inputs.operation)
+          ${{ contains(fromJSON('["lint","build","test","ui-test","quality"]'), inputs.operation)
               && needs.resolve_host.outputs.host_os == 'linux'
               && steps.capabilities.outputs.gradle_maven == 'true' }}
         shell: bash
@@ -1228,7 +1225,7 @@ jobs:
       - name: Resolve Flutter SDK cache identity
         id: flutter_sdk_cache
         if: >-
-          ${{ contains(fromJSON('["lint","build","test","full","ui-test","quality"]'), inputs.operation)
+          ${{ contains(fromJSON('["lint","build","test","ui-test","quality"]'), inputs.operation)
               && runner.environment == 'github-hosted' }}
         shell: bash
         env:
