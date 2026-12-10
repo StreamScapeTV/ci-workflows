@@ -269,7 +269,8 @@ class PruneWorkflowTests(unittest.TestCase):
                                  f"{name}:{job}")
             for job_name, job in workflow["jobs"].items():
                 if job_name not in jobs:
-                    self.assertNotIn("actions", job.get("permissions") or {}, f"{name}:{job_name}")
+                    # the report job (#1301) reads its run's jobs; only the listed calls write
+                    self.assertNotEqual((job.get("permissions") or {}).get("actions"), "write", f"{name}:{job_name}")
         # every path that reaches repository.yml is listed above
         reaching = {"repository.yml"}
         changed = True

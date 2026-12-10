@@ -145,7 +145,8 @@ Only the last job of an entry workflow calls Agent State (below). Nothing calls 
 
 The last job of each entry workflow (`report`, `ci-report-end.yml`) runs always and sends the run's end to Agent
 State with `report_runner_ci_run`: passed, failed or cancelled, with the stage conclusions in ci-broker's shape. It
-uses the Agent State access of the quality upload and the run's `GITHUB_TOKEN` to read its own jobs once. ci-broker's
+uses the Agent State access of the quality upload and the run's `GITHUB_TOKEN` to read its own jobs once, and finds
+its project key in the list of open remote requests. ci-broker's
 report stays the fallback: the first end stored holds. The job never fails the run, and it reports nothing when a job
 never got a hosted runner, which ci-broker runs again on the same request.
 

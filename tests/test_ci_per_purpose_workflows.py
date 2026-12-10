@@ -663,7 +663,7 @@ class WorkflowShapeTests(unittest.TestCase):
                     self.assertFalse(declared[name].get("required"), path.name)
         for name in ONE_JOB:  # entry workflows map them to the stage jobs
             text = (ROOT / f".github/workflows/ci-{name}.yml").read_text()
-            self.assertEqual(text.count("S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}"), text.count("uses: ./.github/workflows/ci-"))
+            self.assertEqual(text.count("S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}"), text.count("uses: ./.github/workflows/ci-") - text.count("uses: ./.github/workflows/ci-report-end.yml"))
 
     def test_composite_actions_use_no_context_the_runner_rejects_in_a_manifest(self):
         # The runner fails to load an action manifest that names `vars` or `secrets` (run 44815453792, OP 7160).

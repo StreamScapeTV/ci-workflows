@@ -26,7 +26,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_state_rpc import rpc_request  # noqa: E402
 
 OPERATIONS = ("lint", "test", "build", "ui-test", "release", "quality")
-PROJECT_ALIASES = {"StreamScapeWeb": "streamscape-web"}  # repository name -> Agent State project key
 ATTEMPTS = 3
 DELAY_SECONDS = 5
 
@@ -88,25 +87,24 @@ def run_jobs(environ: Mapping[str, str], opener=urllib.request.urlopen) -> list[
         return json.loads(response.read().decode())["jobs"]
 
 
-def call(environ: Mapping[str, str], project: str, run: Mapping[str, object], opener, sleep) -> str:
-    """One ``report_runner_ci_run``; a transport or server error is tried again. Returns Agent State's code."""
+def rpc(environ: Mapping[str, str], function: str, params: Mapping[str, object], opener, sleep) -> dict:
+    """One Agent State call; a transport or server error is tried again."""
     request = rpc_request(environ["AGENT_STATE_SUPABASE_URL"], environ["AGENT_STATE_SUPABASE_SECRET_KEY"],
-                          "report_runner_ci_run", {"p_project_key": project, "p_run": dict(run)}, bearer=True)
+                          function, params, bearer=True)
     code = "transport"
     for attempt in range(ATTEMPTS):
         if attempt:
             sleep(DELAY_SECONDS)
         try:
             with opener(request, timeout=30) as response:
-                answer = json.loads(response.read().decode())
-            return "ok" if answer.get("ok") is True else str(answer.get("code", "unknown"))
+                return json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
             code = f"http_{exc.code}"
             if exc.code < 500:
                 break
         except (OSError, ValueError):
             code = "transport"
-    return code
+    return {"ok": False, "code": code}
 
 
 def report(environ: Mapping[str, str], opener=urllib.request.urlopen, sleep=time.sleep) -> str:
@@ -114,22 +112,36 @@ def report(environ: Mapping[str, str], opener=urllib.request.urlopen, sleep=time
     request_id = str(uuid.UUID(environ.get("REQUEST_ID", "")))
     if not environ.get("AGENT_STATE_SUPABASE_URL") or not environ.get("AGENT_STATE_SUPABASE_SECRET_KEY"):
         raise RuntimeError("Agent State access is missing")
-    repository = environ["REPOSITORY"].rsplit("/", 1)[-1]
-    project = PROJECT_ALIASES.get(repository, repository)
     jobs = run_jobs(environ, opener)
     cancelled = environ.get("RUN_CANCELLED") == "true"
     if not cancelled and never_acquired(jobs):
         return "a job never got a hosted runner: the end is left to ci-broker, which runs it again"
+    # The open remote requests hold the project key of this one (it is not always the repository's name).
+    answer = rpc(environ, "list_remote_runner_ci_runs", {"p_limit": 500}, opener, sleep)
+    if answer.get("ok") is not True:
+        raise RuntimeError(str(answer.get("code", "unknown")))
+    row = next((run for run in answer["runs"] if run.get("id") == request_id), None)
+    if row is None:
+        return "the request is not open: it has ended already"
+    project = row["project_key"]
     state = final_state(environ.get("RESULTS", "").split(), cancelled)
-    prefix = f"logs/{repository}/{request_id}/"
-    if state in ("passed", "failed"):  # Agent State takes these only from a run that started
-        if call(environ, project, {"id": request_id, "state": "running", "log_prefix": prefix},
-                opener, sleep) == "already_final":
-            return "the request has ended already"
+    if state == "failed" and row.get("cancel_requested_at"):
+        state = "cancelled"
+    prefix = row.get("log_prefix") or f"logs/{environ['REPOSITORY'].rsplit('/', 1)[-1]}/{request_id}/"
+
+    def send(patch: Mapping[str, object]) -> str:
+        reply = rpc(environ, "report_runner_ci_run",
+                    {"p_project_key": project, "p_run": {"id": request_id, **patch}}, opener, sleep)
+        return "ok" if reply.get("ok") is True else str(reply.get("code", "unknown"))
+
+    # Agent State takes passed and failed only from a run that started
+    if state in ("passed", "failed") and row.get("state") != "running":
+        code = send({"state": "running", "log_prefix": prefix})
+        if code != "ok":
+            raise RuntimeError(code)
     reached = stages(jobs, environ.get("OPERATION", ""), state)
-    code = call(environ, project, {"id": request_id, "state": state, "stage": None, "stages": reached,
-                                   "summary": f"{state} (reported by the workflow)", "log_prefix": prefix},
-                opener, sleep)
+    code = send({"state": state, "stage": None, "stages": reached,
+                 "summary": f"{state} (reported by the workflow)", "log_prefix": prefix})
     if code == "already_final":
         return "the request has ended already"
     if code != "ok":
