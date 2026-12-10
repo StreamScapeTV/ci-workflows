@@ -144,7 +144,7 @@ class StageLadderTests(unittest.TestCase):
     def test_ladder_is_single_stage_outside_hosted_gradle_repository_plan(self) -> None:
         for operation, parent, host_os in (
             ("build", "repository-plan", "macos"),
-            ("full", "library-package", "linux"),
+            ("test", "library-package", "linux"),
             ("build", "", "linux"),
         ):
             with self.subTest(operation=operation, parent=parent, host_os=host_os):
