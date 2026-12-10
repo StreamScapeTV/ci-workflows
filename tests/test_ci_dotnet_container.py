@@ -253,8 +253,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('install-deps chromium', text)
         run_lines = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
         self.assertFalse([l for l in run_lines if re.search(r"playwright\S*\s+install\s", l)])  # no browser binary baked into the image
-        self.assertEqual(len(re.findall(r"ARG (?:NODE|HELM)_SHA256=[0-9a-f]{64}", text)), 2)
-        self.assertEqual(text.count("sha256sum --check --strict"), 2)
+        self.assertEqual(len(re.findall(r"ARG (?:NODE|HELM|DOCKER_CLI)_SHA256=[0-9a-f]{64}", text)), 3)
+        self.assertEqual(text.count("sha256sum --check --strict"), 3)
+        # Docker CLI only (client for the mounted socket; ui-test and the rehearsal start test containers), never a daemon.
+        self.assertIn("docker/docker;", text)
+        self.assertNotIn("dockerd", text)
 
     def test_the_new_files_are_inventoried(self):
         inventory = yaml.safe_load((ROOT / "INVENTORY.yaml").read_text())
