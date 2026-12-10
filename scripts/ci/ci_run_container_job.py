@@ -5,7 +5,9 @@ Central installs nothing language-specific on the runner. It builds the fixed to
 ``scripts/ci/dotnet-container/Dockerfile`` (pinned .NET SDK digest, Node/corepack, Helm and Python 3, every download
 checksum-verified) and runs, per stage, the repository's tracked ``./.ci/<stage>.sh`` (no arguments; ``CI_HOST_OS=linux``) in it:
 
-* the ladder is lint < build < test < full (the runner hierarchy, #1234); the stages run one after the other;
+* the ladder is lint < build < test < full (the runner hierarchy, #1234); the stages run one after the other; ``ui-test``
+  (#1303) is its own operation outside the ladder (one stage, ``.ci/test-ui.sh``; it needs no earlier stage because the
+  browser suite starts its own API and web servers) and runs in the same fixed image;
 * a stage whose script is not tracked is ``skipped`` below the requested operation and fails the request when it is the
   requested operation itself (fail closed); a failed lint is a warning unless lint is the requested operation; after a
   failed build, test or full the later stages are not run (``skipped``, reason in the log);
@@ -37,7 +39,9 @@ import ci_stage  # noqa: E402
 import ci_validate_inputs  # noqa: E402
 
 LADDER = ci_validate_inputs.DOTNET_HIERARCHY
-SCRIPT = {"lint": ".ci/lint.sh", "build": ".ci/build.sh", "test": ".ci/test.sh", "full": ".ci/test-full.sh"}
+STAGES = (*LADDER, "ui-test")  # every stage this runner knows; ui-test is outside the ladder (#1303)
+SCRIPT = {"lint": ".ci/lint.sh", "build": ".ci/build.sh", "test": ".ci/test.sh", "full": ".ci/test-full.sh",
+          "ui-test": ".ci/test-ui.sh"}
 IMAGE = "central-ci-dotnet:fixed"
 IMAGE_ARCHIVE = "central-ci-dotnet-fixed.tar.zst"  # <cache-dir>/image/ (zstd of `docker save`, one file)
 PLATFORM = "linux/amd64"  # the one reviewed platform of the profile (the Dockerfile pins the amd64 Node and Helm builds)
@@ -175,9 +179,9 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     requested = json.loads(args.stages)
-    stages = [s for s in LADDER if s in requested]
-    if not stages or sorted(stages) != sorted(requested) or args.top not in LADDER:
-        raise SystemExit("stages must be a non-empty subset of lint, build, test, full")
+    stages = [s for s in STAGES if s in requested]
+    if not stages or sorted(stages) != sorted(requested) or args.top not in STAGES or ("ui-test" in stages and stages != ["ui-test"]):
+        raise SystemExit("stages must be a non-empty subset of lint, build, test, full, or exactly ui-test")
     contract = json.loads(Path(args.contract).read_text(encoding="utf-8"))
     options = json.loads(os.environ.get("CI_OPTIONS_JSON", "{}"))
     source = Path(args.source).resolve()
@@ -244,7 +248,7 @@ def main(argv=None) -> int:
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as handle:
-            for stage in LADDER:
+            for stage in STAGES:
                 handle.write(f"{stage}={results.get(stage, 'skipped')}\n")
             handle.write(f"request_ok={'true' if ok else 'false'}\n")
     return 0
