@@ -10,23 +10,21 @@ Central installs **no language toolchain** for this workflow. It runs the reposi
 | `lint` | `.ci/lint.sh` | skipped below the requested operation, fails when `lint` is the requested operation |
 | `build` | `.ci/build.sh` | same |
 | `test` | `.ci/test.sh` | same |
-| `full` | `.ci/test-full.sh` | same |
 | `ui-test` | `.ci/test-ui.sh` (outside the ladder, below) | fails with the missing file named |
 | `release` | none: publishes what `.ci/release.json` declares, after the optional `.ci/production-backup-rehearsal.sh` gate | fails with the missing file named |
 
-The ladder is the runner hierarchy `lint < build < test < full` (ci-workflows #1234): a request for `test` runs
+The ladder is the runner hierarchy `lint < build < test` (ci-workflows #1234; `test` is the whole suite and there is no `full`, #1304): a request for `test` runs
 `lint`, `build` and `test` as stages, one after the other in ONE job (`dotnet / stages`). A failed `lint` is a warning
-(reported, never fails a `build`/`test`/`full` request); a failed `build`, `test` or `full` stops the later stages (reported
+(reported, never fails a `build`/`test` request); a failed `build` or `test` stops the later stages (reported
 `skipped`) and fails the request. A script must be a
 tracked regular file with mode `100755`; anything else fails closed. The script is executed as `./.ci/<name>.sh` without arguments
 (`CI_HOST_OS=linux`) with the usual `CI_HOST_OS`, `CI_OPERATION`, `CI_INPUTS_JSON`, `CI_LOG_DIR`, `CI_ARTIFACT_DIR`, `CI_PROGRESS_FILE`, `CI_HOST_CLASS`
-(`docs/repository-ci.md`). Product scripts that already include the lower stages (a `test-full.sh` that calls `build.sh` and
-`test.sh`) repeat that work unless the repository avoids it (see "Product scripts and repeated work").
+(`docs/repository-ci.md`). Product scripts that already include the lower stages (a `test.sh` that calls `build.sh`) repeat that work unless the repository avoids it (see "Product scripts and repeated work").
 
 ## Operation `ui-test` (ci-workflows #1303)
 
 `ui-test` is its own operation outside the ladder, as in the other ecosystems: it runs **only** the tracked `.ci/test-ui.sh` as the one
-stage `ui-test` (never `lint`, `build`, `test` or `full` before it, and never as part of `release`; a request mixing it with ladder
+stage `ui-test` (never `lint`, `build` or `test` before it, and never as part of `release`; a request mixing it with ladder
 stages is refused). It needs no earlier stage because the product's browser suite starts its own API and web servers (a Playwright
 `webServer` that runs `dotnet run`/`next dev`). It runs in the same fixed container as the ladder (Node 22, corepack/pnpm, Docker
 socket for Testcontainers/PostgreSQL, runner uid, `no-new-privileges`), with the same NuGet and pnpm caches (no new cache entry) and
@@ -43,9 +41,9 @@ there (`--with-deps` stays for a local run as root or with sudo; the product cho
 
 ## Operation `release`
 
-`release` (ci-workflows #1302) never includes `ui-test`; it runs the whole ladder `lint`, `build`, `test` and `full` in `dotnet / stages` (the top for the
-decision is `full`: a failed lint is only a warning; a missing `.ci/test-full.sh` fails the request, so a release is never
-published without the full gate) and then, only when that job succeeded, the production-backup rehearsal gate (below) and then the same Central image+Helm release stage as
+`release` (ci-workflows #1302) never includes `ui-test`; it runs the whole ladder `lint`, `build` and `test` in `dotnet / stages` (the top for the
+decision is `test`: a failed lint is only a warning; a missing `.ci/test.sh` fails the request, so a release is never
+published without the tests) and then, only when that job succeeded, the production-backup rehearsal gate (below) and then the same Central image+Helm release stage as
 `ci-node.yml` and `ci-python.yml` (`ci-oci-release-stage.yml`, `actions/ci-release`, `scripts/ci/ci_release.py`; job `release / release`).
 It is accepted **from an immutable tag only** (`is_tag true`; `plan` rejects a branch request) and the tag must equal the tracked
 root `VERSION` (plain SemVer, `feature-specs/release.md`). The repository declares what to publish in the tracked
@@ -149,7 +147,7 @@ while the fingerprint matches, so a standalone local run still does everything.
 
 ## Profile entry
 
-`runner_config.ci.remote = {"workflow": "ci-dotnet.yml", "operations": {"build": {"options": {}}, "test": {"options": {}}, "full": {"options": {}}, "ui-test": {"options": {}}, "release": {"options": {}}}}`
+`runner_config.ci.remote = {"workflow": "ci-dotnet.yml", "operations": {"build": {"options": {}}, "test": {"options": {}}, "ui-test": {"options": {}}, "release": {"options": {}}}}`
 (lint only when the repository has `.ci/lint.sh`; `ui-test` only when it has `.ci/test-ui.sh`; `release` only for a repository with `.ci/release.json`). Options are the reviewed semantic fields of
 `contracts/repository-ci-v1.json` (`build_configuration`, `test_selectors`, `product_target`).
 

@@ -213,9 +213,9 @@ jobs:
                 exit 1
               }
               case "${OPERATION}" in
-                full|release) ;;
+                test|release) ;;
                 *)
-                  echo "repository CI library-package aggregate supports only full readiness or release preparation" >&2
+                  echo "repository CI library-package aggregate supports only test readiness or release preparation" >&2
                   exit 2
                   ;;
               esac

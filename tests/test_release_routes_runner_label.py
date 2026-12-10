@@ -162,7 +162,7 @@ class HostStepTests(unittest.TestCase):
                 with self.subTest(workflow=name, label=label):
                     values = self.host_outputs(name, {
                         "REQUEST_OPTIONS": json.dumps({"runner_label": label}), "SOURCE_REPOSITORY": OTHER,
-                        "SOURCE_REF": "1.0.0", "SOURCE_IS_TAG": "true", "OPERATION": "full", "LEGACY_HOST_OS": host_os,
+                        "SOURCE_REF": "1.0.0", "SOURCE_IS_TAG": "true", "OPERATION": "test", "LEGACY_HOST_OS": host_os,
                         "PARENT": "library-package"})
                     self.assertEqual(json.loads(values["runs_on"]), [label])
                     self.assertEqual(values["host_class"], execution.LABEL_HOST[label][1])

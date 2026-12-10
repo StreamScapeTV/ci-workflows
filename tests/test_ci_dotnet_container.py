@@ -31,20 +31,19 @@ def request(operation: str, options: dict | None = None):
 
 
 class ValidationTests(unittest.TestCase):
-    def test_the_ladder_is_lint_build_test_full(self):
-        expected = {"lint": ["lint"], "build": ["lint", "build"], "test": ["lint", "build", "test"],
-                    "full": ["lint", "build", "test", "full"]}
+    def test_the_ladder_is_lint_build_test(self):
+        expected = {"lint": ["lint"], "build": ["lint", "build"], "test": ["lint", "build", "test"]}
         for operation, stages in expected.items():
             self.assertEqual(request(operation)["stages"], stages)
 
     def test_foreign_operations_are_not_operations(self):
-        for operation in ("quality", "device-test", "rm -rf /"):
+        for operation in ("full", "quality", "device-test", "rm -rf /"):
             with self.assertRaises(SystemExit):
                 request(operation)
 
     def test_ui_test_is_its_own_single_stage_outside_the_ladder(self):
         self.assertEqual(request("ui-test")["stages"], ["ui-test"])
-        for operation in ("lint", "build", "test", "full"):
+        for operation in ("lint", "build", "test"):
             self.assertNotIn("ui-test", request(operation)["stages"])
         self.assertEqual(request("ui-test", {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})["options"],
                          {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})
@@ -66,7 +65,7 @@ class ValidationTests(unittest.TestCase):
     def test_release_runs_the_whole_ladder_then_release_from_a_tag_only(self):
         tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
                    ref="1.2.3", is_tag="true", operation="release", options_raw="{}")
-        self.assertEqual(validate.validate(**tag)["stages"], ["lint", "build", "test", "full", "release"])
+        self.assertEqual(validate.validate(**tag)["stages"], ["lint", "build", "test", "release"])
         self.assertNotIn("release_options", validate.validate(**tag))
         for refused in ({"is_tag": "false", "ref": "main"}, {"is_tag": "false", "ref": "1.2.3"}):
             with self.assertRaises(SystemExit):
@@ -80,7 +79,7 @@ class ValidationTests(unittest.TestCase):
                          {"build_configuration": "release", "test_selectors": ["INT-API-001"]})
         for options in ({"command": "ls"}, {"image": "evil"}, {"env": {"A": "b"}}, {"secret_name": "X"}, {"scheme": "App"}):
             with self.assertRaises(SystemExit):
-                request("full", options)
+                request("test", options)
 
 
 class LadderTests(unittest.TestCase):
@@ -109,16 +108,16 @@ class LadderTests(unittest.TestCase):
         self.assertFalse(job.request_ok(["lint"], {"lint": "failed"}, "lint"))
 
     def test_a_failed_build_stops_the_later_stages(self):
-        results, ran = self.run_ladder(["lint", "build", "test", "full"], "full", {"build", "test", "full"}, failing={"build"})
-        self.assertEqual(results, {"lint": "skipped", "build": "failed", "test": "skipped", "full": "skipped"})
+        results, ran = self.run_ladder(["lint", "build", "test"], "test", {"build", "test"}, failing={"build"})
+        self.assertEqual(results, {"lint": "skipped", "build": "failed", "test": "skipped"})
         self.assertEqual(ran, ["build"])
-        self.assertFalse(job.request_ok(["lint", "build", "test", "full"], results, "full"))
+        self.assertFalse(job.request_ok(["lint", "build", "test"], results, "test"))
 
 
 class UiTestStageTests(unittest.TestCase):
     def test_ui_test_runs_alone_with_its_own_script_and_decides_the_request(self):
         self.assertEqual(job.SCRIPT["ui-test"], ".ci/test-ui.sh")
-        self.assertEqual(job.STAGES, ("lint", "build", "test", "full", "ui-test"))
+        self.assertEqual(job.STAGES, ("lint", "build", "test", "ui-test"))
         self.assertNotIn("ui-test", job.LADDER)
         ran = []
         results = job.run_ladder(["ui-test"], "ui-test", {"ui-test": ".ci/test-ui.sh"}, lambda s: ran.append(s) or 1)
@@ -141,7 +140,7 @@ class UiTestStageTests(unittest.TestCase):
             (root / ".ci/test-ui.sh").chmod(0o755)
             subprocess.run(["git", "-C", str(root), "add", "--chmod=+x", ".ci/test-ui.sh"], check=True)
             self.assertEqual(job.resolve_script(root, "ui-test"), ".ci/test-ui.sh")
-            self.assertIsNone(job.resolve_script(root, "full"))
+            self.assertIsNone(job.resolve_script(root, "test"))
 
     def test_the_container_command_is_the_same_fixed_one(self):
         argv = job.docker_run_argv(source=Path("/w/source"), work_dir=Path("/w/ci-work"), home="/w/home", relative=".ci/test-ui.sh",
@@ -221,10 +220,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.rehearsal.result == 'success'", release["if"])
         self.assertIn("'release'", release["if"])
         self.assertIn("!cancelled()", release["if"])
-        # the stages job never receives the release stage, and a release decides on the full ladder
+        # the stages job never receives the release stage, and a release decides on the test ladder
         text = (WORKFLOWS / "ci-dotnet.yml").read_text()
         self.assertIn('map(select(. != "release"))', text)
-        self.assertIn("inputs.operation == 'release' && 'full' || inputs.operation", text)
+        self.assertIn("inputs.operation == 'release' && 'test' || inputs.operation", text)
         # the registry write credential exists only in the release job
         self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(entry["jobs"]["dotnet"]))
         self.assertNotIn("FORGEJO_REGISTRY_TOKEN", (WORKFLOWS / "ci-dotnet-stage.yml").read_text())
@@ -236,7 +235,7 @@ class WorkflowTests(unittest.TestCase):
         steps = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
         run = next(step for step in steps if step.get("id") == "run")
         self.assertIn("ci_run_container_job.py", run["run"])
-        for stage in ("lint", "build", "test", "full", "ui-test"):
+        for stage in ("lint", "build", "test", "ui-test"):
             names = [s.get("name") for s in steps]
             for name in (f"stage {stage} requested", f"stage {stage} passed", f"stage {stage} failed", f"stage {stage} skipped",
                          f"Start live log stream to Loki ({stage})", f"Stop live log stream and flush the rest ({stage})"):

@@ -147,10 +147,10 @@ jobs:
             mode="$(git -C source ls-files -s -- "${plan_rel}" | awk 'NR==1 {print $1}')"
             test "${mode}" = 100644 || { echo "aggregate readiness execution plan must be tracked mode 100644" >&2; exit 2; }
             test -f "${plan_path}" && test ! -L "${plan_path}" || { echo "aggregate readiness execution plan must be a regular non-symlink file" >&2; exit 2; }
-            selection="$(python3 central-ci/scripts/ci/repository_execution_plan.py --operation full --legacy-host-os macos --plan "${plan_path}")"
+            selection="$(python3 central-ci/scripts/ci/repository_execution_plan.py --operation test --legacy-host-os macos --plan "${plan_path}")"
           else
             test ! -e "${plan_path}" && test ! -L "${plan_path}" || { echo "aggregate readiness execution plan must be tracked" >&2; exit 2; }
-            selection='{"operation":"full","operatingSystems":["macos","linux"],"schemaVersion":1,"source":"aggregate-two-os-compatibility"}'
+            selection='{"operation":"test","operatingSystems":["macos","linux"],"schemaVersion":1,"source":"aggregate-two-os-compatibility"}'
           fi
           os_json="$(jq -c '.operatingSystems' <<<"${selection}")"
           matrix="$(jq -cn --argjson operating_systems "${os_json}" '{include:[$operating_systems[] | {host_os:.}]}')"
@@ -176,7 +176,7 @@ jobs:
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       source_is_tag: true
-      operation: full
+      operation: test
       host_os: ${{ matrix.host_os }}
       semantic_inputs_json: '{}'
       expected_source_sha: ${{ needs.plan.outputs.source_sha }}

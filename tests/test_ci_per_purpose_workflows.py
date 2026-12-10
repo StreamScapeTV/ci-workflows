@@ -65,8 +65,8 @@ class RequestValidationTests(unittest.TestCase):
         return validate.validate(**arguments)
 
     def test_the_top_operation_expands_to_every_operation_below_it(self):
-        self.assertEqual(self.check(operation="build")["stages"], ["lint", "test", "build"])
-        self.assertEqual(self.check(operation="test")["stages"], ["lint", "test"])
+        self.assertEqual(self.check(operation="build")["stages"], ["lint", "build"])
+        self.assertEqual(self.check(operation="test")["stages"], ["lint", "build", "test"])
         self.assertEqual(self.check(operation="lint")["stages"], ["lint"])
 
     def test_requests_outside_the_reviewed_bound_fail_closed(self):
@@ -84,7 +84,7 @@ class RequestValidationTests(unittest.TestCase):
                 self.check(**overrides)
 
     def test_options_project_onto_the_fields_each_stage_accepts(self):
-        result = self.check("xcode", operation="build", options_raw=json.dumps(
+        result = self.check("xcode", operation="test", options_raw=json.dumps(
             {"scheme": "App", "product_target": "macos", "build_configuration": "debug", "test_selectors": ["A.B"]}))
         build = validate.stage_inputs(CONTRACT, "build", result["options"])
         self.assertEqual(build, {"schemaVersion": 1, "inputs": {"product_target": "macos", "build_configuration": "debug"}})
@@ -132,11 +132,11 @@ class StageResolutionTests(unittest.TestCase):
     def test_release_is_an_operation_of_every_ecosystem(self):
         for ecosystem in ("node", "python"):
             ok = self.release(ecosystem)
-            self.assertEqual(ok["stages"], ["lint", "test", "build", "release"])
+            self.assertEqual(ok["stages"], ["lint", "build", "test", "release"])
             self.assertNotIn("release_options", ok)
         for ecosystem, identity in (("xcode", "1.2.3_45"), ("gradle", "45")):
             ok = self.release(ecosystem, ref="1.2.3_45", options_raw='{"release_kind":"prepare"}')
-            self.assertEqual(ok["stages"], ["lint", "test", "build", "release"])
+            self.assertEqual(ok["stages"], ["lint", "build", "test", "release"])
             self.assertEqual(ok["release_options"], {"release_kind": "prepare", "build_identity": identity})
 
     def test_a_native_release_takes_its_identity_from_the_tag_only(self):

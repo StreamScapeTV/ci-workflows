@@ -24,7 +24,7 @@ input is rejected by GitHub):
 | `request_id` | UUID/id chosen by the runner; appears in `run-name` (`CI gradle <request_id>`) so the run can be found |
 | `repository` | `StreamScapeTV/<name>` (anything else fails in the `plan` job before a credential is used) |
 | `ref`, `is_tag` | branch or tag name, `true`/`false` |
-| `operation` | the TOP operation: `lint`, `test`, `build` or `release`. Operations form a hierarchy lint < test < build < release (full/ui-test in later workflows); the workflow runs every operation below the requested one too, as stages of the same run and the same job, so a build or release never depends on another run |
+| `operation` | the TOP operation: `lint`, `test`, `build` or `release`. Operations form a hierarchy lint < build < test < release (full/ui-test in later workflows); the workflow runs every operation below the requested one too, as stages of the same run and the same job, so a build or release never depends on another run |
 | `options` | JSON object of reviewed semantic options (default `{}`) |
 
 Options are validated against the semantic fields of `contracts/repository-ci-v1.json`
@@ -269,7 +269,7 @@ answer 422, so the runner must not send more. `operation` today is `lint`, `test
 and `ui-test` are rejected by `plan` until their workflows exist.
 
 Hierarchy: operation X runs every stage below it in the same run and the same job
-(`lint` < `test` < `build`): `lint` runs lint; `test` runs lint and test; `build` runs lint, test and build. The
+(`lint` < `build` < `test`): `lint` runs lint; `build` runs lint and build; `test` runs lint, build and test. The
 stages do not wait for lint (the build starts first or together; Node starts lint after its build). A failed
 `lint` is a warning and never fails a `test` or `build` request; `test` and `build` decide the request; a
 request whose top operation is `lint` fails when lint fails.
@@ -284,7 +284,7 @@ per stage (`lint / lint`) are still read by the broker.
 
 ## Release (images and charts)
 
-`ci-node.yml` and `ci-python.yml` accept operation `release` (lint, test, build, then release; lint never gates it); `ci-dotnet.yml` accepts it too (lint, build, test, full, then release, from a tag only; `docs/ci-conventions/dotnet.md`). The release stage is the reusable
+`ci-node.yml` and `ci-python.yml` accept operation `release` (lint, build, test, then release; lint never gates it); `ci-dotnet.yml` accepts it too (lint, build, test, then release, from a tag only; `docs/ci-conventions/dotnet.md`). The release stage is the reusable
 `ci-oci-release-stage.yml` with the building block `actions/ci-release` (`scripts/ci/ci_release.py`). See `docs/ci-conventions/node.md` for the `.ci/release.json` declaration, the
 version authority (tag equal to the root `VERSION`, or `main`), the immutable publication and read-back.
 

@@ -26,17 +26,17 @@ import sys
 
 ORGANIZATION = "StreamScapeTV"
 MAX_OPTIONS_BYTES = 4096
-# Hierarchy lint < test < build: the top requested operation runs every operation below it as a stage.
-HIERARCHY = ("lint", "test", "build")
+# Hierarchy lint < build < test (the runner order, #1304): the top requested operation runs every operation below it as a stage.
+HIERARCHY = ("lint", "build", "test")
 OPERATIONS = {name: HIERARCHY[: index + 1] for index, name in enumerate(HIERARCHY)}
-# Ecosystems whose workflow also publishes (operation release runs lint, test, build, release).
+# Ecosystems whose workflow also publishes (operation release runs lint, build, test, release).
 RELEASE_ECOSYSTEMS = ("node", "python", "xcode", "gradle", "dotnet")
 RELEASE_OPERATIONS = {**OPERATIONS, "release": (*HIERARCHY, "release")}
-# The .NET container workflow (ci-dotnet.yml, #1302) follows the runner hierarchy lint < build < test < full (#1234). Its operation
+# The .NET container workflow (ci-dotnet.yml, #1302) follows the runner hierarchy lint < build < test (#1234; no full, #1304). Its operation
 # release (#1302) runs that whole ladder as stages and then the Central image+Helm release stage (ci-oci-release-stage.yml), from an
 # immutable tag only (see validate). Its operation ui-test (#1303) is outside the ladder: it runs only the repository's own
-# .ci/test-ui.sh (the browser suite starts its own API and web servers), never lint/build/test/full, and never as part of release.
-DOTNET_HIERARCHY = ("lint", "build", "test", "full")
+# .ci/test-ui.sh (the browser suite starts its own API and web servers), never lint/build/test, and never as part of release.
+DOTNET_HIERARCHY = ("lint", "build", "test")
 DOTNET_OPERATIONS = {name: DOTNET_HIERARCHY[: index + 1] for index, name in enumerate(DOTNET_HIERARCHY)}
 DOTNET_OPERATIONS["release"] = (*DOTNET_HIERARCHY, "release")
 DOTNET_OPERATIONS["ui-test"] = ("ui-test",)
