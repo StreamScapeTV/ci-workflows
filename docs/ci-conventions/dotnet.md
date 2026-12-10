@@ -47,7 +47,8 @@ environment map or runner selector can be supplied by a caller or a repository):
 - Node 22.23.2 with `corepack enable` (tarball SHA-256 verified), Helm 3.18.6 (SHA-256 verified), `python3`, `jq`, `git`,
 - `linux/amd64` only. Product package managers (pnpm) are pinned by the product (`packageManager`) and fetched by corepack.
 
-The job gets the image from the toolchain-image cache (below) or, on a miss, builds it once per run (`docker build`, no registry push)
+The job builds the image once per run (`docker build`, no registry push; a toolchain-image cache of ~440 MB showed no measurable
+gain in the income-tax proof runs and was dropped to save shared cache space, owner 10 Dec 2026)
 and runs each stage with
 `docker run --rm --network host --user <runner uid:gid> --group-add <docker socket gid> --security-opt no-new-privileges`.
 Bumping a pin is a reviewed Central change to the Dockerfile and this page.
@@ -72,22 +73,20 @@ persistent cache directories below, mounted at their host path under `<runner te
 ## Caches (owner decision 10 Dec 2026: cache the .NET route, keep the shared 10 GB budget safe)
 
 The GitHub Actions cache of `StreamScapeTV/ci-workflows` is shared by every Central route (all runs are `workflow_dispatch` on `main`),
-10 GB in total and already mostly used by Gradle, Android and Apple. The .NET route therefore adds **at most ~1.2 GB** and follows
+10 GB in total and already mostly used by Gradle, Android and Apple. The .NET route therefore adds only the NuGet and pnpm caches (**about 0.35 GB** for income-tax; the toolchain-image cache was dropped) and follows
 rules that make an entry unable to churn the others (`actions/ci-cache`, `scripts/ci/ci_cache.py`, kinds `dotnet-*`):
 
 | Kind | Key (pure content hash: no day, slot, commit or branch) | Contents | Hard cap enforced before a save | Expected stored size |
 | --- | --- | --- | --- | --- |
-| `dotnet-image` | `ci-dotnet-image-v1-<os>-<arch>-<sha256 of scripts/ci/dotnet-container/Dockerfile>` (shared by all .NET repositories) | `docker save` of the toolchain image, zstd | 500 MB file | ~480 MB (SDK base layers 359 MB compressed + Node, Helm, apt) |
 | `dotnet-nuget` | `ci-dotnet-nuget-v1-<os>-<arch>-<repo hash>-<sha256 of the repository's Directory.Packages.props, packages.lock.json, nuget.config, global.json>` (project files when there is no props/lock file) | NuGet global packages | 600 MB uncompressed | ~150-300 MB |
 | `dotnet-pnpm` | `ci-dotnet-pnpm-v1-<os>-<arch>-<repo hash>-<sha256 of every pnpm-lock.yaml>` | pnpm content-addressed store | 700 MB uncompressed | ~150-250 MB |
 
 - **Save rule**: only a run on the repository's integration branch (not a tag, not a pull request or agent branch) saves, only when the
   request succeeded, and only when the exact key does not exist yet (`lookup-only` check). There is never a `-partial` entry (`save_partial: "false"`).
-  So there is at most one entry per key, and a lockfile or Dockerfile change on the integration branch creates exactly one new entry.
+  So there is at most one entry per key, and a lockfile change on the integration branch creates exactly one new entry.
 - **Restore rule**: every run restores the exact key. A non-integration run (agent branch, tag) additionally falls back to the repository
   prefix of the package caches (the newest entry of the repository) and never saves; the integration-branch run restores the exact key
-  only, so an entry never accumulates the packages of earlier lockfiles. The image has no prefix fallback (a different Dockerfile is a
-  different toolchain).
+  only, so an entry never accumulates the packages of earlier lockfiles.
 - **Guard**: a save is skipped, with a warning in the stage log, when the directory has a symlink, a configured credential value or more
   bytes than its cap. A repository without NuGet/pnpm lock inputs simply has no such cache. A cache problem never fails a request
   (a missing archive is a rebuild; a missing package cache is a download).

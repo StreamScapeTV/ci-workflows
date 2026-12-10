@@ -287,9 +287,10 @@ class CacheIdentityTests(unittest.TestCase):
     def test_the_action_never_saves_a_partial_entry_for_the_dotnet_caches(self):
         steps = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
         saves = [s for s in steps if s.get("uses", "").endswith("actions/ci-cache") and s["with"]["phase"] == "save"]
-        self.assertEqual([s["with"]["kind"] for s in saves], list(ci_cache.DOTNET_KINDS))
+        # The toolchain-image cache was dropped (no measurable gain, ~440 MB of shared cache; owner 10 Dec 2026).
+        self.assertEqual([s["with"]["kind"] for s in saves], ["dotnet-nuget", "dotnet-pnpm"])
         restores = [s for s in steps if s.get("uses", "").endswith("actions/ci-cache") and s["with"]["phase"] == "restore"]
-        self.assertEqual([s["with"]["kind"] for s in restores], list(ci_cache.DOTNET_KINDS))
+        self.assertEqual([s["with"]["kind"] for s in restores], ["dotnet-nuget", "dotnet-pnpm"])
         for save in saves:
             self.assertEqual(save["with"]["save_partial"], "false")
             self.assertIn("request_ok == 'true'", save["with"]["complete"])
