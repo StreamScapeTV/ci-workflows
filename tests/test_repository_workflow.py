@@ -286,7 +286,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 "quality": "central:quality_report",
                 "build": ".ci/build.sh",
                 "test": ".ci/test.sh",
-                "full": ".ci/test-full.sh",
                 "ui-test": ".ci/test-ui.sh",
                 "device-test": ".ci/device-test.sh",
                 "release": ".ci/release.sh",
@@ -338,7 +337,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
         for mapping in (
             "build) entrypoint=.ci/build.sh",
             "test) entrypoint=.ci/test.sh",
-            "full) entrypoint=.ci/test-full.sh",
             "ui-test) entrypoint=.ci/test-ui.sh",
             "device-test) entrypoint=.ci/device-test.sh",
             "entrypoint=.ci/release.sh",
@@ -388,7 +386,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
             ["Suite/Test", "Suite.Other/test_case"],
         )
 
-        for operation in ("build", "test", "full"):
+        for operation in ("build", "test"):
             result, operation_output = self.run_repository_request(
                 operation=operation,
                 host_os="macos",
@@ -548,7 +546,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
             {"type": "enum", "values": ["debug", "release"]},
         )
         operations = self.contract["semanticInputs"]["operations"]
-        for operation in ("build", "test", "full"):
+        for operation in ("build", "test"):
             self.assertIn("build_configuration", operations[operation]["allowed"])
         self.assertIn("test_selectors", operations["ui-test"]["allowed"])
         self.assertNotIn("build_configuration", operations["ui-test"]["allowed"])
@@ -632,7 +630,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
         )
         self.assertEqual(valid.returncode, 0, valid.stderr)
 
-        no_semantics = self.run_dispatch_request("full", {"host_os": "macos"})
+        no_semantics = self.run_dispatch_request("test", {"host_os": "macos"})
         self.assertEqual(no_semantics.returncode, 0, no_semantics.stderr)
 
         ui_custom = self.run_dispatch_request(
@@ -698,7 +696,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 },
             ),
             (
-                "full",
+                "build",
                 {
                     "host_os": "macos",
                     "provider_operation_id": provider_operation_id,
@@ -856,7 +854,7 @@ class RepositoryWorkflowTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
         identity = by_name["Resolve bounded Gradle cache identity"]
-        self.assertIn('contains(fromJSON(\'["lint","build","test","full","ui-test","quality"]\'), inputs.operation)', identity["if"])
+        self.assertIn('contains(fromJSON(\'["lint","build","test","ui-test","quality"]\'), inputs.operation)', identity["if"])
         self.assertIn("needs.resolve_host.outputs.host_os == 'linux'", identity["if"])
         self.assertIn("steps.capabilities.outputs.gradle_maven == 'true'", identity["if"])
         self.assertEqual(

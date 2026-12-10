@@ -8,7 +8,6 @@
       "quality": "central:quality_report",
       "build": ".ci/build.sh",
       "test": ".ci/test.sh",
-      "full": ".ci/test-full.sh",
       "ui-test": ".ci/test-ui.sh",
       "release": ".ci/release.sh",
       "device-test": ".ci/device-test.sh"
@@ -23,7 +22,7 @@
     },
     "scriptEnvironment": {
       "CI_HOST_OS": "Current child operating system selected by the tracked repository execution plan, or by legacy host_os only when no plan exists.",
-      "CI_OPERATION": "Selected fixed semantic operation: lint, build, test, full, ui-test, device-test, quality, or separately authorized release.",
+      "CI_OPERATION": "Selected fixed semantic operation: lint, build, test, ui-test, device-test, quality, or separately authorized release.",
       "CI_INPUTS_JSON": "Canonical JSON object with schemaVersion=1 and an inputs object validated against the operation schema.",
       "CI_LOG_DIR": "Central-owned optional text evidence directory.",
       "CI_ARTIFACT_DIR": "Central-owned optional bounded artifact evidence directory.",
@@ -95,7 +94,6 @@
         "quality": "operating-system-list",
         "build": "operating-system-list",
         "test": "operating-system-list",
-        "full": "operating-system-list",
         "ui-test": "operating-system-list",
         "release": "operating-system-list",
         "device-test": "operating-system-list"
@@ -213,13 +211,6 @@
         ],
         "required": []
       },
-      "full": {
-        "allowed": [
-          "product_target",
-          "build_configuration"
-        ],
-        "required": []
-      },
       "ui-test": {
         "allowed": [
           "product_target",
@@ -258,9 +249,9 @@
     "gradle_maven": "Configure ephemeral Gradle properties centralRegistryUsername and centralRegistryReadToken for a repository that consumes a private Maven registry.",
     "registry_oci_publish": "Configure isolated authenticated OCI image and Helm registry publication state for an authorized repository release without exposing the write credential to repository code.",
     "backup_s3_read": "Expose one fixed read-only S3-compatible production-backup connection bundle only to an exact authorized repository release; restore, database, migration, health, smoke, and cleanup commands remain repository-owned.",
-    "protected_deployed_conformance": "Materialize one fixed protected deployed-conformance bundle from Central secrets and a trusted Agent State descriptor, execute one tracked no-argv Python certifier after repository full validation, and require bounded deterministic reset/readback before cleanup.",
+    "protected_deployed_conformance": "Materialize one fixed protected deployed-conformance bundle from Central secrets and a trusted Agent State descriptor, execute one tracked no-argv Python certifier after repository test validation, and require bounded deterministic reset/readback before cleanup.",
     "apple_physical_device": "Authorize one exact-source, time-bounded iOS/iPhone physical-device execution on the reviewed high-capacity macOS host; Central discovers the attached device and exposes only an ephemeral private device-context file to the fixed repository device-test entrypoint.",
-    "integration_test_fixtures": "Materialize the fixed integration-test credential bundle in CI_TEST_FIXTURE_FILE for authorized test/full/ui-test execution; provider semantics and capture remain repository-owned."
+    "integration_test_fixtures": "Materialize the fixed integration-test credential bundle in CI_TEST_FIXTURE_FILE for authorized test/ui-test execution; provider semantics and capture remain repository-owned."
   },
   "infrastructure": {
     "githubHost": "github.com"

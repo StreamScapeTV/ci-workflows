@@ -50,12 +50,11 @@ class StageLadderTests(unittest.TestCase):
             return result
 
     def test_ladder_follows_the_runner_order_for_hosted_gradle(self) -> None:
-        # ci-workflows #1234 (owner, 1 Dec 2026): build first, test, full and ui-test reuse it.
+        # ci-workflows #1234 (owner, 1 Dec 2026): build first, test and ui-test reuse it.
         expected = {
             "lint": "lint=.ci/lint.sh",
             "build": "lint=.ci/lint.sh build=.ci/build.sh",
             "test": "lint=.ci/lint.sh build=.ci/build.sh test=.ci/test.sh",
-            "full": "lint=.ci/lint.sh build=.ci/build.sh test=.ci/test.sh full=.ci/test-full.sh",
             "ui-test": "lint=.ci/lint.sh build=.ci/build.sh test=.ci/test.sh ui-test=.ci/test-ui.sh",
         }
         for operation, ladder in expected.items():
@@ -68,7 +67,6 @@ class StageLadderTests(unittest.TestCase):
         main = {
             "build": "build=.ci/build.sh",
             "test": "build=.ci/build.sh test=.ci/test.sh",
-            "full": "build=.ci/build.sh full=.ci/test-full.sh",
             "ui-test": "build=.ci/build.sh test=.ci/test.sh ui-test=.ci/test-ui.sh",
             "lint": "lint=.ci/lint.sh",
         }
@@ -100,8 +98,6 @@ class StageLadderTests(unittest.TestCase):
         self.assertEqual(matrix("lint", ["linux"]), [{"host_os": "linux", "lane": "all", "log_stage": "lint", "log_final": True}])
         for host in ("linux", "macos"):
             self.assertEqual(matrix("quality", [host]), [{"host_os": host, "lane": "all", "log_stage": "quality", "log_final": True}])
-        self.assertEqual(matrix("full", ["macos"]), [{"host_os": "macos", "lane": "all", "log_stage": "full", "log_final": True}])
-        self.assertEqual(matrix("full", ["linux"]), [{"host_os": "linux", "lane": "main", "log_stage": "full", "log_final": True}], "full lints and tests itself: one job")
         self.assertEqual([m["lane"] for m in matrix("build", ["linux", "macos"])], ["lint", "main", "all"])
         self.assertEqual([m["log_final"] for m in matrix("build", ["linux", "macos"])], [True, False, False])
         execute = plan["jobs"]["execute"]["with"]

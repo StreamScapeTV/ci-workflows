@@ -3,7 +3,7 @@
 Status: Node and Python run as described here. **Gradle and Xcode are superseded (AS#1225, owner decisions 149
 and 157):** `ci-gradle.yml` and `ci-xcode.yml` keep their names and inputs (ci-broker's allow-list is unchanged) but
 have one job, `dispatch`, which calls the restored pre-20 Nov `central-ci-dispatch.yml` (`workflow_call`,
-`secrets: inherit`). There, `scripts/ci/central_ci_request.py` derives the request: lint, test, build, full and
+`secrets: inherit`). There, `scripts/ci/central_ci_request.py` derives the request: lint, test, build and
 ui-test go to `validation.repository` (`repository-plan.yml` -> `repository.yml`, the repository's `.ci` script, host OS
 Linux for Gradle and macOS for Xcode). A tag release goes to the repository's release route: `android.yml` (Play),
 `apple.yml` (TestFlight), `library-package-release.yml` (streamscape-media Swift PM and Maven) or `repository.yml`.
@@ -24,7 +24,7 @@ input is rejected by GitHub):
 | `request_id` | UUID/id chosen by the runner; appears in `run-name` (`CI gradle <request_id>`) so the run can be found |
 | `repository` | `StreamScapeTV/<name>` (anything else fails in the `plan` job before a credential is used) |
 | `ref`, `is_tag` | branch or tag name, `true`/`false` |
-| `operation` | the TOP operation: `lint`, `test`, `build` or `release`. Operations form a hierarchy lint < build < test < release (full/ui-test in later workflows); the workflow runs every operation below the requested one too, as stages of the same run and the same job, so a build or release never depends on another run |
+| `operation` | the TOP operation: `lint`, `test`, `build` or `release`. Operations form a hierarchy lint < build < test < release (ui-test in later workflows); the workflow runs every operation below the requested one too, as stages of the same run and the same job, so a build or release never depends on another run |
 | `options` | JSON object of reviewed semantic options (default `{}`) |
 
 Options are validated against the semantic fields of `contracts/repository-ci-v1.json`
@@ -47,9 +47,9 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
    `ci-python-stage.yml`, `ci-dotnet-stage.yml` (`workflow_call`, explicit secrets only, never `secrets: inherit`); each holds ONE
    job named `stages`. Release stages: `ci-oci-release-stage.yml` (Node, Python, .NET), `ci-xcode-release-stage.yml`
    and `ci-gradle-release-stage.yml` (one job named `release` each).
-3. **Entry workflows**: `ci-node.yml`, `ci-python.yml`, `ci-dotnet.yml` (the repository's `.ci` scripts in the fixed container of `scripts/ci/dotnet-container`, run by `ci_run_container_job.py`; `docs/ci-conventions/dotnet.md`; operation `release` after `full`, tag only) (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
+3. **Entry workflows**: `ci-node.yml`, `ci-python.yml`, `ci-dotnet.yml` (the repository's `.ci` scripts in the fixed container of `scripts/ci/dotnet-container`, run by `ci_run_container_job.py`; `docs/ci-conventions/dotnet.md`; operation `release` after `test`, tag only) (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
    `central-ci-dispatch.yml` instead, see Status): job `plan`
-   (validate), then ONE job named after the ecosystem (`gradle`, `xcode`, `node`, `python`; GitHub shows `<ecosystem> / stages`) that runs every requested stage; every ecosystem adds a `release` job after it (operation `release` only). There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/full/ui-test/release.
+   (validate), then ONE job named after the ecosystem (`gradle`, `xcode`, `node`, `python`; GitHub shows `<ecosystem> / stages`) that runs every requested stage; every ecosystem adds a `release` job after it (operation `release` only). There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/ui-test/release.
    Concurrency: none at workflow level (ci-workflows #1231). The agent runner decides what runs per project and branch and cancels by request id, and no workflow cancels another request (the central-ci-dispatch.yml validation lane is per request); a GitHub concurrency group would keep only one pending run, so a second queued request on the same branch would cancel the first before any job starts. All ecosystems: all requested stages run in ONE job (`<ecosystem> / stages`): Gradle in one Gradle invocation (compilation, daemon and build cache shared), Xcode with `build-for-testing` once, `test-without-building` and SwiftLint alongside on one macOS runner, Node and Python with one install and then parallel processes (Node starts lint after the build when both are requested); each stage has its own Loki log stream and the job carries the stage states as static steps (`stage <op> requested`, `stage <op> passed|failed`, plus `skipped` for Xcode, Node and Python) that ci-broker reads. A failed lint is a warning and never fails a build/test request; it fails the request only when lint is the requested top operation.
    There is **no global macOS or device cap**.
 

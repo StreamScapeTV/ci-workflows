@@ -103,7 +103,6 @@ class PublicIdentityBoundaryTests(unittest.TestCase):
         for entrypoint in (
             ".ci/build.sh",
             ".ci/test.sh",
-            ".ci/test-full.sh",
             ".ci/test-ui.sh",
             ".ci/release.sh",
         ):

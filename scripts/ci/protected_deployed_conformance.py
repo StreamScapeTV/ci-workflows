@@ -293,8 +293,8 @@ def _validate_config(project_state: dict[str, Any], *, repository: str, operatio
         raise ProtectedConformanceError("trusted protected deployed-conformance descriptor version is invalid")
     if value.get("repository") != repository:
         raise ProtectedConformanceError("trusted protected deployed-conformance descriptor is bound to a different repository")
-    if value.get("operation") != operation or operation != "full":
-        raise ProtectedConformanceError("protected deployed conformance is bounded to repository full validation")
+    if value.get("operation") != operation or operation != "test":
+        raise ProtectedConformanceError("protected deployed conformance is bounded to repository test validation")
     entrypoint = value.get("entrypoint")
     if not isinstance(entrypoint, dict) or set(entrypoint) != {"kind", "path"} or entrypoint.get("kind") != "python":
         raise ProtectedConformanceError("trusted protected entrypoint descriptor is invalid")

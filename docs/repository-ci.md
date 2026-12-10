@@ -10,7 +10,6 @@ Central CI executes fixed tracked repository scripts and owns shared infrastruct
 | --- | --- |
 | `build` | `.ci/build.sh` |
 | `test` | `.ci/test.sh` |
-| `full` | `.ci/test-full.sh` |
 | `ui-test` | `.ci/test-ui.sh` |
 | `quality` | `central:quality_report` (no repository script: Central's `scripts/ci/quality_report.py`, see [ci-conventions/quality.md](ci-conventions/quality.md)) |
 | `release` | `.ci/release.sh` |
@@ -21,10 +20,10 @@ Each supported entrypoint must be tracked, executable, and regular. Unsupported 
 
 ## Ordinary branch validation concurrency
 
-Ordinary validation of a repository branch (`lint`, `build`, `test`, `full`, `ui-test`, `quality`) gets one
+Ordinary validation of a repository branch (`lint`, `build`, `test`, `ui-test`, `quality`) gets one
 job-level concurrency lane per request (ci-workflows #1231) and never cancels another request: the
 agent runner decides what runs per project and branch and cancels by request id. A shared lane would
-cancel a running `test` when a `full` arrives, and GitHub keeps only one pending job per group, so a
+cancel a running `test` when a `ui-test` arrives, and GitHub keeps only one pending job per group, so a
 third request would be cancelled before it starts. A multi-OS execution plan remains one parent
 request, so its Linux and macOS children can execute concurrently.
 
@@ -46,7 +45,6 @@ A repository that needs one semantic operation to execute on more than one revie
   "operations": {
     "build": ["linux", "macos"],
     "test": ["linux", "macos"],
-    "full": ["linux", "macos"],
     "ui-test": ["linux", "macos"],
     "release": ["linux", "macos"]
   }
@@ -94,7 +92,7 @@ Project-specific bindings live only in private Agent State `repository_ci` confi
       "macos": {
         "default": "macos-hosted",
         "operations": {
-          "full": "macos-high-capacity"
+          "ui-test": "macos-high-capacity"
         }
       }
     }
@@ -104,7 +102,7 @@ Project-specific bindings live only in private Agent State `repository_ci` confi
 
 Schema v1 keeps ordinary hosted selection from the admitted operating system. Schema v2 remains accepted for compatibility with already-reviewed policy, but its project-global host policy is not the mixed-platform model. Schema v3 keeps Linux and macOS policy independent; a missing OS block falls back only to the ordinary hosted class for that admitted OS.
 
-Operation overrides are limited to `build`, `test`, `full`, `ui-test`, and `release`. Unknown classes, cross-OS assignments, repository mismatches, stale CI identities, or conflicting replays fail closed in trusted Agent State resolution. Central capability admission accepts the reviewed repository/capability fields for schemas 1-3 but does not interpret `hostPolicy` into runner labels. New projects request a reviewed generic class by updating private Agent State project configuration; they do not edit `.ci/*` scripts to select runners.
+Operation overrides are limited to `build`, `test`, `ui-test`, and `release`. Unknown classes, cross-OS assignments, repository mismatches, stale CI identities, or conflicting replays fail closed in trusted Agent State resolution. Central capability admission accepts the reviewed repository/capability fields for schemas 1-3 but does not interpret `hostPolicy` into runner labels. New projects request a reviewed generic class by updating private Agent State project configuration; they do not edit `.ci/*` scripts to select runners.
 
 ## Script environment
 
@@ -120,7 +118,7 @@ Central sets these host values before invoking the repository entrypoint:
 
 ## Capability lifetime
 
-Shared capability authorization is resolved by Central before `.ci/*` execution. Long-lived operation capabilities such as `private_network`, `github_git`, `registry_netrc`, `gradle_maven`, `registry_oci_publish`, and exact-run `backup_s3_read` are established for the reviewed execution lifetime. `protected_deployed_conformance` is different by design: the ordinary tracked `full` entrypoint sees only its informational enablement bit; Central materializes the protected bundle only after that entrypoint succeeds, then executes the separately bound certifier and deterministic reset before cleanup. Product scripts never acquire Central infrastructure credentials.
+Shared capability authorization is resolved by Central before `.ci/*` execution. Long-lived operation capabilities such as `private_network`, `github_git`, `registry_netrc`, `gradle_maven`, `registry_oci_publish`, and exact-run `backup_s3_read` are established for the reviewed execution lifetime. `protected_deployed_conformance` is different by design: the ordinary tracked `test` entrypoint sees only its informational enablement bit; Central materializes the protected bundle only after that entrypoint succeeds, then executes the separately bound certifier and deterministic reset before cleanup. Product scripts never acquire Central infrastructure credentials.
 
 ## What host-class proof establishes
 
@@ -150,16 +148,15 @@ The current-fleet non-host capability classification and publication migration p
 ## Stage ladder
 
 A `repository-plan` request on Linux (hosted Gradle) runs the stages below its operation
-first, in the agent runner's order: `lint < build < test < full, ui-test` (ci-workflows
-#1234, owner 1 Dec 2026: build first, and test, full and ui-test reuse its output in the
+first, in the agent runner's order: `lint < build < test < ui-test` (ci-workflows
+#1234, owner 1 Dec 2026: build first, and test and ui-test reuse its output in the
 same job; nothing is built twice and no output moves between stages through the GitHub
 cache). For a `test`, `build` or `ui-test` request the plan runs two jobs: lane `lint`
 runs only `.ci/lint.sh`, in parallel on its own runner, with its log in the `lint/`
 folder of the request (`agent-runner ci logs <id> --stage lint`; a lint failure is
 reported there and never fails the request); lane `main` runs `build < test < ui-test`
-in one job. A `full` request is one job, `build` then `full`: `.ci/test-full.sh` runs
-the tests and lint itself, so a separate test stage or lint job would repeat them. A
-`lint` request and every non-Linux child run all their stages in one job (lane `all`).
+in one job. A `lint`
+request and every non-Linux child run all their stages in one job (lane `all`).
 Only lane `main` (or `all`, not for a `lint` request) saves the target-branch Gradle caches; the lint job gets no test
 fixtures.
 Each stage runs its own fixed `.ci` entrypoint with `CI_OPERATION` set to that stage;
@@ -179,7 +176,7 @@ The frozen v1 non-host capability catalog is:
 - `registry_netrc` — Central configures ephemeral HTTPS package-registry read authentication through the operation's tool defaults.
 - `gradle_maven` — Central configures ephemeral Gradle private-Maven read properties.
 
-For generic Linux `lint`, `build`, `test`, `full`, `ui-test` and `quality` operations with that
+For generic Linux `lint`, `build`, `test`, `ui-test` and `quality` operations with that
 capability, Central restores a warm Gradle user home (AS#1229, owner decision 429):
 `caches/modules-2`, `caches/build-cache-1`, `caches/transforms-*`, `caches/jars-*`,
 the Gradle-version directories `caches/<version>/` (transforms, Kotlin DSL and generated
@@ -214,7 +211,7 @@ and `system-images` the repository's `.ci` installs.
   Flutter project, so it is one cache entry per SDK version, runner OS and architecture, shared by every repository:
   `flutter-sdk-v1-<OS>-<arch>-<version>`, no repository or target branch in the key. The version is the `flutter`
   pin of the source's `.fvmrc` (an exact `x.y.z`; no pin or a channel name gets no cache). It applies to GitHub-hosted
-  `lint`, `build`, `test`, `full`, `ui-test` and `quality` runs. Central restores the cache to
+  `lint`, `build`, `test`, `ui-test` and `quality` runs. Central restores the cache to
   `$RUNNER_TEMP/streamscape-ci-flutter-sdk/<version>` and passes that directory to the repository's `.ci` as
   `CI_FLUTTER_SDK_DIR`; the `.ci` provisions the pinned SDK there (a clone of the tag) when `bin/flutter` is not in
   it, and uses it. Only a successful non-lint run of the target branch saves, only on an exact miss, and only a clean
@@ -271,7 +268,7 @@ artifact cache.
 
 - `registry_oci_publish` — for an authorized Linux repository `release`, Central creates isolated Buildah/Skopeo and Helm registry authentication using the reviewed private registry write credential. Repository code receives authenticated tool defaults plus the fixed registry host, never the raw write token; image/chart namespaces and publication coordinates remain repository-owned.
 - `backup_s3_read` — authorized repository `release` only. Central requires a separate private descriptor bound to the exact project, Agent State CI run, repository, tag/ref, observed source SHA, and release operation, then exposes one fixed read-only S3-compatible backup connection bundle only to `.ci/release.sh`. Backup selection, Barman/CloudNativePG restore, PostgreSQL topology, migrations, health/smoke checks, restored-data handling, and cleanup remain repository-owned. Periodic raw-log checkpointing is disabled while this capability is active; final text/artifact evidence is still secret-scrubbed before S3 upload.
-- `protected_deployed_conformance` — Linux `full` validation only, and only when the same trusted grant also includes `private_network`. Central resolves a separate private `protected_deployed_conformance` Agent State descriptor bound to the exact repository/run, writes the approved HTTP/WSS scenario documents as mode-0600 files, projects a finite protected bundle into repository-owned environment names, executes one tracked no-argv Python certifier after the ordinary `.ci/test-full.sh` succeeds, stores only bounded private diagnostics/evidence, performs the descriptor's same-origin reset/readback, then deletes the private bundle. Public callers cannot select the target, scenario, credential, entrypoint, environment names, reset target, expected protocol statuses, or pass/defer semantics.
+- `protected_deployed_conformance` — Linux `test` validation only, and only when the same trusted grant also includes `private_network`. Central resolves a separate private `protected_deployed_conformance` Agent State descriptor bound to the exact repository/run, writes the approved HTTP/WSS scenario documents as mode-0600 files, projects a finite protected bundle into repository-owned environment names, executes one tracked no-argv Python certifier after the ordinary `.ci/test.sh` succeeds, stores only bounded private diagnostics/evidence, performs the descriptor's same-origin reset/readback, then deletes the private bundle. Public callers cannot select the target, scenario, credential, entrypoint, environment names, reset target, expected protocol statuses, or pass/defer semantics.
 
 Capability authorization is private Agent State policy. Repository source cannot enable a capability,
 choose a secret, select a private host, or provide an environment map.
@@ -296,7 +293,7 @@ The supported repository-script interface is finite:
 | --- | --- | --- |
 | `CI_HOST_OS` | Always | Read-only resolved host OS: `linux` or `macos`. |
 | `CI_HOST_CLASS` | Always | Read-only reviewed generic class: `linux-hosted`, `linux-high-capacity`, `macos-hosted`, or `macos-high-capacity`. |
-| `CI_OPERATION` | Always | Read-only fixed operation: `build`, `test`, `full`, `ui-test`, or authorized `release`. |
+| `CI_OPERATION` | Always | Read-only fixed operation: `build`, `test`, `ui-test`, or authorized `release`. |
 | `CI_INPUTS_JSON` | Always | Read-only canonical versioned semantic-input document. |
 | `CI_LOG_DIR` | Always | Writable Central-owned directory for optional text diagnostics. |
 | `CI_ARTIFACT_DIR` | Always | Writable Central-owned directory for bounded artifacts. |
@@ -323,11 +320,11 @@ Central combines the last safe structured product state with its fixed wrapper p
 | `CI_BACKUP_S3_REGION` | `backup_s3_read` authorized release only | Optional fixed region; empty when not required by the provider. |
 | `CI_BACKUP_S3_ACCESS_KEY_ID` | `backup_s3_read` authorized release only | Read-only backup-store access-key identifier. |
 | `CI_BACKUP_S3_SECRET_ACCESS_KEY` | `backup_s3_read` authorized release only | Read-only backup-store secret key. |
-| `CI_PROTECTED_DEPLOYED_CONFORMANCE` | `protected_deployed_conformance` Linux full only | Informational `true`/`false`; protected targets, scenarios, credentials and identity values are passed only to the separately executed protected certifier, not through `CI_INPUTS_JSON`. |
-| `CI_APPLE_TEAM_ID` | macOS `build`, `test`, `full`, `ui-test`, `device-test`, and authorized `release` | Existing Apple signing team identifier supplied by Central. Credential presence does not grant release authority. |
-| `CI_APP_STORE_CONNECT_KEY_ID` | macOS `build`, `test`, `full`, `ui-test`, `device-test`, and authorized `release` | Existing App Store Connect API key identifier supplied by Central. Credential presence does not grant release authority. |
-| `CI_APP_STORE_CONNECT_ISSUER_ID` | macOS `build`, `test`, `full`, `ui-test`, `device-test`, and authorized `release` | Existing App Store Connect issuer identifier supplied by Central. Credential presence does not grant release authority. |
-| `CI_APP_STORE_CONNECT_API_KEY_P8_BASE64` | macOS `build`, `test`, `full`, `ui-test`, `device-test`, and authorized `release` | Existing App Store Connect API key material supplied by Central. Credential presence does not grant release authority. |
+| `CI_PROTECTED_DEPLOYED_CONFORMANCE` | `protected_deployed_conformance` Linux test only | Informational `true`/`false`; protected targets, scenarios, credentials and identity values are passed only to the separately executed protected certifier, not through `CI_INPUTS_JSON`. |
+| `CI_APPLE_TEAM_ID` | macOS `build`, `test`, `ui-test`, `device-test`, and authorized `release` | Existing Apple signing team identifier supplied by Central. Credential presence does not grant release authority. |
+| `CI_APP_STORE_CONNECT_KEY_ID` | macOS `build`, `test`, `ui-test`, `device-test`, and authorized `release` | Existing App Store Connect API key identifier supplied by Central. Credential presence does not grant release authority. |
+| `CI_APP_STORE_CONNECT_ISSUER_ID` | macOS `build`, `test`, `ui-test`, `device-test`, and authorized `release` | Existing App Store Connect issuer identifier supplied by Central. Credential presence does not grant release authority. |
+| `CI_APP_STORE_CONNECT_API_KEY_P8_BASE64` | macOS `build`, `test`, `ui-test`, `device-test`, and authorized `release` | Existing App Store Connect API key material supplied by Central. Credential presence does not grant release authority. |
 
 Repository stdout/stderr is captured automatically by Central. The primary Central log path
 (`CI_LOG`), `RUNNER_TEMP`, credential files, runner labels, secrets and S3 object keys are internal
@@ -341,7 +338,7 @@ then maps those semantic values to product-owned commands. It must not treat the
 argv or shell text.
 
 For ordinary validation, the optional `build_configuration` semantic is deliberately finite:
-`debug` or `release`. It is admitted only for `build`, `test`, and `full`. This is a
+`debug` or `release`. It is admitted only for `build` and `test`. This is a
 configuration intent, not an Xcode/Gradle argument: the repository translates the value into its
 own toolchain terminology. Absence means the repository's reviewed default. The value does not
 authorize signing, provisioning, TestFlight/App Store publication, or the generic `release`
@@ -450,9 +447,9 @@ The fixed endpoint/bucket/optional-region/read-only credentials remain Central s
 
 ### Protected deployed-conformance descriptor
 
-The generic capability authorization remains in `repository_ci.capabilities`. When `protected_deployed_conformance` is granted, the same private project state must also carry a separate `protected_deployed_conformance` descriptor. It is not a public workflow input. Schema version 2 binds exactly one repository, the `full` operation, one tracked `scripts/*.py` or `tools/*.py` no-argv entrypoint, a finite environment projection, the canonical SemVer release version, and a bounded same-origin reset/readback plan. The confidential target URLs, compressed scenario JSON and setup credential remain fixed Central secrets and are never stored in Agent State.
+The generic capability authorization remains in `repository_ci.capabilities`. When `protected_deployed_conformance` is granted, the same private project state must also carry a separate `protected_deployed_conformance` descriptor. It is not a public workflow input. Schema version 2 binds exactly one repository, the `test` operation, one tracked `scripts/*.py` or `tools/*.py` no-argv entrypoint, a finite environment projection, the canonical SemVer release version, and a bounded same-origin reset/readback plan. The confidential target URLs, compressed scenario JSON and setup credential remain fixed Central secrets and are never stored in Agent State.
 
-The environment projection maps only the finite bundle fields (`httpsTarget`, `wssTarget`, the two mode-0600 scenario paths, `setupCredential`, canonical `releaseVersion`, run id and a fixed live flag) to repository-owned variable names. Git SHAs, image/chart digests, deployed digests and environment hashes are not part of this release-identity projection. Central rejects duplicate names and Central-owned prefixes such as `CI_`, `GITHUB_`, `RUNNER_`, `AGENT_STATE_`, registry, S3, Cloudflare Access or runner credential variables. The protected certifier is executed only after the normal tracked `full` entrypoint succeeds. Its stdout must be one bounded JSON object; protected targets, scenario paths and setup credentials are rejected from the retained evidence.
+The environment projection maps only the finite bundle fields (`httpsTarget`, `wssTarget`, the two mode-0600 scenario paths, `setupCredential`, canonical `releaseVersion`, run id and a fixed live flag) to repository-owned variable names. Git SHAs, image/chart digests, deployed digests and environment hashes are not part of this release-identity projection. Central rejects duplicate names and Central-owned prefixes such as `CI_`, `GITHUB_`, `RUNNER_`, `AGENT_STATE_`, registry, S3, Cloudflare Access or runner credential variables. The protected certifier is executed only after the normal tracked `test` entrypoint succeeds. Its stdout must be one bounded JSON object; protected targets, scenario paths and setup credentials are rejected from the retained evidence.
 
 The reset descriptor is lifecycle-only: it cannot change conformance expectations or pass/defer decisions. It may perform one same-origin authenticated POST/PATCH/DELETE with a subject selected from a protected scenario, followed by one same-origin GET readback whose exact scalar JSON-pointer value is checked. Redirects, transport errors, missing selectors, non-200 statuses, failed readback or incomplete private-file cleanup fail the Repository CI operation.
 
@@ -627,7 +624,7 @@ these key layouts:
 - `logs/<project>/<request_id>/<stage>/<file>` one-object logs of the restored workflows behind ci-xcode and
   ci-gradle (`repository.yml`, `android.yml`, `apple.yml`, `apple-binary.yml`, `apple-swiftpm.yml`, `maven.yml`).
   `<stage>` is the broker operation the entry workflow's `dispatch` job is named after (`lint`, `test`, `build`,
-  `full`, `ui-test`, `release`), so `agent-runner ci logs <id> --stage <operation>` finds it. The text log is
+  `ui-test`, `release`), so `agent-runner ci logs <id> --stage <operation>` finds it. The text log is
   `final.log` when its job is the only log producer of the stage (a single-OS repository plan, the Android Play and
   Apple TestFlight release); otherwise each job keeps an OS- or workflow-distinct `.txt` name in the same folder.
   The seed, the live checkpoint and the final upload of one job share that one key.
