@@ -2,8 +2,9 @@
 # agent runner (or the ci-broker), which finds the run by the request id in run-name. No Agent State. Central installs no
 # language toolchain: the repository's own tracked .ci/<stage>.sh (build, test, full; lint when present) runs in the Central-fixed
 # toolchain image (scripts/ci/dotnet-container), one stage after the other in ONE job ('dotnet / stages'). Operation release (#1302)
-# runs that whole ladder and then the Central image+Helm release stage (ci-oci-release-stage.yml, as ci-python.yml and ci-node.yml;
-# tag only, tag = root VERSION); there is no ui-test.
+# runs that whole ladder, then (only for a repository that tracks .ci/production-backup-rehearsal.sh) the production-backup rehearsal
+# gate (ci-dotnet-rehearsal-stage.yml, the one job that holds the read-only BACKUP_S3_* credential), and then the Central image+Helm
+# release stage (ci-oci-release-stage.yml, as ci-python.yml and ci-node.yml; tag only, tag = root VERSION); there is no ui-test.
 name: Central CI dotnet
 
 run-name: CI dotnet ${{ inputs.request_id }}
@@ -132,9 +133,36 @@ jobs:
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
       S3_BUCKET: ${{ secrets.S3_BUCKET }}
 
-  release:
+  # The production-backup rehearsal gate (IncomeTax #329): runs only for operation release, after the whole ladder passed, and the
+  # release job below needs it to succeed, so a failing rehearsal publishes nothing. Opt-in: a repository without a tracked
+  # .ci/production-backup-rehearsal.sh gets a succeeded job that reports `rehearsal skipped`. The read-only backup credential is
+  # passed to this job only (never to the ladder stages and never to the release job).
+  rehearsal:
     needs: [plan, dotnet]
     if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' }}
+    uses: ./.github/workflows/ci-dotnet-rehearsal-stage.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      runner_label: ${{ needs.plan.outputs.runner_label }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+      BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+      BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
+      BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+      BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+
+  release:
+    needs: [plan, dotnet, rehearsal]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' && needs.rehearsal.result == 'success' }}
     uses: ./.github/workflows/ci-oci-release-stage.yml
     with:
       request_id: ${{ inputs.request_id }}

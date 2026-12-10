@@ -11,7 +11,7 @@ Central installs **no language toolchain** for this workflow. It runs the reposi
 | `build` | `.ci/build.sh` | same |
 | `test` | `.ci/test.sh` | same |
 | `full` | `.ci/test-full.sh` | same |
-| `release` | none: publishes what `.ci/release.json` declares | fails with the missing file named |
+| `release` | none: publishes what `.ci/release.json` declares, after the optional `.ci/production-backup-rehearsal.sh` gate | fails with the missing file named |
 
 The ladder is the runner hierarchy `lint < build < test < full` (ci-workflows #1234): a request for `test` runs
 `lint`, `build` and `test` as stages, one after the other in ONE job (`dotnet / stages`). A failed `lint` is a warning
@@ -27,7 +27,7 @@ tracked regular file with mode `100755`; anything else fails closed. The script 
 
 `release` (ci-workflows #1302) runs the whole ladder `lint`, `build`, `test` and `full` in `dotnet / stages` (the top for the
 decision is `full`: a failed lint is only a warning; a missing `.ci/test-full.sh` fails the request, so a release is never
-published without the full gate) and then, only when that job succeeded, the same Central image+Helm release stage as
+published without the full gate) and then, only when that job succeeded, the production-backup rehearsal gate (below) and then the same Central image+Helm release stage as
 `ci-node.yml` and `ci-python.yml` (`ci-oci-release-stage.yml`, `actions/ci-release`, `scripts/ci/ci_release.py`; job `release / release`).
 It is accepted **from an immutable tag only** (`is_tag true`; `plan` rejects a branch request) and the tag must equal the tracked
 root `VERSION` (plain SemVer, `feature-specs/release.md`). The repository declares what to publish in the tracked
@@ -35,8 +35,33 @@ root `VERSION` (plain SemVer, `feature-specs/release.md`). The repository declar
 see `docs/ci-conventions/node.md`). The stage builds each image and chart without the registry write credential, then publishes
 `git.faruqi.dev/mimranfaruqi/<image>:<VERSION>` and `oci://git.faruqi.dev/mimranfaruqi/helm-charts/<chart>:<VERSION>`
 immutably (an existing version fails the run), reads the result back authenticated and writes `release-evidence.json`. The
-repository's own `.ci/release.sh`, if any, is not used by this route. The image build is a Docker build of the declared
+repository's own `.ci/release.sh`, if any, is not used by this route (the rehearsal gate is a separate Central job, not a hook of `release.sh`). The image build is a Docker build of the declared
 Dockerfile on the runner, not inside the fixed toolchain container.
+
+## Production-backup rehearsal gate (before publication)
+
+Job `rehearsal` (`ci-dotnet-rehearsal-stage.yml`, `scripts/ci/ci_run_dotnet_rehearsal.py`) runs only for operation `release`, after the
+whole ladder passed and before the image+Helm stage; the `release` job `needs` it and starts only when it succeeded, so a failing
+rehearsal publishes nothing.
+
+- **Opt-in per repository**: it executes only when the tagged source tracks `.ci/production-backup-rehearsal.sh`. Without it the job
+  reports `rehearsal skipped`, succeeds and the release proceeds as before. A tracked file that is not a regular `100755` file fails closed.
+- **Execution**: the same fixed container as the stages (`docker_run_argv`: host network, host Docker socket for a throwaway PostgreSQL,
+  runner uid, `no-new-privileges`), `./.ci/production-backup-rehearsal.sh` without arguments, `CI_OPERATION=release`. Repository code owns
+  backup selection, restore, migrations, application health and cleanup; the host needs the repository's own tools (it may fetch checksummed
+  tools itself). The Docker image build of the release stage is a separate later job.
+- **Interface to the script**: exit `0` passes; any other exit code fails the gate and the release.
+- **Credential**: read-only backup-store access, from the Central secrets `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`,
+  `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` (all four required once the script exists; the gate fails closed and names
+  the missing variables, never a value) and `BACKUP_S3_REGION` (optional). They are the same secrets as the `backup_s3_read` capability of
+  `repository.yml` (`docs/repository-ci.md`) and must be read-only; a write-capable credential must not be stored under these names. They
+  reach exactly one step, `Run the rehearsal ...`, as `CI_SECRET_BACKUP_S3_*` (so every value is redacted from the log) and are handed to the
+  script as `CI_BACKUP_S3_ENDPOINT`, `CI_BACKUP_S3_BUCKET`, `CI_BACKUP_S3_REGION`, `CI_BACKUP_S3_ACCESS_KEY_ID` and
+  `CI_BACKUP_S3_SECRET_ACCESS_KEY` through the environment of the `docker run` client (named without value on its command line). The ladder
+  stages, the `release` job and `ci-dotnet-stage.yml` never receive them.
+- **Logs**: Loki stream `stage=rehearsal`; the Actions log shows status lines and the static steps `rehearsal passed|failed|skipped`.
+- **Not changed**: the ci-broker workflow allow-list (the new file is a reusable workflow called by `ci-dotnet.yml`) and the cache rules (the
+  gate job saves and restores no cache; its toolchain image is built once more).
 
 ## The fixed toolchain profile
 

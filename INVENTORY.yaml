@@ -23,6 +23,7 @@ workflows:
   ci_python_stage: .github/workflows/ci-python-stage.yml
   ci_dotnet: .github/workflows/ci-dotnet.yml
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
+  ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
   apple_credential_preflight: .github/workflows/apple-credential-preflight.yml
   github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
@@ -47,6 +48,7 @@ scripts:
   ci_run_xcode_job: scripts/ci/ci_run_xcode_job.py
   ci_run_job: scripts/ci/ci_run_job.py
   ci_run_container_job: scripts/ci/ci_run_container_job.py
+  ci_run_dotnet_rehearsal: scripts/ci/ci_run_dotnet_rehearsal.py
   dotnet_container_profile: scripts/ci/dotnet-container/Dockerfile
   ci_cache: scripts/ci/ci_cache.py
   ci_cache_prune: scripts/ci/ci_cache_prune.py
