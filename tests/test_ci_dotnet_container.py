@@ -306,6 +306,7 @@ class ImageAndCacheMountTests(unittest.TestCase):
         self.assertIn("-v /w/ci-work/cache/pnpm-store:/w/ci-work/cache/pnpm-store", text)
         self.assertIn("NUGET_PACKAGES=/w/ci-work/cache/nuget", text)
         self.assertIn("npm_config_store_dir=/w/ci-work/cache/pnpm-store", text)
+        self.assertIn("pnpm_config_store_dir=/w/ci-work/cache/pnpm-store", text)  # pnpm 11+/12 ignore npm_config_store_dir
         self.assertNotIn("/w/ci-work/cache/image", text)  # the image archive is never visible to a stage
         plain = " ".join(job.docker_run_argv(source=Path("/w/source"), work_dir=Path("/w/ci-work"), home="/w/home", relative=".ci/test.sh",
                                              stage="test", uid=1, gid=2, socket_gid=3, extra_env={}))

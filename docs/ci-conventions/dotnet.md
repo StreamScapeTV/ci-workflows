@@ -66,7 +66,7 @@ dedicated Linux runner with Docker (the existing `ubuntu-latest` and `ubuntu-lat
 The child environment of `ci_run_stage.py` (no `CI_SECRET_*`, no Actions runtime tokens), the ephemeral home with the
 registry/Git credential files the other Central workflows already give product scripts (as in Node, Gradle), the source tree, the
 `CI_LOG_DIR`/`CI_ARTIFACT_DIR`/`CI_PROGRESS_FILE` paths and the Docker socket. Fixed tool settings (`DOTNET_CLI_HOME`,
-`COREPACK_HOME`, telemetry off) live in the ephemeral home; `NUGET_PACKAGES` and the pnpm store (`npm_config_store_dir`) point at the
+`COREPACK_HOME`, telemetry off) live in the ephemeral home; `NUGET_PACKAGES` and the pnpm store (`pnpm_config_store_dir`, plus `npm_config_store_dir` for older pnpm) point at the
 persistent cache directories below, mounted at their host path under `<runner temp>/ci-work/cache/`.
 
 ## Caches (owner decision 10 Dec 2026: cache the .NET route, keep the shared 10 GB budget safe)
