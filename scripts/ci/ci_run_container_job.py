@@ -87,7 +87,7 @@ def resolve_script(source: Path, stage: str):
 
 
 def docker_run_argv(*, source: Path, work_dir: Path, home: str, relative: str, stage: str, uid: int, gid: int,
-                    socket_gid: int, extra_env: dict, cache_dir: str = "") -> list:
+                    socket_gid: int, extra_env: dict, cache_dir: str = "", passed_names: tuple = ()) -> list:
     """The one fixed ``docker run`` of a stage. Paths are mounted at their host path so tools that hand paths to the
     host daemon (Testcontainers bind mounts) see the same location."""
     argv = ["docker", "run", "--rm", "--init", "--platform", PLATFORM, "--network", "host", "--user", f"{uid}:{gid}", "--group-add", str(socket_gid),
@@ -98,7 +98,7 @@ def docker_run_argv(*, source: Path, work_dir: Path, home: str, relative: str, s
             "-v", f"{home}:{home}", "-v", f"{DOCKER_SOCKET}:{DOCKER_SOCKET}"]
     for directory in cache_dirs(cache_dir).values():
         argv += ["-v", f"{directory}:{directory}"]
-    for name in PASSED_NAMES:
+    for name in (*PASSED_NAMES, *passed_names):  # a name without value: the docker client reads it from its own environment
         argv += ["-e", name]
     for name, value in {**tool_environment(home, cache_dir), **extra_env}.items():
         argv += ["-e", f"{name}={value}"]

@@ -145,7 +145,7 @@ class WorkflowTests(unittest.TestCase):
         node = workflow("ci-node.yml")
         on = entry.get("on") or entry[True]
         self.assertEqual(set(on["workflow_dispatch"]["inputs"]), set((node.get("on") or node[True])["workflow_dispatch"]["inputs"]))
-        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "release"})
+        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release"})
         self.assertEqual(entry["jobs"]["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
         self.assertIn("--ecosystem dotnet", (WORKFLOWS / "ci-dotnet.yml").read_text())
         self.assertEqual(entry["jobs"]["dotnet"]["secrets"], {k: v for k, v in node["jobs"]["node"]["secrets"].items()})
@@ -157,8 +157,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(release["uses"], python["jobs"]["release"]["uses"])
         self.assertEqual(release["with"], python["jobs"]["release"]["with"])
         self.assertEqual(release["secrets"], python["jobs"]["release"]["secrets"])
-        self.assertEqual(release["needs"], ["plan", "dotnet"])
+        self.assertEqual(release["needs"], ["plan", "dotnet", "rehearsal"])
         self.assertIn("needs.dotnet.result == 'success'", release["if"])
+        self.assertIn("needs.rehearsal.result == 'success'", release["if"])
         self.assertIn("'release'", release["if"])
         self.assertIn("!cancelled()", release["if"])
         # the stages job never receives the release stage, and a release decides on the full ladder
@@ -198,7 +199,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(inventory["workflows"]["ci_dotnet_stage"], ".github/workflows/ci-dotnet-stage.yml")
         self.assertEqual(inventory["scripts"]["ci_run_container_job"], "scripts/ci/ci_run_container_job.py")
         self.assertIn("ci-dotnet.yml", (WORKFLOWS / "self-check.yml").read_text())
-        for name in ("ci-dotnet.yml", "ci-dotnet-stage.yml"):
+        self.assertEqual(inventory["workflows"]["ci_dotnet_rehearsal_stage"], ".github/workflows/ci-dotnet-rehearsal-stage.yml")
+        self.assertEqual(inventory["scripts"]["ci_run_dotnet_rehearsal"], "scripts/ci/ci_run_dotnet_rehearsal.py")
+        self.assertIn("ci-dotnet-rehearsal-stage.yml", (WORKFLOWS / "self-check.yml").read_text())
+        for name in ("ci-dotnet.yml", "ci-dotnet-stage.yml", "ci-dotnet-rehearsal-stage.yml"):
             text = (WORKFLOWS / name).read_text()
             for forbidden in ("MIRROR", "CF_ACCESS", "AGENT_STATE", "/rest/v1/"):
                 self.assertNotIn(forbidden, text)
