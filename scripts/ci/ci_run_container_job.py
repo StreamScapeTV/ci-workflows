@@ -67,6 +67,9 @@ def tool_environment(home: str, cache_dir: str = "") -> dict:
     }
     if caches:
         environment["NUGET_PACKAGES"] = caches["nuget"]
+        # pnpm 11+ reads its settings from pnpm_config_* (npm_config_* only for npm settings), pnpm 9/10 from npm_config_*:
+        # the first proof run (#1302) saved no pnpm cache because only the npm_config_ name was set and the store stayed elsewhere.
+        environment["pnpm_config_store_dir"] = caches["pnpm"]
         environment["npm_config_store_dir"] = caches["pnpm"]
     return environment
 
@@ -225,6 +228,10 @@ def main(argv=None) -> int:
         return ci_run_job.run_logged(command, source, env_for(stage), [logs[stage]])
 
     results = run_ladder(stages, args.top, commands, run_stage)
+    pnpm_dir = cache_dirs(cache_dir).get("pnpm")
+    if pnpm_dir and active:  # make an ignored store setting visible in the log instead of a silent skipped cache save
+        count = sum(1 for _ in Path(pnpm_dir).rglob("*") if _.is_file())
+        logs[active[-1]].add(f"== pnpm-store: {count} file(s) in the cache directory ==\n".encode())
     for stage in stages:
         if results[stage] == "skipped" and commands[stage]:
             logs[stage].add(b"== stage skipped: an earlier stage of the ladder failed ==\n")
