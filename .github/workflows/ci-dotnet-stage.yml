@@ -5,6 +5,10 @@
 # static step names the broker reads (stage <op> requested / passed / failed / skipped). A lint failure is a warning unless lint is
 # the requested top operation. Credentials are fixed for this purpose and passed explicitly (never inherited wholesale); none reaches
 # the container.
+# Caches (docs/ci-conventions/dotnet.md, ci-workflows #1302): the toolchain image (zstd of `docker save`, keyed by the Dockerfile
+# hash), the NuGet packages (keyed by the repository's Directory.Packages.props / packages.lock.json) and the pnpm store (keyed by
+# pnpm-lock.yaml) go through actions/ci-cache with pure content-hash keys. Only the integration branch saves, only when the exact key
+# is missing and the request succeeded; every other ref restores only. Together at most ~1.2 GB of the shared 10 GB.
 name: Central CI dotnet stages
 
 "on":
@@ -145,6 +149,45 @@ jobs:
             chmod 600 "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
           done
 
+      - name: Restore the toolchain image cache
+        id: cache_image
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: restore
+          log_path: ${{ runner.temp }}/ci-work/stage-${{ fromJSON(inputs.stages)[0] }}.log
+          kind: dotnet-image
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}/ci-work/cache
+          token: ${{ steps.setup.outputs.token }}
+
+      - name: Restore the NuGet package cache
+        id: cache_nuget
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: restore
+          log_path: ${{ runner.temp }}/ci-work/stage-${{ fromJSON(inputs.stages)[0] }}.log
+          kind: dotnet-nuget
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}/ci-work/cache
+          token: ${{ steps.setup.outputs.token }}
+
+      - name: Restore the pnpm store cache
+        id: cache_pnpm
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: restore
+          log_path: ${{ runner.temp }}/ci-work/stage-${{ fromJSON(inputs.stages)[0] }}.log
+          kind: dotnet-pnpm
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}/ci-work/cache
+          token: ${{ steps.setup.outputs.token }}
+
       - name: Start live log stream to Loki (lint)
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
         uses: ./central-ci/actions/loki-log-stream
@@ -217,9 +260,14 @@ jobs:
           REQUEST_ID: ${{ inputs.request_id }}
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+          # A freshly built image is archived only where the cache save step may store it (integration branch, exact key missing).
+          IMAGE_CACHE_WRITE: ${{ steps.cache_image.outputs.enabled == 'true' && steps.cache_image.outputs.save_allowed == 'true' && steps.cache_image.outputs.exact_hit != 'true' }}
         run: |
           set -Eeuo pipefail
+          cache_args=(--cache-dir "${RUNNER_TEMP}/ci-work/cache")
+          if test "${IMAGE_CACHE_WRITE}" = true; then cache_args+=(--image-cache-write); fi
           python3 central-ci/scripts/ci/ci_run_container_job.py \
+            "${cache_args[@]}" \
             --stages "${STAGES}" \
             --top "${TOP}" \
             --source source \
@@ -229,6 +277,60 @@ jobs:
             --s3-base "logs/${REPOSITORY##*/}/${REQUEST_ID}/" \
             --home "${AUTH_HOME}" \
             --git-config "${GIT_CONFIG_PATH}"
+
+      - name: Save the toolchain image cache (integration branch, exact key missing)
+        # Content-hash key, one entry per key: saved only by the integration branch, only when the request succeeded and only
+        # when the exact key does not exist yet; never a `-partial` entry (see actions/ci-cache).
+        if: ${{ always() && steps.setup.outcome == 'success' && steps.run.outcome != 'skipped' }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: save
+          log_path: ${{ runner.temp }}/ci-work/stage-${{ fromJSON(inputs.stages)[0] }}.log
+          kind: dotnet-image
+          save_partial: "false"
+          complete: ${{ steps.run.outcome == 'success' && steps.run.outputs.request_ok == 'true' }}
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}/ci-work/cache
+          token: ${{ steps.setup.outputs.token }}
+          secrets_to_guard: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+
+      - name: Save the NuGet package cache (integration branch, exact key missing)
+        # Content-hash key, one entry per key: saved only by the integration branch, only when the request succeeded and only
+        # when the exact key does not exist yet; never a `-partial` entry (see actions/ci-cache).
+        if: ${{ always() && steps.setup.outcome == 'success' && steps.run.outcome != 'skipped' }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: save
+          log_path: ${{ runner.temp }}/ci-work/stage-${{ fromJSON(inputs.stages)[0] }}.log
+          kind: dotnet-nuget
+          save_partial: "false"
+          complete: ${{ steps.run.outcome == 'success' && steps.run.outputs.request_ok == 'true' }}
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}/ci-work/cache
+          token: ${{ steps.setup.outputs.token }}
+          secrets_to_guard: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+
+      - name: Save the pnpm store cache (integration branch, exact key missing)
+        # Content-hash key, one entry per key: saved only by the integration branch, only when the request succeeded and only
+        # when the exact key does not exist yet; never a `-partial` entry (see actions/ci-cache).
+        if: ${{ always() && steps.setup.outcome == 'success' && steps.run.outcome != 'skipped' }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: save
+          log_path: ${{ runner.temp }}/ci-work/stage-${{ fromJSON(inputs.stages)[0] }}.log
+          kind: dotnet-pnpm
+          save_partial: "false"
+          complete: ${{ steps.run.outcome == 'success' && steps.run.outputs.request_ok == 'true' }}
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}/ci-work/cache
+          token: ${{ steps.setup.outputs.token }}
+          secrets_to_guard: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
 
       - name: Stop live log stream and flush the rest (lint)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
