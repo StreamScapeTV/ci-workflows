@@ -26,10 +26,10 @@ import sys
 
 ORGANIZATION = "StreamScapeTV"
 MAX_OPTIONS_BYTES = 4096
-# Hierarchy lint < test < build: the top requested operation runs every operation below it as a stage.
-HIERARCHY = ("lint", "test", "build")
+# Hierarchy lint < build < test (the runner order, #1304): the top requested operation runs every operation below it as a stage.
+HIERARCHY = ("lint", "build", "test")
 OPERATIONS = {name: HIERARCHY[: index + 1] for index, name in enumerate(HIERARCHY)}
-# Ecosystems whose workflow also publishes (operation release runs lint, test, build, release).
+# Ecosystems whose workflow also publishes (operation release runs lint, build, test, release).
 RELEASE_ECOSYSTEMS = ("node", "python", "xcode", "gradle", "dotnet")
 RELEASE_OPERATIONS = {**OPERATIONS, "release": (*HIERARCHY, "release")}
 # The .NET container workflow (ci-dotnet.yml, #1302) follows the runner hierarchy lint < build < test (#1234; no full, #1304). Its operation
