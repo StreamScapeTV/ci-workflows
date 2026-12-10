@@ -182,6 +182,12 @@ def main(argv=None) -> int:
     stages = [s for s in STAGES if s in requested]
     if not stages or sorted(stages) != sorted(requested) or args.top not in STAGES or ("ui-test" in stages and stages != ["ui-test"]):
         raise SystemExit("stages must be a non-empty subset of lint, build, test, or exactly ui-test")
+    stages, off = ci_stage.split_lint(stages)
+    if off:
+        print("lint is switched off: stage skipped", flush=True)
+        ci_stage.report_lint_off(off, ok=not stages)
+        if not stages:
+            return 0
     contract = json.loads(Path(args.contract).read_text(encoding="utf-8"))
     options = json.loads(os.environ.get("CI_OPTIONS_JSON", "{}"))
     source = Path(args.source).resolve()

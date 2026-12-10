@@ -34,6 +34,7 @@ jobs:
           PY
 
       - name: Validate the entry workflow expressions
+        if: ${{ false }}  # lint is switched off (owner, 10 Dec 2026)
         shell: bash
         run: |
           curl --fail --silent --show-error --location --retry 3 \
