@@ -137,6 +137,8 @@ def report(environ: Mapping[str, str], opener=urllib.request.urlopen, sleep=time
     # Agent State takes passed and failed only from a run that started
     if state in ("passed", "failed") and row.get("state") != "running":
         code = send({"state": "running", "log_prefix": prefix})
+        if code == "already_final":
+            return "the request has ended already"
         if code != "ok":
             raise RuntimeError(code)
     reached = stages(jobs, environ.get("OPERATION", ""), state)
