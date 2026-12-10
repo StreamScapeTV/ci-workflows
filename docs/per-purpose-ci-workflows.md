@@ -160,7 +160,9 @@ it pushes the file line by line every 2 s to Loki on the private network (`loki_
 classifier as the agent-runner's), so the lines and their fields are visible in Grafana while the job runs
 (`{request_id="<id>"} | level="error"` lists the errors). No log object is written to S3 and Loki takes no
 credential. The stage runner redacts every `CI_SECRET_*` value before it writes the log. A cancelled run
-still flushes: the stop step runs with `if: always()`. A failed push, or a Loki that is not reachable, fails
+still flushes: the stop step runs with `if: always()`. The reachability check tries 4 times (8 s connect timeout,
+3 s pause), because a joined private network does not prove its route is ready yet. A failed push, or a Loki that
+stays unreachable, fails
 the job with a `Loki log push failed` message (logs never go to the Actions log).
 
 ## DECISION FOR THE OWNER: capabilities fixed per workflow
