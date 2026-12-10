@@ -4,7 +4,8 @@
 # toolchain image (scripts/ci/dotnet-container), one stage after the other in ONE job ('dotnet / stages'). Operation release (#1302)
 # runs that whole ladder, then (only for a repository that tracks .ci/production-backup-rehearsal.sh) the production-backup rehearsal
 # gate (ci-dotnet-rehearsal-stage.yml, the one job that holds the read-only BACKUP_S3_* credential), and then the Central image+Helm
-# release stage (ci-oci-release-stage.yml, as ci-python.yml and ci-node.yml; tag only, tag = root VERSION); there is no ui-test.
+# release stage (ci-oci-release-stage.yml, as ci-python.yml and ci-node.yml; tag only, tag = root VERSION). Operation ui-test (#1303) is outside that ladder: it runs only the
+# repository's tracked .ci/test-ui.sh, as one stage of the same job and container.
 name: Central CI dotnet
 
 run-name: CI dotnet ${{ inputs.request_id }}
@@ -29,7 +30,7 @@ run-name: CI dotnet ${{ inputs.request_id }}
         type: string
         required: true
       operation:
-        description: Top operation lint, build, test, full or release; every operation below it runs first as a stage (lint < build < test < full < release)
+        description: Top operation lint, build, test, full, ui-test or release; every operation below it runs first as a stage (lint < build < test < full < release); ui-test is outside the ladder and runs alone
         type: string
         required: true
       target:

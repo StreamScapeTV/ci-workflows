@@ -11,21 +11,39 @@ Central installs **no language toolchain** for this workflow. It runs the reposi
 | `build` | `.ci/build.sh` | same |
 | `test` | `.ci/test.sh` | same |
 | `full` | `.ci/test-full.sh` | same |
+| `ui-test` | `.ci/test-ui.sh` (outside the ladder, below) | fails with the missing file named |
 | `release` | none: publishes what `.ci/release.json` declares, after the optional `.ci/production-backup-rehearsal.sh` gate | fails with the missing file named |
 
 The ladder is the runner hierarchy `lint < build < test < full` (ci-workflows #1234): a request for `test` runs
 `lint`, `build` and `test` as stages, one after the other in ONE job (`dotnet / stages`). A failed `lint` is a warning
 (reported, never fails a `build`/`test`/`full` request); a failed `build`, `test` or `full` stops the later stages (reported
-`skipped`) and fails the request. There is no `ui-test` (the product's Playwright setup installs browser system packages as
-root). A script must be a
+`skipped`) and fails the request. A script must be a
 tracked regular file with mode `100755`; anything else fails closed. The script is executed as `./.ci/<name>.sh` without arguments
 (`CI_HOST_OS=linux`) with the usual `CI_HOST_OS`, `CI_OPERATION`, `CI_INPUTS_JSON`, `CI_LOG_DIR`, `CI_ARTIFACT_DIR`, `CI_PROGRESS_FILE`, `CI_HOST_CLASS`
 (`docs/repository-ci.md`). Product scripts that already include the lower stages (a `test-full.sh` that calls `build.sh` and
 `test.sh`) repeat that work unless the repository avoids it (see "Product scripts and repeated work").
 
+## Operation `ui-test` (ci-workflows #1303)
+
+`ui-test` is its own operation outside the ladder, as in the other ecosystems: it runs **only** the tracked `.ci/test-ui.sh` as the one
+stage `ui-test` (never `lint`, `build`, `test` or `full` before it, and never as part of `release`; a request mixing it with ladder
+stages is refused). It needs no earlier stage because the product's browser suite starts its own API and web servers (a Playwright
+`webServer` that runs `dotnet run`/`next dev`). It runs in the same fixed container as the ladder (Node 22, corepack/pnpm, Docker
+socket for Testcontainers/PostgreSQL, runner uid, `no-new-privileges`), with the same NuGet and pnpm caches (no new cache entry) and
+the same Loki stage log (`stage=ui-test`); the job carries the static steps `stage ui-test requested|passed|failed|skipped`. A missing
+`.ci/test-ui.sh` fails the request. Accepted options are the reviewed `ui-test` fields of the contract (`product_target`, `ui_mode`,
+`test_selectors`). Nothing is uploaded: Playwright output written to `CI_ARTIFACT_DIR` is discarded with the job; the stage log is the evidence.
+
+Playwright needs the Chromium system libraries and the browser binary. The fixed image installs the **system libraries** as root at
+build time (`playwright install-deps chromium`, Playwright pinned by `ARG PLAYWRIGHT_VERSION`, which must equal the product's
+`@playwright/test`; currently 1.63.0). The **Chromium binary** is downloaded at run time by the repository's own script
+(`playwright install chromium`, into the ephemeral home); no browser is baked into the image. A stage runs as the runner uid without
+sudo, so a script must not call `playwright install --with-deps` on this route (it needs root); it runs `playwright install chromium`
+there (`--with-deps` stays for a local run as root or with sudo; the product chooses, for example from `/.dockerenv`).
+
 ## Operation `release`
 
-`release` (ci-workflows #1302) runs the whole ladder `lint`, `build`, `test` and `full` in `dotnet / stages` (the top for the
+`release` (ci-workflows #1302) never includes `ui-test`; it runs the whole ladder `lint`, `build`, `test` and `full` in `dotnet / stages` (the top for the
 decision is `full`: a failed lint is only a warning; a missing `.ci/test-full.sh` fails the request, so a release is never
 published without the full gate) and then, only when that job succeeded, the production-backup rehearsal gate (below) and then the same Central image+Helm release stage as
 `ci-node.yml` and `ci-python.yml` (`ci-oci-release-stage.yml`, `actions/ci-release`, `scripts/ci/ci_release.py`; job `release / release`).
@@ -70,6 +88,7 @@ environment map or runner selector can be supplied by a caller or a repository):
 
 - base image `mcr.microsoft.com/dotnet/sdk@sha256:aff8e56307cc...` (.NET 10 SDK on Ubuntu 24.04, pinned by digest),
 - Node 22.23.2 with `corepack enable` (tarball SHA-256 verified), Helm 3.18.6 (SHA-256 verified), `python3`, `jq`, `git`,
+- the Chromium system libraries for Playwright 1.63.0 (`install-deps chromium`, for `ui-test`; about +150-250 MB uncompressed image, every run builds the image so the build takes correspondingly longer),
 - `linux/amd64` only. Product package managers (pnpm) are pinned by the product (`packageManager`) and fetched by corepack.
 
 The job builds the image once per run (`docker build`, no registry push; a toolchain-image cache of ~440 MB showed no measurable
@@ -130,8 +149,8 @@ while the fingerprint matches, so a standalone local run still does everything.
 
 ## Profile entry
 
-`runner_config.ci.remote = {"workflow": "ci-dotnet.yml", "operations": {"build": {"options": {}}, "test": {"options": {}}, "full": {"options": {}}, "release": {"options": {}}}}`
-(lint only when the repository has `.ci/lint.sh`; `release` only for a repository with `.ci/release.json`). Options are the reviewed semantic fields of
+`runner_config.ci.remote = {"workflow": "ci-dotnet.yml", "operations": {"build": {"options": {}}, "test": {"options": {}}, "full": {"options": {}}, "ui-test": {"options": {}}, "release": {"options": {}}}}`
+(lint only when the repository has `.ci/lint.sh`; `ui-test` only when it has `.ci/test-ui.sh`; `release` only for a repository with `.ci/release.json`). Options are the reviewed semantic fields of
 `contracts/repository-ci-v1.json` (`build_configuration`, `test_selectors`, `product_target`).
 
 ## Where the output goes

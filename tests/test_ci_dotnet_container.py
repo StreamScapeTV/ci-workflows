@@ -37,10 +37,31 @@ class ValidationTests(unittest.TestCase):
         for operation, stages in expected.items():
             self.assertEqual(request(operation)["stages"], stages)
 
-    def test_ui_test_and_foreign_operations_are_not_operations(self):
-        for operation in ("ui-test", "quality", "device-test", "rm -rf /"):
+    def test_foreign_operations_are_not_operations(self):
+        for operation in ("quality", "device-test", "rm -rf /"):
             with self.assertRaises(SystemExit):
                 request(operation)
+
+    def test_ui_test_is_its_own_single_stage_outside_the_ladder(self):
+        self.assertEqual(request("ui-test")["stages"], ["ui-test"])
+        for operation in ("lint", "build", "test", "full"):
+            self.assertNotIn("ui-test", request(operation)["stages"])
+        self.assertEqual(request("ui-test", {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})["options"],
+                         {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})
+        for options in ({"build_configuration": "release"}, {"command": "ls"}):  # not allowed for ui-test
+            with self.assertRaises(SystemExit):
+                request("ui-test", options)
+
+    def test_release_never_includes_ui_test_and_ui_test_is_never_a_release_path(self):
+        tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
+                   ref="1.2.3", is_tag="true", operation="release", options_raw="{}")
+        self.assertNotIn("ui-test", validate.validate(**tag)["stages"])
+        ui = validate.validate(**{**tag, "operation": "ui-test"})
+        self.assertEqual(ui["stages"], ["ui-test"])
+        self.assertNotIn("release", ui["stages"])
+        # other ecosystems keep rejecting it
+        with self.assertRaises(SystemExit):
+            validate.validate(**{**tag, "ecosystem": "node", "operation": "ui-test"})
 
     def test_release_runs_the_whole_ladder_then_release_from_a_tag_only(self):
         tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
@@ -92,6 +113,44 @@ class LadderTests(unittest.TestCase):
         self.assertEqual(results, {"lint": "skipped", "build": "failed", "test": "skipped", "full": "skipped"})
         self.assertEqual(ran, ["build"])
         self.assertFalse(job.request_ok(["lint", "build", "test", "full"], results, "full"))
+
+
+class UiTestStageTests(unittest.TestCase):
+    def test_ui_test_runs_alone_with_its_own_script_and_decides_the_request(self):
+        self.assertEqual(job.SCRIPT["ui-test"], ".ci/test-ui.sh")
+        self.assertEqual(job.STAGES, ("lint", "build", "test", "full", "ui-test"))
+        self.assertNotIn("ui-test", job.LADDER)
+        ran = []
+        results = job.run_ladder(["ui-test"], "ui-test", {"ui-test": ".ci/test-ui.sh"}, lambda s: ran.append(s) or 1)
+        self.assertEqual((results, ran), ({"ui-test": "failed"}, ["ui-test"]))
+        self.assertFalse(job.request_ok(["ui-test"], results, "ui-test"))
+        self.assertEqual(job.run_ladder(["ui-test"], "ui-test", {"ui-test": None}, lambda s: 0), {"ui-test": "failed"})
+
+    def test_ui_test_cannot_be_mixed_with_ladder_stages(self):
+        for stages in ('["build","ui-test"]', '["lint","ui-test"]'):
+            with self.assertRaises(SystemExit):
+                job.main(["--stages", stages, "--top", "ui-test", "--contract", str(ROOT / "contracts/repository-ci-v1.json"),
+                          "--work-dir", "/nonexistent", "--log-dir", "/nonexistent", "--home", "/nonexistent"])
+
+    def test_the_script_is_resolved_like_the_ladder_scripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / ".ci").mkdir()
+            (root / ".ci/test-ui.sh").write_text("#!/usr/bin/env bash\n")
+            (root / ".ci/test-ui.sh").chmod(0o755)
+            subprocess.run(["git", "-C", str(root), "add", "--chmod=+x", ".ci/test-ui.sh"], check=True)
+            self.assertEqual(job.resolve_script(root, "ui-test"), ".ci/test-ui.sh")
+            self.assertIsNone(job.resolve_script(root, "full"))
+
+    def test_the_container_command_is_the_same_fixed_one(self):
+        argv = job.docker_run_argv(source=Path("/w/source"), work_dir=Path("/w/ci-work"), home="/w/home", relative=".ci/test-ui.sh",
+                                   stage="ui-test", uid=1001, gid=118, socket_gid=999, extra_env={})
+        self.assertEqual(argv[-2:], [job.IMAGE, "./.ci/test-ui.sh"])
+        self.assertIn("no-new-privileges", argv)
+        self.assertNotIn("--privileged", argv)
+        self.assertNotIn("--user", argv[argv.index("--user") + 1:] and ["root"])
+        self.assertEqual(argv[argv.index("--user") + 1], "1001:118")
 
 
 class ScriptResolutionTests(unittest.TestCase):
@@ -177,7 +236,7 @@ class WorkflowTests(unittest.TestCase):
         steps = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
         run = next(step for step in steps if step.get("id") == "run")
         self.assertIn("ci_run_container_job.py", run["run"])
-        for stage in ("lint", "build", "test", "full"):
+        for stage in ("lint", "build", "test", "full", "ui-test"):
             names = [s.get("name") for s in steps]
             for name in (f"stage {stage} requested", f"stage {stage} passed", f"stage {stage} failed", f"stage {stage} skipped",
                          f"Start live log stream to Loki ({stage})", f"Stop live log stream and flush the rest ({stage})"):
@@ -190,6 +249,10 @@ class WorkflowTests(unittest.TestCase):
     def test_the_toolchain_profile_is_pinned(self):
         text = (ROOT / "scripts/ci/dotnet-container/Dockerfile").read_text()
         self.assertRegex(text, r"(?m)^FROM mcr\.microsoft\.com/dotnet/sdk@sha256:[0-9a-f]{64}$")
+        self.assertRegex(text, r"(?m)^ARG PLAYWRIGHT_VERSION=1\.63\.0$")
+        self.assertIn('install-deps chromium', text)
+        run_lines = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
+        self.assertFalse([l for l in run_lines if re.search(r"playwright\S*\s+install\s", l)])  # no browser binary baked into the image
         self.assertEqual(len(re.findall(r"ARG (?:NODE|HELM)_SHA256=[0-9a-f]{64}", text)), 2)
         self.assertEqual(text.count("sha256sum --check --strict"), 2)
 
@@ -350,3 +413,17 @@ class ImageAndCacheMountTests(unittest.TestCase):
                 self.assertEqual([c[:2] for c in calls if c[0] != "log"], [("bash", "-c"), ("docker", "image")])
         finally:
             job.ci_run_job.run_logged, job.shutil.which = original, which
+
+
+class UiTestWorkflowTests(unittest.TestCase):
+    def test_release_job_never_receives_ui_test_and_the_stage_job_keeps_its_credentials_rules(self):
+        text = (WORKFLOWS / "ci-dotnet.yml").read_text()
+        self.assertIn('map(select(. != "release"))', text)
+        stage = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
+        run = next(step for step in stage if step.get("id") == "run")
+        self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(run))
+        # no new cache entry or upload step for ui-test: the cache kinds and steps are the existing two
+        cache_kinds = sorted({s["with"]["kind"] for s in stage if str(s.get("uses", "")).endswith("actions/ci-cache")})
+        self.assertEqual(cache_kinds, ["dotnet-nuget", "dotnet-pnpm"])
+        self.assertFalse([s for s in stage if "upload-artifact" in str(s.get("uses", ""))])
+        self.assertEqual(run["env"]["STAGES"], "${{ inputs.stages }}")
