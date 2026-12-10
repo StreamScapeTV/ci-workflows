@@ -259,15 +259,31 @@ class CliTests(unittest.TestCase):
             code = loki_stream.main(argv, environ if environ is not None else {})
         return code, err.getvalue()
 
-    def test_check_unreachable_returns_1_with_a_loki_message(self):
-        with mock.patch.object(loki_stream, "reachable", return_value=False):
+    def test_check_unreachable_returns_1_with_a_loki_message_after_every_attempt(self):
+        with mock.patch.object(loki_stream, "reachable", return_value="timed out") as reachable, \
+                mock.patch.object(loki_stream.time, "sleep") as sleep:
             code, err = self.run_main(["check", "--loki-url", URL])
         self.assertEqual(code, 1)
         self.assertIn("Loki log push failed", err)
+        self.assertIn("timed out", err)
+        self.assertEqual(reachable.call_count, loki_stream.CHECK_ATTEMPTS)
+        self.assertEqual(sleep.call_count, loki_stream.CHECK_ATTEMPTS - 1)
 
     def test_check_reachable_returns_0(self):
-        with mock.patch.object(loki_stream, "reachable", return_value=True):
+        with mock.patch.object(loki_stream, "reachable", return_value=""):
             self.assertEqual(self.run_main(["check", "--loki-url", URL])[0], 0)
+
+    def test_check_passes_when_the_route_comes_up_on_a_later_attempt(self):
+        with mock.patch.object(loki_stream, "reachable", side_effect=["timed out", "timed out", ""]) as reachable, \
+                mock.patch.object(loki_stream.time, "sleep"):
+            self.assertEqual(self.run_main(["check", "--loki-url", URL])[0], 0)
+        self.assertEqual(reachable.call_count, 3)
+
+    def test_one_attempt_does_not_wait(self):
+        with mock.patch.object(loki_stream, "reachable", return_value="timed out"), \
+                mock.patch.object(loki_stream.time, "sleep") as sleep:
+            self.assertEqual(self.run_main(["check", "--attempts", "1", "--loki-url", URL])[0], 1)
+        sleep.assert_not_called()
 
     def test_an_invalid_stage_is_refused_before_anything_starts(self):
         with mock.patch.object(loki_stream, "supervise") as supervise:
