@@ -670,12 +670,13 @@ jobs:
             fi
             verified_ladder="${verified_ladder:+${verified_ladder} }${stage_entry}"
           done
-          if test -z "${verified_ladder}" && { test "${LANE:-all}" = lint || test "${STAGE_LADDER}" = none; }; then
+          if test -z "${verified_ladder}" && test "${LANE:-all}" = lint; then
             # ci-workflows #1234: a source without .ci/lint.sh (an older branch) leaves the lint job nothing to run;
             # it ends green and says so, and never falls back to the requested operation's entrypoint.
             echo "no lint stage in this source: the lint job has nothing to run"
             verified_ladder=none
           fi
+          if test "${STAGE_LADDER}" = none; then verified_ladder=none; fi  # only lint was asked for, and it is off
           test -n "${verified_ladder}" || {
             echo "repository CI stage ladder is empty" >&2
             exit 2
