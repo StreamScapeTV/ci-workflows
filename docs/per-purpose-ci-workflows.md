@@ -265,8 +265,8 @@ workflows run that operation's `.ci` script (AS#1225).
 Every entry workflow (`ci-gradle.yml`, `ci-xcode.yml`, `ci-node.yml`, `ci-python.yml`) is dispatched with exactly these
 inputs: `request_id`, `repository`, `ref`, `is_tag`, `operation` (required: the top requested operation),
 `target` (optional, accepted and ignored) and `options` (JSON, default `{}`). Any other input makes GitHub
-answer 422, so the runner must not send more. `operation` today is `lint`, `test`, `build` or `release`; `full`
-and `ui-test` are rejected by `plan` until their workflows exist.
+answer 422, so the runner must not send more. `operation` today is `lint`, `test`, `build` or `release`; `ui-test`
+is rejected by `plan` until its workflow exists.
 
 Hierarchy: operation X runs every stage below it in the same run and the same job
 (`lint` < `build` < `test`): `lint` runs lint; `build` runs lint and build; `test` runs lint, build and test. The
