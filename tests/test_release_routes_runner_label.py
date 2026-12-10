@@ -2,7 +2,7 @@
 
 android.yml (Play), apple.yml (TestFlight), apple-swiftpm.yml and apple-binary.yml each have a hosted `resolve_host`
 job that runs ci_execution_class.py runner-label for the route's OS; the release job runs on its result. The label
-comes from the agent runner; no workflow calls Agent State.
+comes from the agent runner; no workflow calls Agent State for it.
 """
 from __future__ import annotations
 

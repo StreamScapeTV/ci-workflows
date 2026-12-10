@@ -58,7 +58,7 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
 Superseded for requests (AS#1225): it describes `ci-xcode-stage.yml`, which nothing calls until AS#1227 removes it. The
 restored workflows (`repository.yml`, and `maven.yml` for the library-package aggregate) and the Node and Python plan
 jobs take the runner label from the request (ci-workflows #1226; owner decision: GitHub workflows never call Agent State
-or the CI mirror). The agent runner reads `get_ci_runner_label(repository, os)` from Agent State and sends the label in
+or the CI mirror for it). The agent runner reads `get_ci_runner_label(repository, os)` from Agent State and sends the label in
 the existing `options` input as `options.runner_label` (a string); `central-ci-dispatch.yml` passes the options on as
 `request_options`. `ci_execution_class.py runner-label --repository <owner/name> --host-os linux|macos --options
 <json>` checks it against the reviewed labels (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->

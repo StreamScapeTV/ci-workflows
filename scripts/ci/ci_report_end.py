@@ -28,6 +28,9 @@ from agent_state_rpc import rpc_request  # noqa: E402
 OPERATIONS = ("lint", "test", "build", "ui-test", "release", "quality")
 ATTEMPTS = 3
 DELAY_SECONDS = 5
+# With these the slowest report (the job list, then three calls that each use every attempt) ends inside the step's limit.
+JOBS_TIMEOUT_SECONDS = 30
+CALL_TIMEOUT_SECONDS = 15
 
 
 def final_state(results: Sequence[str], cancelled: bool) -> str:
@@ -83,7 +86,7 @@ def run_jobs(environ: Mapping[str, str], opener=urllib.request.urlopen) -> list[
            f"/actions/runs/{environ['GITHUB_RUN_ID']}/jobs?filter=latest&per_page=100")
     request = urllib.request.Request(url, headers={"Authorization": "Bearer " + environ["GITHUB_TOKEN"],
                                                    "Accept": "application/vnd.github+json"})
-    with opener(request, timeout=30) as response:
+    with opener(request, timeout=JOBS_TIMEOUT_SECONDS) as response:
         return json.loads(response.read().decode())["jobs"]
 
 
@@ -96,7 +99,7 @@ def rpc(environ: Mapping[str, str], function: str, params: Mapping[str, object],
         if attempt:
             sleep(DELAY_SECONDS)
         try:
-            with opener(request, timeout=30) as response:
+            with opener(request, timeout=CALL_TIMEOUT_SECONDS) as response:
                 return json.loads(response.read().decode())
         except urllib.error.HTTPError as exc:
             code = f"http_{exc.code}"

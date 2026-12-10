@@ -135,6 +135,24 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(job["with"]["results"], "${{ join(needs.*.result, ' ') }}")
             self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
 
+    def test_the_report_job_cannot_fail_the_run_and_ends_in_time(self):
+        job = yaml.safe_load((ROOT / ".github/workflows/ci-report-end.yml").read_text())["jobs"]["report"]
+        self.assertIs(job["continue-on-error"], True)
+        for step in job["steps"]:
+            self.assertIs(step.get("continue-on-error"), True, step["name"])
+        self.assertLess(sum(step["timeout-minutes"] for step in job["steps"]), job["timeout-minutes"])
+        calls = 3  # the open runs, running, the end
+        slowest_call = (report_end.ATTEMPTS * report_end.CALL_TIMEOUT_SECONDS
+                        + (report_end.ATTEMPTS - 1) * report_end.DELAY_SECONDS)
+        self.assertLess(report_end.JOBS_TIMEOUT_SECONDS + calls * slowest_call, job["steps"][-1]["timeout-minutes"] * 60)
+
+    def test_a_cancelled_run_is_told_to_the_report(self):
+        steps = yaml.safe_load((ROOT / ".github/workflows/ci-report-end.yml").read_text())["jobs"]["report"]["steps"]
+        note = next(step for step in steps if step.get("if") == "${{ cancelled() }}")
+        self.assertEqual(note["run"], 'echo "RUN_CANCELLED=true" >> "${GITHUB_ENV}"')
+        self.assertLess(steps.index(note), len(steps) - 1)
+        self.assertEqual(steps[-1]["if"], "${{ always() }}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,13 +36,18 @@ jobs:
     # always(): also after a failed or a cancelled run
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The job never fails the run: ci-broker reads the run's conclusion as its verdict. Each step has its own limit and
+    # may fail; the job's limit is above their sum.
+    continue-on-error: true
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
     steps:
       - name: Check out Central CI helpers
         if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 3
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
@@ -54,11 +59,15 @@ jobs:
 
       - name: Note a cancelled run
         if: ${{ cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
         shell: bash
         run: echo "RUN_CANCELLED=true" >> "${GITHUB_ENV}"
 
       - name: Report the end of the run to Agent State
         if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 5
         shell: bash
         env:
           REQUEST_ID: ${{ inputs.request_id }}

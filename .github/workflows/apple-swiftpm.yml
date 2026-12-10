@@ -78,7 +78,7 @@ permissions:
 jobs:
   # Runner of the job below (ci-workflows #1240, #1238): options.runner_label of the request, which the agent runner
   # reads from Agent State and sends; it is required, an absent or unknown label fails the run, and a known label of
-  # the other OS uses this OS's default. No workflow calls Agent State.
+  # the other OS uses this OS's default. No workflow calls Agent State for it.
   resolve_host:
     runs-on: ubuntu-latest
     timeout-minutes: 10
