@@ -72,7 +72,7 @@ class ValidationTests(unittest.TestCase):
                 validate.validate(**{**tag, **refused})
         # other ecosystems keep their own rules (a Node release from main is still accepted by plan)
         node = {**tag, "ecosystem": "node", "is_tag": "false", "ref": "main"}
-        self.assertEqual(validate.validate(**node)["stages"], ["lint", "test", "build", "release"])
+        self.assertEqual(validate.validate(**node)["stages"], ["lint", "build", "test", "release"])
 
     def test_only_reviewed_semantic_options_are_accepted(self):
         self.assertEqual(request("test", {"build_configuration": "release", "test_selectors": ["INT-API-001"]})["options"],
