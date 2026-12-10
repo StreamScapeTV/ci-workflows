@@ -87,7 +87,7 @@ rehearsal publishes nothing.
 environment map or runner selector can be supplied by a caller or a repository):
 
 - base image `mcr.microsoft.com/dotnet/sdk@sha256:aff8e56307cc...` (.NET 10 SDK on Ubuntu 24.04, pinned by digest),
-- Node 22.23.2 with `corepack enable` (tarball SHA-256 verified), Helm 3.18.6 (SHA-256 verified), `python3`, `jq`, `git`,
+- Node 22.23.2 with `corepack enable` (tarball SHA-256 verified), Helm 3.18.6 (SHA-256 verified), the Docker CLI 29.10.1 (static client binary only, SHA-256 verified; it uses the runner's daemon through the mounted socket for `docker run` of test containers), `python3`, `jq`, `git`,
 - the Chromium system libraries for Playwright 1.63.0 (`install-deps chromium`, for `ui-test`; about +150-250 MB uncompressed image, every run builds the image so the build takes correspondingly longer),
 - `linux/amd64` only. Product package managers (pnpm) are pinned by the product (`packageManager`) and fetched by corepack.
 
