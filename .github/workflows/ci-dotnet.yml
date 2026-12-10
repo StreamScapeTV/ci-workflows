@@ -1,6 +1,6 @@
 # Ecosystem workflow: .NET in a Linux container (ci-workflows #1302; docs/ci-conventions/dotnet.md). Dispatched directly by the
 # agent runner (or the ci-broker), which finds the run by the request id in run-name. No Agent State. Central installs no
-# language toolchain: the repository's own tracked .ci/<stage>.sh (build, test, full; lint when present) runs in the Central-fixed
+# language toolchain: the repository's own tracked .ci/<stage>.sh (build, test; lint when present) runs in the Central-fixed
 # toolchain image (scripts/ci/dotnet-container), one stage after the other in ONE job ('dotnet / stages'). Operation release (#1302)
 # runs that whole ladder, then (only for a repository that tracks .ci/production-backup-rehearsal.sh) the production-backup rehearsal
 # gate (ci-dotnet-rehearsal-stage.yml, the one job that holds the read-only BACKUP_S3_* credential), and then the Central image+Helm
@@ -30,7 +30,7 @@ run-name: CI dotnet ${{ inputs.request_id }}
         type: string
         required: true
       operation:
-        description: Top operation lint, build, test, full, ui-test or release; every operation below it runs first as a stage (lint < build < test < full < release); ui-test is outside the ladder and runs alone
+        description: Top operation lint, build, test, ui-test or release; every operation below it runs first as a stage (lint < build < test < release); ui-test is outside the ladder and runs alone
         type: string
         required: true
       target:
@@ -119,7 +119,7 @@ jobs:
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation == 'release' && 'full' || inputs.operation }}
+      top: ${{ inputs.operation == 'release' && 'test' || inputs.operation }}
       options: ${{ needs.plan.outputs.options }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:

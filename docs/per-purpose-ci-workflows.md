@@ -284,7 +284,7 @@ per stage (`lint / lint`) are still read by the broker.
 
 ## Release (images and charts)
 
-`ci-node.yml` and `ci-python.yml` accept operation `release` (lint, test, build, then release; lint never gates it); `ci-dotnet.yml` accepts it too (lint, build, test, full, then release, from a tag only; `docs/ci-conventions/dotnet.md`). The release stage is the reusable
+`ci-node.yml` and `ci-python.yml` accept operation `release` (lint, test, build, then release; lint never gates it); `ci-dotnet.yml` accepts it too (lint, build, test, then release, from a tag only; `docs/ci-conventions/dotnet.md`). The release stage is the reusable
 `ci-oci-release-stage.yml` with the building block `actions/ci-release` (`scripts/ci/ci_release.py`). See `docs/ci-conventions/node.md` for the `.ci/release.json` declaration, the
 version authority (tag equal to the root `VERSION`, or `main`), the immutable publication and read-back.
 

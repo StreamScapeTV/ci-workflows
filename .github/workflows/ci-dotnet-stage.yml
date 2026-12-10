@@ -1,4 +1,4 @@
-# All requested stages (lint, build, test, full, or ui-test alone) of a .NET repository in ONE job (ci-workflows #1302). Central installs no
+# All requested stages (lint, build, test, or ui-test alone) of a .NET repository in ONE job (ci-workflows #1302). Central installs no
 # language toolchain on the runner: scripts/ci/ci_run_container_job.py builds the fixed toolchain image (scripts/ci/dotnet-container,
 # pinned .NET SDK digest, Node/corepack, Helm, Python 3) and runs the repository's own tracked .ci/<stage>.sh in it, one stage after the
 # other, with the host Docker socket for Testcontainers. Each stage has its own Loki log stream; the job carries the stage states as
@@ -27,7 +27,7 @@ name: Central CI dotnet stages
         type: string
         required: true
       stages:
-        description: JSON array of the requested stages (lint, build, test, full, or ui-test alone)
+        description: JSON array of the requested stages (lint, build, test, or ui-test alone)
         type: string
         required: true
       top:
@@ -85,10 +85,6 @@ jobs:
         if: ${{ contains(fromJSON(inputs.stages), 'test') }}
         shell: bash
         run: echo "test is part of this request"
-      - name: stage full requested
-        if: ${{ contains(fromJSON(inputs.stages), 'full') }}
-        shell: bash
-        run: echo "full is part of this request"
       - name: stage ui-test requested
         if: ${{ contains(fromJSON(inputs.stages), 'ui-test') }}
         shell: bash
@@ -215,18 +211,6 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
-      - name: Start live log stream to Loki (full)
-        if: ${{ contains(fromJSON(inputs.stages), 'full') }}
-        uses: ./central-ci/actions/loki-log-stream
-        with:
-          phase: start
-          repository: ${{ inputs.repository }}
-          request_id: ${{ inputs.request_id }}
-          stage: full
-          log_path: ${{ runner.temp }}/ci-work/stage-full.log
-          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
-
       - name: Start live log stream to Loki (ui-test)
         if: ${{ contains(fromJSON(inputs.stages), 'ui-test') }}
         uses: ./central-ci/actions/loki-log-stream
@@ -341,15 +325,6 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: test
 
-      - name: Stop live log stream and flush the rest (full)
-        if: ${{ always() && contains(fromJSON(inputs.stages), 'full') }}
-        uses: ./central-ci/actions/loki-log-stream
-        with:
-          phase: stop
-          repository: ${{ inputs.repository }}
-          request_id: ${{ inputs.request_id }}
-          stage: full
-
       - name: Stop live log stream and flush the rest (ui-test)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'ui-test') }}
         uses: ./central-ci/actions/loki-log-stream
@@ -395,19 +370,6 @@ jobs:
         if: ${{ always() && steps.run.outputs.test == 'skipped' }}
         shell: bash
         run: echo "test skipped"
-      - name: stage full passed
-        if: ${{ always() && steps.run.outputs.full == 'passed' }}
-        shell: bash
-        run: echo "full passed"
-      - name: stage full failed
-        if: ${{ always() && steps.run.outputs.full == 'failed' }}
-        shell: bash
-        run: echo "full failed"
-      - name: stage full skipped
-        if: ${{ always() && steps.run.outputs.full == 'skipped' }}
-        shell: bash
-        run: echo "full skipped"
-
       - name: stage ui-test passed
         if: ${{ always() && steps.run.outputs['ui-test'] == 'passed' }}
         shell: bash
