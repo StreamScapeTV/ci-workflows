@@ -58,7 +58,7 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
 Superseded for requests (AS#1225): it describes `ci-xcode-stage.yml`, which nothing calls until AS#1227 removes it. The
 restored workflows (`repository.yml`, and `maven.yml` for the library-package aggregate) and the Node and Python plan
 jobs take the runner label from the request (ci-workflows #1226; owner decision: GitHub workflows never call Agent State
-or the CI mirror). The agent runner reads `get_ci_runner_label(repository, os)` from Agent State and sends the label in
+or the CI mirror for it). The agent runner reads `get_ci_runner_label(repository, os)` from Agent State and sends the label in
 the existing `options` input as `options.runner_label` (a string); `central-ci-dispatch.yml` passes the options on as
 `request_options`. `ci_execution_class.py runner-label --repository <owner/name> --host-os linux|macos --options
 <json>` checks it against the reviewed labels (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->
@@ -139,7 +139,16 @@ for `macos-hosted`: `ci-xcode.yml` passes them only when the plan resolved `maco
 stage hands them to `.ci/release.sh` only on that class. A `macos-high-capacity` release (streamscape-media,
 prepare-only) never receives them, so no store key reaches the persistent host whose caches test code can write.
 
-Nothing calls Agent State, a mirror, Cloudflare Access or Google Drive. **No workflow has a push, tag, pull_request or schedule trigger** (owner decision, 20 Nov 2026): CI runs only when an agent requests it through the runner (`workflow_dispatch`); the stage workflows are `workflow_call` only. Cache writes therefore happen only in explicitly requested runs on the integration branch (non-tag), and the cache-warm entry per toolchain is likewise an explicit request.
+Only the last job of an entry workflow calls Agent State (below). Nothing calls a mirror, Cloudflare Access or Google Drive. **No workflow has a push, tag, pull_request or schedule trigger** (owner decision, 20 Nov 2026): CI runs only when an agent requests it through the runner (`workflow_dispatch`); the stage workflows are `workflow_call` only. Cache writes therefore happen only in explicitly requested runs on the integration branch (non-tag), and the cache-warm entry per toolchain is likewise an explicit request.
+
+## The run reports its own end (#1301)
+
+The last job of each entry workflow (`report`, `ci-report-end.yml`) runs always and sends the run's end to Agent
+State with `report_runner_ci_run`: passed, failed or cancelled, with the stage conclusions in ci-broker's shape. It
+uses the Agent State access of the quality upload and the run's `GITHUB_TOKEN` to read its own jobs once, and finds
+its project key in the list of open remote requests. ci-broker's
+report stays the fallback: the first end stored holds. The job never fails the run, and it reports nothing when a job
+never got a hosted runner, which ci-broker runs again on the same request.
 
 ## Convention over per-project scripts
 

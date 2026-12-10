@@ -93,7 +93,7 @@ class NoCallerSelectionTests(unittest.TestCase):
         self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
         # AS#1225: the entry hands off to the restored dispatch; the restored repository workflows resolve the host
         # from the repository and OS only (ci_execution_class.py runner-label, Agent State get_ci_runner_label, #1226).
-        self.assertEqual(list(entry["jobs"]), ["dispatch"])
+        self.assertEqual(list(entry["jobs"]), ["dispatch", "report"])
         self.assertEqual(entry["jobs"]["dispatch"]["uses"], "./.github/workflows/central-ci-dispatch.yml")
         text = (WORKFLOWS / "ci-xcode.yml").read_text()
         self.assertNotIn("self-hosted", text)
@@ -260,7 +260,8 @@ class RunnerLabelWiringTests(unittest.TestCase):
     def test_no_label_workflow_calls_agent_state_or_the_mirror(self):
         for name in ("repository.yml", "maven.yml", "repository-plan.yml", "library-package-release.yml",
                      "central-ci-dispatch.yml", "ci-node.yml", "ci-python.yml"):
-            text = (WORKFLOWS / name).read_text()
+            # ci-workflows #1301: the report job of an entry workflow, and only it, gets the Agent State access
+            text = (WORKFLOWS / name).read_text().partition("\n  # ci-workflows #1301:")[0]
             if name == "repository.yml":
                 # ci-workflows #1291: only the two quality-gated secret expressions of the quality upload step.
                 for secret in ("AGENT_STATE_SUPABASE_URL", "AGENT_STATE_SUPABASE_SECRET_KEY"):

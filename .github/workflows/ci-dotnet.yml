@@ -1,5 +1,5 @@
 # Ecosystem workflow: .NET in a Linux container (ci-workflows #1302; docs/ci-conventions/dotnet.md). Dispatched directly by the
-# agent runner (or the ci-broker), which finds the run by the request id in run-name. No Agent State. Central installs no
+# agent runner (or the ci-broker), which finds the run by the request id in run-name. Central installs no
 # language toolchain: the repository's own tracked .ci/<stage>.sh (build, test; lint when present) runs in the Central-fixed
 # toolchain image (scripts/ci/dotnet-container), one stage after the other in ONE job ('dotnet / stages'). Operation release (#1302)
 # runs that whole ladder, then (only for a repository that tracks .ci/production-backup-rehearsal.sh) the production-backup rehearsal
@@ -94,8 +94,8 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       # The runs-on label of the stage and release jobs (ci-workflows #1226): options.runner_label, which the agent
-      # runner reads from Agent State (get_ci_runner_label) and sends; an absent or unknown label fails the run. No workflow
-      # calls Agent State.
+      # runner reads from Agent State (get_ci_runner_label) and sends; an absent or unknown label fails the run. Only the report
+      # job calls Agent State.
       - name: Resolve runner label
         id: runner
         shell: bash
@@ -185,3 +185,20 @@ jobs:
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
       S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+  # ci-workflows #1301: the run reports its own end to Agent State (ci-report-end.yml); ci-broker's report is the fallback.
+  report:
+    needs: [plan, dotnet, rehearsal, release]
+    if: ${{ always() }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-report-end.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      operation: ${{ inputs.operation }}
+      results: ${{ join(needs.*.result, ' ') }}
+    secrets:
+      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
+      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}

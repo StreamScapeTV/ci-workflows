@@ -203,7 +203,7 @@ class WorkflowTests(unittest.TestCase):
         node = workflow("ci-node.yml")
         on = entry.get("on") or entry[True]
         self.assertEqual(set(on["workflow_dispatch"]["inputs"]), set((node.get("on") or node[True])["workflow_dispatch"]["inputs"]))
-        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release"})
+        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release", "report"})
         self.assertEqual(entry["jobs"]["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
         self.assertIn("--ecosystem dotnet", (WORKFLOWS / "ci-dotnet.yml").read_text())
         self.assertEqual(entry["jobs"]["dotnet"]["secrets"], {k: v for k, v in node["jobs"]["node"]["secrets"].items()})
@@ -268,7 +268,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(inventory["scripts"]["ci_run_dotnet_rehearsal"], "scripts/ci/ci_run_dotnet_rehearsal.py")
         self.assertIn("ci-dotnet-rehearsal-stage.yml", (WORKFLOWS / "self-check.yml").read_text())
         for name in ("ci-dotnet.yml", "ci-dotnet-stage.yml", "ci-dotnet-rehearsal-stage.yml"):
-            text = (WORKFLOWS / name).read_text()
+            # ci-workflows #1301: only the entry workflow's report job gets the Agent State access
+            text = (WORKFLOWS / name).read_text().partition("\n  # ci-workflows #1301:")[0]
             for forbidden in ("MIRROR", "CF_ACCESS", "AGENT_STATE", "/rest/v1/"):
                 self.assertNotIn(forbidden, text)
 

@@ -15,7 +15,7 @@ job was handed a class that is not the one Central resolves for its repository.
 
 ``runner-label`` (ci-workflows #1226) is what the live workflows use: it takes the runner label the agent runner read
 from Agent State (``get_ci_runner_label``) and sent as ``options.runner_label``, requires it, checks it against the reviewed labels
-and prints ``runner_label=<label>`` and ``host_class=<class>``. No workflow calls Agent State or the CI mirror.
+and prints ``runner_label=<label>`` and ``host_class=<class>``. No workflow calls Agent State or the CI mirror for it.
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def resolve(repository: str) -> str:
 
 
 # Runner label of a request job (ci-workflows #1226/#1238, owner decision: GitHub workflows never call Agent State or the
-# CI mirror). The agent runner (and ci-broker for tag pushes) reads get_ci_runner_label(repository, os) from Agent State
+# CI mirror for it). The agent runner (and ci-broker for tag pushes) reads get_ci_runner_label(repository, os) from Agent State
 # and sends the label in the existing options dispatch input as options.runner_label (a string); it is required. The
 # label is the runs-on label (the owner's self-hosted runners carry the same labels). Each reviewed label maps to its OS
 # and the host class the restored workflows expose as CI_HOST_CLASS; an absent or unknown value is rejected. A known

@@ -25,6 +25,7 @@ workflows:
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
+  ci_report_end: .github/workflows/ci-report-end.yml
   apple_credential_preflight: .github/workflows/apple-credential-preflight.yml
   github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
   self_check: .github/workflows/self-check.yml
@@ -52,6 +53,7 @@ scripts:
   dotnet_container_profile: scripts/ci/dotnet-container/Dockerfile
   ci_cache: scripts/ci/ci_cache.py
   ci_cache_prune: scripts/ci/ci_cache_prune.py
+  ci_report_end: scripts/ci/ci_report_end.py
   ci_execution_class: scripts/ci/ci_execution_class.py
   macos_keychain_guard: scripts/ci/macos_keychain_guard.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
