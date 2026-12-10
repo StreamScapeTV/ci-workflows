@@ -521,6 +521,8 @@ jobs:
                   ladder = main[operation]
           elif lane != "all":
               raise SystemExit("repository CI stage lanes apply only to a Linux validation request of repository-plan")
+          if os.environ.get("CIW_LINT_ENABLED") != "1":  # lint is switched off (owner, 10 Dec 2026)
+              ladder = [stage for stage in ladder if stage != "lint"]
           pairs = []
           for stage in ladder:
               stage_entrypoint = entrypoints.get(stage)
@@ -531,7 +533,7 @@ jobs:
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
               output.write(f"entrypoint={entrypoint}\n")
               output.write(f"semantic_inputs_json={normalized}\n")
-              output.write(f"stage_ladder={' '.join(pairs)}\n")
+              output.write(f"stage_ladder={' '.join(pairs) or 'none'}\n")
           PY_REPOSITORY_INPUTS
 
       - name: Prepare source token
@@ -642,7 +644,7 @@ jobs:
           # agent runner skips a lower operation without a command.
           verified_ladder=""
           skipped_stages=""
-          for stage_entry in ${STAGE_LADDER}; do
+          for stage_entry in ${STAGE_LADDER#none}; do
             stage="${stage_entry%%=*}"
             stage_entrypoint="${stage_entry#*=}"
             if test "${stage_entrypoint}" != "${ENTRYPOINT}"; then
@@ -674,6 +676,7 @@ jobs:
             echo "no lint stage in this source: the lint job has nothing to run"
             verified_ladder=none
           fi
+          if test "${STAGE_LADDER}" = none; then verified_ladder=none; fi  # only lint was asked for, and it is off
           test -n "${verified_ladder}" || {
             echo "repository CI stage ladder is empty" >&2
             exit 2

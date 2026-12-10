@@ -220,7 +220,7 @@ jobs:
           # child runs all its stages in one job (lane all).
           matrix="$(jq -cn --argjson operating_systems "${os_json}" --arg operation "${OPERATION}" --argjson single "${single_os}" '
             {include: [ $operating_systems[] as $os
-              | if $os == "linux" and ($operation | IN("test", "build", "ui-test"))
+              | if $ENV.CIW_LINT_ENABLED == "1" and $os == "linux" and ($operation | IN("test", "build", "ui-test"))
                 then {host_os: $os, lane: "lint", log_stage: "lint", log_final: true},
                      {host_os: $os, lane: "main", log_stage: $operation, log_final: $single}
                 else {host_os: $os, lane: "all", log_stage: $operation, log_final: $single}

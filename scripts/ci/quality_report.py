@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_stage  # noqa: E402
 import quality_architecture  # noqa: E402
 from agent_state_rpc import rpc_request  # noqa: E402
 
@@ -274,9 +275,10 @@ def run_periphery(source: Path, out: Path) -> dict | None:
 def analyze(family: str, source: Path, out: Path) -> list[dict]:
     out.mkdir(parents=True, exist_ok=True)
     if family == "swift":
-        outcomes = [run_swiftlint(source, out), run_cpd(source, out, "swift"), run_periphery(source, out)]
+        outcomes = [run_swiftlint(source, out) if ci_stage.lint_enabled() else None,
+                    run_cpd(source, out, "swift"), run_periphery(source, out)]
     else:
-        outcomes = [run_detekt(source, out), run_cpd(source, out, "kotlin")]
+        outcomes = [run_detekt(source, out) if ci_stage.lint_enabled() else None, run_cpd(source, out, "kotlin")]
     return [o for o in outcomes if o is not None]
 
 

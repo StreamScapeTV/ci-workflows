@@ -9,9 +9,33 @@ A stage the project does not support fails with a message that says what to prov
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+
+
+
+def lint_enabled() -> bool:
+    """Lint is switched off for every repository (owner, 10 Dec 2026). Set CIW_LINT_ENABLED=1 to switch it back on."""
+    return os.environ.get("CIW_LINT_ENABLED") == "1"
+
+
+def split_lint(stages: list) -> tuple[list, list]:
+    """-> (stages to run, stages switched off)."""
+    off = [s for s in stages if s == "lint" and not lint_enabled()]
+    return [s for s in stages if s not in off], off
+
+
+def report_lint_off(off: list, ok: bool) -> None:
+    """Write the switched-off stages as skipped (and the request result) to $GITHUB_OUTPUT."""
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write("".join(f"{stage}=skipped\n" for stage in off))
+            if ok:
+                handle.write("request_ok=true\n")
+
 
 SCRIPT = {"lint": ".ci/lint.sh", "build": ".ci/build.sh", "test": ".ci/test.sh"}
 # The native release stage has no convention: it always runs the repository's own fixed entrypoint.
