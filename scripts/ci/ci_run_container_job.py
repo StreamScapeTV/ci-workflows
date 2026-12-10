@@ -11,6 +11,12 @@ checksum-verified) and runs, per stage, the repository's tracked ``./.ci/<stage>
   failed build, test or full the later stages are not run (``skipped``, reason in the log);
 * the container gets the Central ``CI_*`` variables, the ephemeral home, the source tree, the stage log directories and the
   host Docker socket (Testcontainers needs a daemon) with host networking; it never gets a ``CI_SECRET_*`` value;
+* caches (``--cache-dir``, ci-workflows #1302, rules in docs/ci-conventions/dotnet.md): the NuGet packages and the pnpm store
+  live in two persistent directories under it, mounted at their host path and selected by ``NUGET_PACKAGES`` and
+  ``npm_config_store_dir`` (restored/saved by actions/ci-cache, integration branch only). The toolchain image is loaded from
+  ``<cache-dir>/image/<tag>.tar.zst`` when the restore step supplied it and built (``docker build``) only on a miss; with
+  ``--image-cache-write`` a freshly built image is saved there for the cache save step. A cache problem never fails a stage;
+  the image is simply built;
 * output is scrubbed line by line into ``<log-dir>/stage-<stage>.log`` (Loki streams push it); the Actions log gets status
   lines only. Results go to ``$GITHUB_OUTPUT`` as ``<stage>=passed|failed|skipped`` and ``request_ok``.
 """
@@ -20,6 +26,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -32,6 +39,7 @@ import ci_validate_inputs  # noqa: E402
 LADDER = ci_validate_inputs.DOTNET_HIERARCHY
 SCRIPT = {"lint": ".ci/lint.sh", "build": ".ci/build.sh", "test": ".ci/test.sh", "full": ".ci/test-full.sh"}
 IMAGE = "central-ci-dotnet:fixed"
+IMAGE_ARCHIVE = "central-ci-dotnet-fixed.tar.zst"  # <cache-dir>/image/ (zstd of `docker save`, one file)
 PLATFORM = "linux/amd64"  # the one reviewed platform of the profile (the Dockerfile pins the amd64 Node and Helm builds)
 DOCKER_SOCKET = "/var/run/docker.sock"
 # The only host environment names the container sees (values are taken from the docker client's own environment, never put
@@ -40,14 +48,27 @@ PASSED_NAMES = ("CI_HOST_OS", "CI_HOST_CLASS", "CI_OPERATION", "CI_INPUTS_JSON",
                 "CI_PROGRESS_FILE", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT")
 
 
-def tool_environment(home: str) -> dict:
-    """Fixed, product-neutral tool settings: caches and tool homes live in the ephemeral home."""
-    return {
+def cache_dirs(cache_dir: str) -> dict:
+    """The persistent package-cache directories under the cache root ({} without a cache root)."""
+    if not cache_dir:
+        return {}
+    return {"nuget": f"{cache_dir}/nuget", "pnpm": f"{cache_dir}/pnpm-store"}
+
+
+def tool_environment(home: str, cache_dir: str = "") -> dict:
+    """Fixed, product-neutral tool settings: tool homes live in the ephemeral home; the NuGet packages and the pnpm store
+    live in the persistent cache directories when there are any."""
+    caches = cache_dirs(cache_dir)
+    environment = {
         "HOME": home, "CI": "true", "DOTNET_NOLOGO": "1", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
         "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1", "DOTNET_CLI_HOME": f"{home}/.dotnet",
         "NUGET_PACKAGES": f"{home}/.nuget/packages", "COREPACK_HOME": f"{home}/.cache/corepack",
         "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0", "npm_config_update_notifier": "false",
     }
+    if caches:
+        environment["NUGET_PACKAGES"] = caches["nuget"]
+        environment["npm_config_store_dir"] = caches["pnpm"]
+    return environment
 
 
 def resolve_script(source: Path, stage: str):
@@ -63,7 +84,7 @@ def resolve_script(source: Path, stage: str):
 
 
 def docker_run_argv(*, source: Path, work_dir: Path, home: str, relative: str, stage: str, uid: int, gid: int,
-                    socket_gid: int, extra_env: dict) -> list:
+                    socket_gid: int, extra_env: dict, cache_dir: str = "") -> list:
     """The one fixed ``docker run`` of a stage. Paths are mounted at their host path so tools that hand paths to the
     host daemon (Testcontainers bind mounts) see the same location."""
     argv = ["docker", "run", "--rm", "--init", "--platform", PLATFORM, "--network", "host", "--user", f"{uid}:{gid}", "--group-add", str(socket_gid),
@@ -72,12 +93,44 @@ def docker_run_argv(*, source: Path, work_dir: Path, home: str, relative: str, s
             "-v", f"{work_dir}/logs:{work_dir}/logs", "-v", f"{work_dir}/artifacts:{work_dir}/artifacts",
             "-v", f"{work_dir}/progress.txt:{work_dir}/progress.txt",
             "-v", f"{home}:{home}", "-v", f"{DOCKER_SOCKET}:{DOCKER_SOCKET}"]
+    for directory in cache_dirs(cache_dir).values():
+        argv += ["-v", f"{directory}:{directory}"]
     for name in PASSED_NAMES:
         argv += ["-e", name]
-    for name, value in {**tool_environment(home), **extra_env}.items():
+    for name, value in {**tool_environment(home, cache_dir), **extra_env}.items():
         argv += ["-e", f"{name}={value}"]
     argv += [IMAGE, f"./{relative}"]  # no argument: the host OS is CI_HOST_OS, as on every other Central route
     return argv
+
+
+def prepare_image(*, context: str, cache_dir: str, write: bool, source: Path, env: dict, logs: list) -> bool:
+    """Make the fixed toolchain image available: load the cached archive, else build it (and archive it when asked)."""
+    archive = Path(cache_dir) / "image" / IMAGE_ARCHIVE if cache_dir else None
+    zstd = shutil.which("zstd")
+    if archive is not None and zstd and archive.is_file():
+        for log in logs:
+            log.add(b"== toolchain image: loading the cached archive (no rebuild) ==\n")
+        loaded = ci_run_job.run_logged(["bash", "-c", 'set -o pipefail; zstd -dc "$1" | docker load', "load", str(archive)],
+                                       source, env, logs)
+        if loaded == 0 and ci_run_job.run_logged(["docker", "image", "inspect", IMAGE], source, env, logs) == 0:
+            return True
+        for log in logs:
+            log.add(b"== toolchain image: the cached archive could not be loaded; building it ==\n")
+    code = ci_run_job.run_logged(["docker", "build", "--quiet", "--platform", PLATFORM, "--tag", IMAGE, context], source, env, logs)
+    if code != 0:
+        return False
+    if write and archive is not None and zstd:
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        part = archive.with_name(archive.name + ".part")
+        saved = ci_run_job.run_logged(["bash", "-c", 'set -o pipefail; docker save "$1" | zstd -T0 -3 -q -f -o "$2"', "save", IMAGE, str(part)],
+                                      source, env, logs)
+        if saved == 0:
+            part.replace(archive)  # an interrupted save never leaves a half archive under the cached name
+            for log in logs:
+                log.add(b"== toolchain image: archived for the integration-branch cache ==\n")
+        else:
+            part.unlink(missing_ok=True)
+    return True
 
 
 def run_ladder(stages, top, commands, run_stage) -> dict:
@@ -112,6 +165,9 @@ def main(argv=None) -> int:
     parser.add_argument("--home", required=True)
     parser.add_argument("--git-config", default="")
     parser.add_argument("--s3-base", default="")
+    parser.add_argument("--cache-dir", default="", help="root of the persistent NuGet/pnpm/image caches (empty: no caches)")
+    parser.add_argument("--image-cache-write", action="store_true",
+                        help="archive a freshly built toolchain image under the cache dir (integration branch, exact key missing)")
     parser.add_argument("--image-context", default=str(Path(__file__).resolve().parent / "dotnet-container"))
     args = parser.parse_args(argv)
 
@@ -130,6 +186,9 @@ def main(argv=None) -> int:
         return ci_run_stage.child_environment(argparse.Namespace(**namespace, stage=stage),
                                               ci_validate_inputs.stage_inputs(contract, stage, options))
 
+    cache_dir = str(Path(args.cache_dir).resolve()) if args.cache_dir else ""
+    for directory in cache_dirs(cache_dir).values():
+        Path(directory).mkdir(parents=True, exist_ok=True)
     secrets = ci_run_stage.secrets_from_environment()
     logs = {stage: ci_run_stage.LogFile(Path(args.log_dir) / f"stage-{stage}.log", secrets) for stage in stages}
 
@@ -147,9 +206,8 @@ def main(argv=None) -> int:
     active = [s for s in stages if commands[s]]
     image_ok = True
     if active:
-        code = ci_run_job.run_logged(["docker", "build", "--quiet", "--platform", PLATFORM, "--tag", IMAGE, args.image_context],
-                                     source, env_for(active[0]), [logs[s] for s in active])
-        image_ok = code == 0
+        image_ok = prepare_image(context=args.image_context, cache_dir=cache_dir, write=args.image_cache_write, source=source,
+                                 env=env_for(active[0]), logs=[logs[s] for s in active])
         if not image_ok:
             for stage in active:
                 logs[stage].add(b"== the fixed toolchain image could not be built ==\n")
@@ -163,7 +221,7 @@ def main(argv=None) -> int:
         if not image_ok:
             return 1
         command = docker_run_argv(source=source, work_dir=work_dir, home=args.home, relative=commands[stage], stage=stage,
-                                  uid=os.getuid(), gid=os.getgid(), socket_gid=socket_gid, extra_env={})
+                                  uid=os.getuid(), gid=os.getgid(), socket_gid=socket_gid, extra_env={}, cache_dir=cache_dir)
         return ci_run_job.run_logged(command, source, env_for(stage), [logs[stage]])
 
     results = run_ladder(stages, args.top, commands, run_stage)

@@ -1,6 +1,6 @@
 name: Central CI toolchain cache
 description: >-
-  Restore or save one toolchain cache (Gradle or SwiftPM) with narrow keys. Only the integration
+  Restore or save one toolchain cache (Gradle, SwiftPM, or the .NET container's image, NuGet or pnpm caches) with narrow keys. Only the integration
   branch (develop, or main when the repository has no develop) saves; every other ref, pull request
   and tag restores only. Run phase restore before the stage and phase save after the stage, also after a failure, cancellation or
   timeout (always()); `complete` decides the exact or the partial key. Central must be checked out at ./central-ci and the repository checked out at ./source.
@@ -10,7 +10,7 @@ inputs:
     description: restore or save
     required: true
   kind:
-    description: gradle or swiftpm
+    description: gradle, swiftpm, dotnet-image, dotnet-nuget or dotnet-pnpm
     required: true
   repository:
     required: true
@@ -19,7 +19,7 @@ inputs:
   is_tag:
     required: true
   home:
-    description: GRADLE_USER_HOME for gradle, the native user home for swiftpm
+    description: GRADLE_USER_HOME for gradle, the native user home for swiftpm, the cache root directory for the dotnet-* kinds
     required: true
   token:
     description: Read-only source token used to check whether the repository has a develop branch
@@ -39,10 +39,29 @@ inputs:
       which is never an exact hit; it only serves as a restore-key fallback.
     required: false
     default: "true"
+  save_partial:
+    description: >-
+      'false' saves nothing unless `complete` is 'true' (no `-partial` entry). The dotnet-* kinds use it: their keys are
+      content hashes, so one entry per key is the whole point and a failed run never adds a second one.
+    required: false
+    default: "true"
   secrets_to_guard:
     description: Newline separated credential values that must not appear in a saved cache
     required: false
     default: ""
+
+outputs:
+  exact_hit:
+    description: restore phase only; true when the exact key was restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+  save_allowed:
+    description: >-
+      'true' when this ref may save this cache (integration branch, not a tag); empty when the cache is disabled for the repository
+    value: ${{ steps.identity.outputs.save_allowed }}
+  enabled:
+    description: >-
+      true when the cache has an identity for this repository
+    value: ${{ steps.identity.outputs.enabled }}
 
 runs:
   using: composite
@@ -119,7 +138,7 @@ runs:
 
     - name: Check whether this exact key already exists
       id: exists
-      if: ${{ always() && inputs.phase == 'save' && steps.identity.outputs.save_allowed == 'true' }}
+      if: ${{ always() && inputs.phase == 'save' && steps.identity.outputs.save_allowed == 'true' && (inputs.complete == 'true' || inputs.save_partial != 'false') }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ${{ steps.identity.outputs.paths }}
@@ -132,6 +151,7 @@ runs:
       shell: bash
       env:
         CACHE_PATHS: ${{ steps.identity.outputs.paths }}
+        CACHE_MAX_BYTES: ${{ steps.identity.outputs.max_bytes }}
         CI_SECRET_GUARD: ${{ inputs.secrets_to_guard }}
       run: |
         set -Eeuo pipefail
@@ -139,6 +159,7 @@ runs:
         while IFS= read -r cache_path; do
           test -z "${cache_path}" || args+=(--path "${cache_path}")
         done <<< "${CACHE_PATHS}"
+        if test -n "${CACHE_MAX_BYTES}"; then args+=(--max-bytes "${CACHE_MAX_BYTES}"); fi
         python3 central-ci/scripts/ci/ci_cache.py guard "${args[@]+"${args[@]}"}"
 
     - name: Save cache (integration branch only)

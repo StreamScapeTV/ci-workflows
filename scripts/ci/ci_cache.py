@@ -17,6 +17,15 @@
   later runs restore. The 10 GB budget is shared by the whole organization, so keys are narrow
   (one entry per repository, toolchain generation, dependency fingerprint and day).
 
+The ``dotnet-image``, ``dotnet-nuget`` and ``dotnet-pnpm`` kinds (ci-dotnet.yml, #1302) follow stricter rules because they
+share the one organization-wide 10 GB budget with every other cache (they may add at most ~1.2 GB together): the key is a
+pure content hash (the toolchain Dockerfile; the repository's NuGet/pnpm lock inputs), with no day, slot, commit or
+branch, so there is at most one entry per key and a lockfile change on the integration branch adds exactly one new entry.
+Only the integration branch saves (and only when the exact key is missing, see actions/ci-cache); every other ref
+restores only, the exact key first and then, for the two package caches, a repository prefix. The integration branch itself
+restores the exact key only, so an entry never accumulates packages of earlier lockfiles. Each kind has a hard size cap
+that ``guard`` enforces before a save.
+
 ``guard`` refuses to save a cache directory that contains symlinks, is too large or contains a
 configured credential value.
 """
@@ -39,6 +48,12 @@ MAX_SCAN_FILE_BYTES = 8 * 1024 * 1024
 MAX_IDENTITY_FILES = 512
 MAX_IDENTITY_FILE_BYTES = 1024 * 1024
 MAX_IDENTITY_TOTAL_BYTES = 8 * 1024 * 1024
+DOTNET_KINDS = ("dotnet-image", "dotnet-nuget", "dotnet-pnpm")
+# Hard caps on the bytes that are saved (guard walks the directory, so these are uncompressed sizes; actions/cache compresses
+# the NuGet and pnpm trees roughly 2-3x, the image is stored as an already compressed zstd file). Together at most ~1.2 GB.
+DOTNET_MAX_BYTES = {"dotnet-image": 500 * 1024 * 1024, "dotnet-nuget": 600 * 1024 * 1024, "dotnet-pnpm": 700 * 1024 * 1024}
+DOTNET_PROFILE_DOCKERFILE = Path(__file__).resolve().parent / "dotnet-container" / "Dockerfile"
+MAX_DOTNET_IDENTITY_BYTES = 64 * 1024 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 SLOT = re.compile(r"[a-z][a-z0-9-]{0,15}")
 
@@ -76,6 +91,35 @@ def gradle_inputs(tracked: list) -> list:
                 or (parts and parts[0] in {"buildSrc", "build-logic"})):
             selected.append(relative)
     return sorted(selected)
+
+
+def dotnet_fingerprint(root: Path, kind: str):
+    """Content hash of a repository's NuGet or pnpm lock inputs, or None when it has none (cache disabled, never an error)."""
+    tracked = _tracked(root)
+    selected = []
+    for relative in tracked:
+        name = PurePosixPath(relative).name
+        if kind == "dotnet-pnpm":
+            if name == "pnpm-lock.yaml":
+                selected.append(relative)
+        elif name in {"Directory.Packages.props", "packages.lock.json"} or name.lower() in {"nuget.config", "global.json"}:
+            selected.append(relative)
+    if kind == "dotnet-nuget" and not any(PurePosixPath(r).name in {"Directory.Packages.props", "packages.lock.json"} for r in selected):
+        selected += [r for r in tracked if r.endswith((".csproj", ".fsproj", ".vbproj"))]
+    if not selected:
+        return None
+    digest = hashlib.sha256(f"ci-{kind}-v1".encode() + b"\0")
+    total = 0
+    for relative in sorted(selected):
+        path = root / relative
+        if path.is_symlink() or not path.is_file():
+            return None
+        data = path.read_bytes()
+        total += len(data)
+        if total > MAX_DOTNET_IDENTITY_BYTES:
+            return None
+        digest.update(relative.encode() + b"\0" + data + b"\0")
+    return digest.hexdigest()
 
 
 def gradle_version(root: Path) -> str:
@@ -121,7 +165,7 @@ def trust_of(ref: str, is_tag: str, integration_branch: str) -> str:
 
 def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runner_os: str,
              runner_arch: str, home: Path, today: datetime.date, integration_branch: str = "develop",
-             slot: str = "") -> dict:
+             slot: str = "", profile_dockerfile: Path = DOTNET_PROFILE_DOCKERFILE) -> dict:
     if REPOSITORY.fullmatch(repository) is None:
         raise SystemExit("cache repository is outside the reviewed bound")
     if is_tag not in ("true", "false"):
@@ -146,6 +190,37 @@ def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runn
         base = home / "Library/Caches/org.swift.swiftpm"
         # The Swift compilation cache (content addressed) rides with the package cache: same key, same trust rules.
         paths = [base / "artifacts", base / "repositories", home / COMPILATION_CACHE_RELATIVE]
+    elif kind in DOTNET_KINDS:
+        trust = trust_of(ref, is_tag, integration_branch)
+        if kind == "dotnet-image":
+            if profile_dockerfile.is_symlink() or not profile_dockerfile.is_file():
+                return {"enabled": "false"}
+            fingerprint = hashlib.sha256(b"ci-dotnet-image-v1\0" + profile_dockerfile.read_bytes()).hexdigest()[:32]
+            prefix = f"ci-dotnet-image-v1-{osname}-{arch}-"
+            paths = [home / "image"]
+            restore_keys = ""  # a different Dockerfile is a different toolchain: never a prefix fallback
+        else:
+            full = dotnet_fingerprint(root, kind)
+            if full is None:
+                return {"enabled": "false"}
+            fingerprint = full[:32]
+            name = kind.split("-", 1)[1]
+            prefix = f"ci-dotnet-{name}-v1-{osname}-{arch}-{repo}-"
+            paths = [home / ("nuget" if kind == "dotnet-nuget" else "pnpm-store")]
+            # A branch run starts from the repository's newest entry after a lockfile change; the integration branch run
+            # that saves a new entry starts cold so the entry holds exactly the packages of its lockfile.
+            restore_keys = "" if trust == "trusted" else prefix
+        return {
+            "enabled": "true",
+            "trust": trust,
+            "save_allowed": "true" if trust == "trusted" else "false",
+            "fingerprint": fingerprint,
+            "key": f"{prefix}{fingerprint}",
+            "restore_keys": restore_keys,
+            "exact_prefix": f"{prefix}{fingerprint}",
+            "max_bytes": str(DOTNET_MAX_BYTES[kind]),
+            "paths": "\n".join(str(path) for path in paths),
+        }
     else:
         raise SystemExit("unsupported cache kind")
     trust = trust_of(ref, is_tag, integration_branch)
@@ -161,7 +236,7 @@ def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runn
     }
 
 
-def guard(paths: list, secrets: list) -> tuple:
+def guard(paths: list, secrets: list, max_bytes: int = MAX_CACHE_BYTES) -> tuple:
     """Return (ok, reason). Missing paths are ignored; at least one real file must exist."""
     total = 0
     files = 0
@@ -183,7 +258,7 @@ def guard(paths: list, secrets: list) -> tuple:
                 total += size
                 if files > MAX_CACHE_FILES:
                     return False, "cache exceeds the reviewed file limit"
-                if total > MAX_CACHE_BYTES:
+                if total > max_bytes:
                     return False, "cache exceeds the reviewed size limit"
                 if os.path.commonpath((str(path.resolve(strict=True)), str(resolved_base))) != str(resolved_base):
                     return False, "cache path escapes its root"
@@ -209,11 +284,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     ident = sub.add_parser("identity")
-    ident.add_argument("--kind", required=True, choices=("gradle", "swiftpm"))
+    ident.add_argument("--kind", required=True, choices=("gradle", "swiftpm", *DOTNET_KINDS))
     ident.add_argument("--source", required=True)
     ident.add_argument("--home", required=True, help="GRADLE_USER_HOME for gradle, the user HOME for swiftpm")
     check = sub.add_parser("guard")
     check.add_argument("--path", action="append", required=True)
+    check.add_argument("--max-bytes", type=int, default=MAX_CACHE_BYTES)
     args = parser.parse_args(argv)
     if args.command == "identity":
         values = identity(
@@ -226,7 +302,7 @@ def main(argv=None) -> int:
         return 0
     secrets = [value.encode() for name, value in os.environ.items()
                if name.startswith("CI_SECRET_") and len(value) >= 8]
-    ok, reason = guard([Path(item) for item in args.path], secrets)
+    ok, reason = guard([Path(item) for item in args.path], secrets, args.max_bytes)
     if not ok:
         print(f"::warning::cache save skipped: {reason}", file=sys.stderr)
     else:

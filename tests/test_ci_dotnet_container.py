@@ -13,6 +13,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+import ci_cache  # noqa: E402
 import ci_run_container_job as job  # noqa: E402
 import ci_validate_inputs as validate  # noqa: E402
 
@@ -205,3 +206,141 @@ class WorkflowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CacheIdentityTests(unittest.TestCase):
+    """ci-workflows #1302: content-hash keys, integration-branch-only saves, a hard size cap, a bounded budget."""
+
+    def repo(self, directory, files):
+        root = Path(directory)
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        return root
+
+    def identity(self, kind, root, ref="main", is_tag="false", integration="main"):
+        return ci_cache.identity(kind, root, "StreamScapeTV/example-app", ref, is_tag, "Linux", "X64", Path("/w/cache"),
+                                 __import__("datetime").date(2026, 12, 10), integration)
+
+    def test_keys_are_pure_content_hashes_without_day_slot_or_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.repo(directory, {"src/backend/Directory.Packages.props": "<a/>", "src/backend/x/packages.lock.json": "{}",
+                                         "src/web/pnpm-lock.yaml": "lock: 1\n", "src/backend/x/x.cs": "class A {}"})
+            keys = {kind: self.identity(kind, root) for kind in ci_cache.DOTNET_KINDS}
+            for kind, value in keys.items():
+                self.assertEqual(value["enabled"], "true")
+                self.assertRegex(value["key"], rf"^ci-{kind}-v1-Linux-X64-" if kind == "dotnet-image" else rf"^ci-{kind}-v1-Linux-X64-[0-9a-f]{{16}}-[0-9a-f]{{32}}$")
+                self.assertNotRegex(value["key"], r"2026|1210")
+            self.assertEqual(keys["dotnet-nuget"]["paths"], "/w/cache/nuget")
+            self.assertEqual(keys["dotnet-pnpm"]["paths"], "/w/cache/pnpm-store")
+            self.assertEqual(keys["dotnet-image"]["paths"], "/w/cache/image")
+            # a source file change keeps the keys; a lockfile change changes only that cache
+            (root / "src/backend/x/x.cs").write_text("class B {}")
+            self.assertEqual(self.identity("dotnet-nuget", root)["key"], keys["dotnet-nuget"]["key"])
+            (root / "src/web/pnpm-lock.yaml").write_text("lock: 2\n")
+            self.assertNotEqual(self.identity("dotnet-pnpm", root)["key"], keys["dotnet-pnpm"]["key"])
+            self.assertEqual(self.identity("dotnet-nuget", root)["key"], keys["dotnet-nuget"]["key"])
+
+    def test_the_image_key_is_the_dockerfile_hash_and_never_falls_back_to_a_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.repo(directory, {"a": "b"})
+            first = self.identity("dotnet-image", root, ref="feature/x")
+            self.assertEqual(first["restore_keys"], "")
+            self.assertEqual(first["save_allowed"], "false")
+            other = Path(directory) / "Dockerfile"
+            other.write_text("FROM scratch\n")
+            changed = ci_cache.identity("dotnet-image", root, "StreamScapeTV/example-app", "main", "false", "Linux", "X64",
+                                        Path("/w/cache"), __import__("datetime").date(2026, 12, 10), "main", profile_dockerfile=other)
+            self.assertNotEqual(first["key"], changed["key"])
+
+    def test_only_the_integration_branch_saves_and_branch_runs_restore_by_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.repo(directory, {"Directory.Packages.props": "<a/>", "web/pnpm-lock.yaml": "x"})
+            main = self.identity("dotnet-nuget", root)
+            self.assertEqual((main["save_allowed"], main["restore_keys"]), ("true", ""))  # exact restore only: no accumulation
+            for ref, tag, integration in (("issue-1-x", "false", "main"), ("main", "true", "main"), ("main", "false", "none")):
+                value = self.identity("dotnet-nuget", root, ref, tag, integration)
+                self.assertEqual(value["save_allowed"], "false", (ref, tag, integration))
+                self.assertTrue(value["key"].startswith(value["restore_keys"]))  # exact key, then the repository prefix
+                self.assertNotEqual(value["restore_keys"], "")
+
+    def test_a_repository_without_lock_inputs_has_no_cache_and_nuget_falls_back_to_the_project_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.repo(directory, {"README.md": "x"})
+            for kind in ("dotnet-nuget", "dotnet-pnpm"):
+                self.assertEqual(self.identity(kind, root), {"enabled": "false"})
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.repo(directory, {"app/app.csproj": "<Project/>"})
+            self.assertEqual(self.identity("dotnet-nuget", root)["enabled"], "true")
+            self.assertEqual(self.identity("dotnet-pnpm", root), {"enabled": "false"})
+
+    def test_the_size_caps_fit_the_budget_and_the_guard_enforces_them(self):
+        total = sum(ci_cache.DOTNET_MAX_BYTES.values())
+        self.assertLessEqual(total, 1800 * 1024 * 1024)  # uncompressed ceiling; the packages compress 2-3x to ~1.2 GB at most
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "f").write_bytes(b"x" * 2048)
+            self.assertTrue(ci_cache.guard([Path(directory)], [], 4096)[0])
+            self.assertFalse(ci_cache.guard([Path(directory)], [], 1024)[0])
+
+    def test_the_action_never_saves_a_partial_entry_for_the_dotnet_caches(self):
+        steps = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
+        saves = [s for s in steps if s.get("uses", "").endswith("actions/ci-cache") and s["with"]["phase"] == "save"]
+        self.assertEqual([s["with"]["kind"] for s in saves], list(ci_cache.DOTNET_KINDS))
+        restores = [s for s in steps if s.get("uses", "").endswith("actions/ci-cache") and s["with"]["phase"] == "restore"]
+        self.assertEqual([s["with"]["kind"] for s in restores], list(ci_cache.DOTNET_KINDS))
+        for save in saves:
+            self.assertEqual(save["with"]["save_partial"], "false")
+            self.assertIn("request_ok == 'true'", save["with"]["complete"])
+        action = (ROOT / "actions/ci-cache/action.yml").read_text()
+        self.assertIn("inputs.save_partial != 'false'", action)
+
+
+class ImageAndCacheMountTests(unittest.TestCase):
+    def test_the_caches_are_mounted_at_their_host_path_and_selected_by_environment(self):
+        argv = job.docker_run_argv(source=Path("/w/source"), work_dir=Path("/w/ci-work"), home="/w/home", relative=".ci/test.sh",
+                                   stage="test", uid=1, gid=2, socket_gid=3, extra_env={}, cache_dir="/w/ci-work/cache")
+        text = " ".join(argv)
+        self.assertIn("-v /w/ci-work/cache/nuget:/w/ci-work/cache/nuget", text)
+        self.assertIn("-v /w/ci-work/cache/pnpm-store:/w/ci-work/cache/pnpm-store", text)
+        self.assertIn("NUGET_PACKAGES=/w/ci-work/cache/nuget", text)
+        self.assertIn("npm_config_store_dir=/w/ci-work/cache/pnpm-store", text)
+        self.assertNotIn("/w/ci-work/cache/image", text)  # the image archive is never visible to a stage
+        plain = " ".join(job.docker_run_argv(source=Path("/w/source"), work_dir=Path("/w/ci-work"), home="/w/home", relative=".ci/test.sh",
+                                             stage="test", uid=1, gid=2, socket_gid=3, extra_env={}))
+        self.assertIn("NUGET_PACKAGES=/w/home/.nuget/packages", plain)
+        self.assertNotIn("npm_config_store_dir", plain)
+
+    def test_the_image_is_built_only_on_a_miss_and_archived_only_when_asked(self):
+        calls = []
+
+        class Log:
+            def add(self, line):
+                calls.append(("log", line))
+
+        def fake(argv, source, env, logs):
+            calls.append(tuple(argv[:3]))
+            if argv[3:4] == ["save"]:
+                Path(argv[5]).write_bytes(b"archive")
+            return 0
+
+        original, which = job.ci_run_job.run_logged, job.shutil.which
+        job.ci_run_job.run_logged, job.shutil.which = fake, lambda name: "/usr/bin/zstd"
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                kwargs = dict(context="ctx", cache_dir=directory, source=Path(directory), env={}, logs=[Log()])
+                self.assertTrue(job.prepare_image(write=False, **kwargs))
+                self.assertEqual([c[:2] for c in calls if c[0] != "log"], [("docker", "build")])
+                calls.clear()
+                self.assertTrue(job.prepare_image(write=True, **kwargs))
+                self.assertEqual([c[:2] for c in calls if c[0] != "log"], [("docker", "build"), ("bash", "-c")])
+                calls.clear()
+                archive = Path(directory) / "image" / job.IMAGE_ARCHIVE
+                archive.parent.mkdir(parents=True, exist_ok=True)
+                archive.write_bytes(b"x")
+                self.assertTrue(job.prepare_image(write=True, **kwargs))
+                self.assertNotIn(("docker", "build", "--quiet"), calls)  # a hit loads the archive and builds nothing
+                self.assertEqual([c[:2] for c in calls if c[0] != "log"], [("bash", "-c"), ("docker", "image")])
+        finally:
+            job.ci_run_job.run_logged, job.shutil.which = original, which
