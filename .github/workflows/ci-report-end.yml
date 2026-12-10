@@ -1,0 +1,71 @@
+# The last job of every ecosystem entry workflow (ci-workflows #1301, owner decision 9 Dec 2026): the run tells Agent
+# State its own end, passed, failed or cancelled, so ci-broker need not read GitHub for it. The broker's report stays
+# the fallback. The Agent State access is the one the quality upload uses and exists only in the env of the one report
+# command; no stage job receives it.
+name: Central CI report the end
+
+"on":
+  workflow_call:
+    inputs:
+      request_id:
+        type: string
+        required: true
+      repository:
+        description: StreamScapeTV/<name>
+        type: string
+        required: true
+      operation:
+        type: string
+        required: true
+      results:
+        description: The results of the entry workflow's other jobs, separated by spaces
+        type: string
+        required: true
+    secrets:
+      AGENT_STATE_SUPABASE_URL:
+        required: false
+      AGENT_STATE_SUPABASE_SECRET_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: report
+    # always(): also after a failed or a cancelled run
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out Central CI helpers
+        if: ${{ always() }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Note a cancelled run
+        if: ${{ cancelled() }}
+        shell: bash
+        run: echo "RUN_CANCELLED=true" >> "${GITHUB_ENV}"
+
+      - name: Report the end of the run to Agent State
+        if: ${{ always() }}
+        shell: bash
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          REPOSITORY: ${{ inputs.repository }}
+          OPERATION: ${{ inputs.operation }}
+          RESULTS: ${{ inputs.results }}
+          GITHUB_TOKEN: ${{ github.token }}
+          AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
+          AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
+        run: python3 central-ci/scripts/ci/ci_report_end.py

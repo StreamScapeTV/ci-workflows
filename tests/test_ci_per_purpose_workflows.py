@@ -482,7 +482,7 @@ class WorkflowShapeTests(unittest.TestCase):
             # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
             # request on the same branch would cancel the first (the runner serializes and cancels by request id)
             self.assertNotIn("concurrency", document)
-            expected = ["dispatch"] if name in HANDED_OFF else ["plan", name, "release"]
+            expected = ["dispatch", "report"] if name in HANDED_OFF else ["plan", name, "release", "report"]
             self.assertEqual(list(document["jobs"]), expected)
 
     def test_no_automatic_triggers(self):
@@ -495,6 +495,9 @@ class WorkflowShapeTests(unittest.TestCase):
     def test_workflows_never_call_agent_state_or_drive_or_a_global_cap(self):
         for path in self.all_paths():
             text = path.read_text()
+            if path.name in [f"ci-{name}.yml" for name in ECOSYSTEMS]:
+                # ci-workflows #1301: the report job, and only it, gets the Agent State access
+                text = text.partition("\n  # ci-workflows #1301:")[0]
             for forbidden in ("agent-state", "AGENT_STATE", "MIRROR", "CF_ACCESS", "ci_run_id", "claim_ci_",
                               "google-drive", "GOOGLE_DRIVE", "CI_PROGRESS", "CI_LOG_UPLOADER", "secrets: inherit", "max-parallel"):
                 if forbidden == "secrets: inherit" and path.name in ("ci-gradle.yml", "ci-xcode.yml"):

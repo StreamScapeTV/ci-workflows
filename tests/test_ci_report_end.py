@@ -1,0 +1,128 @@
+"""The run reports its own end to Agent State (ci-workflows #1301): ci_report_end.py and ci-report-end.yml."""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+from pathlib import Path
+import unittest
+import urllib.error
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("ci_report_end", ROOT / "scripts/ci/ci_report_end.py")
+assert SPEC and SPEC.loader
+report_end = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(report_end)
+
+REQUEST_ID = "00000000-0000-4000-8000-000000000001"
+ENVIRON = {"REQUEST_ID": REQUEST_ID, "REPOSITORY": "StreamScapeTV/iptv-backend", "OPERATION": "test",
+           "RESULTS": "success success skipped", "GITHUB_REPOSITORY": "StreamScapeTV/ci-workflows",
+           "GITHUB_RUN_ID": "7", "GITHUB_TOKEN": "t", "AGENT_STATE_SUPABASE_URL": "https://state.example",
+           "AGENT_STATE_SUPABASE_SECRET_KEY": "k"}
+
+
+def steps_job(**verdicts: str) -> dict:
+    steps = []
+    for operation, verdict in verdicts.items():
+        steps.append({"name": f"stage {operation} requested", "conclusion": "success"})
+        steps += [{"name": f"stage {operation} {word}", "conclusion": "success" if word == verdict else "skipped"}
+                  for word in ("passed", "failed", "skipped")]
+    return {"name": "python / python / stages", "conclusion": "success", "runner_name": "r", "steps": steps}
+
+
+class Remote:
+    """GitHub's job list and Agent State's ``report_runner_ci_run``."""
+
+    def __init__(self, jobs: list[dict], codes: list[object] | None = None) -> None:
+        self.jobs, self.codes, self.reports = jobs, list(codes or []), []
+
+    def __call__(self, request, timeout):
+        if "api.github.com" in request.full_url:
+            return io.BytesIO(json.dumps({"jobs": self.jobs}).encode())
+        self.reports.append(json.loads(request.data))
+        code = self.codes.pop(0) if self.codes else "ok"
+        if isinstance(code, int):
+            raise urllib.error.HTTPError(request.full_url, code, "no", {}, io.BytesIO())
+        return io.BytesIO(json.dumps({"ok": code == "ok", "code": code}).encode())
+
+
+def run(remote: Remote, **environ: str) -> str:
+    return report_end.report({**ENVIRON, **environ}, opener=remote, sleep=lambda _seconds: None)
+
+
+class ReportTests(unittest.TestCase):
+    def test_a_passing_run_is_reported_running_then_passed_with_its_stages(self):
+        remote = Remote([steps_job(lint="failed", test="passed")])
+        run(remote)
+        prefix = f"logs/iptv-backend/{REQUEST_ID}/"
+        self.assertEqual([r["p_project_key"] for r in remote.reports], ["iptv-backend", "iptv-backend"])
+        self.assertEqual(remote.reports[0]["p_run"], {"id": REQUEST_ID, "state": "running", "log_prefix": prefix})
+        self.assertEqual(remote.reports[1]["p_run"], {
+            "id": REQUEST_ID, "state": "passed", "stage": None, "summary": "passed (reported by the workflow)",
+            "log_prefix": prefix, "stages": [{"name": "lint", "state": "completed", "conclusion": "warning"},
+                                             {"name": "test", "state": "completed", "conclusion": "success"}]})
+
+    def test_a_failed_job_is_reported_failed(self):
+        remote = Remote([steps_job(test="failed")])
+        run(remote, RESULTS="success failure skipped")
+        self.assertEqual(remote.reports[-1]["p_run"]["state"], "failed")
+        self.assertEqual(remote.reports[-1]["p_run"]["stages"][0]["conclusion"], "failure")
+
+    def test_a_cancelled_run_is_reported_cancelled_even_without_a_runner(self):
+        remote = Remote([{"name": "python", "conclusion": "cancelled", "steps": [], "runner_name": None}])
+        run(remote, RUN_CANCELLED="true", RESULTS="success cancelled")
+        self.assertEqual([r["p_run"]["state"] for r in remote.reports], ["cancelled"])
+
+    def test_a_job_that_got_no_runner_is_left_to_the_broker(self):
+        remote = Remote([{"name": "python", "conclusion": "cancelled", "steps": [], "runner_name": ""}])
+        self.assertIn("ci-broker", run(remote, RESULTS="success cancelled"))
+        self.assertEqual(remote.reports, [])
+
+    def test_a_request_already_final_is_left_as_it_is(self):
+        remote = Remote([steps_job(test="passed")], ["already_final"])
+        self.assertEqual(run(remote), "the request has ended already")
+        self.assertEqual(len(remote.reports), 1)
+
+    def test_a_server_error_is_tried_again(self):
+        remote = Remote([steps_job(test="passed")], [503, "ok", "ok"])
+        run(remote)
+        self.assertEqual([r["p_run"]["state"] for r in remote.reports], ["running", "running", "passed"])
+
+    def test_the_stages_of_the_job_named_workflows_are_merged_by_operation(self):
+        jobs = [{"name": "test / plan", "conclusion": "success"}, {"name": "test / execute", "conclusion": "failure"},
+                {"name": "release / release", "conclusion": "skipped"}]
+        self.assertEqual(report_end.stages(jobs, "test", "failed"),
+                         [{"name": "test", "state": "completed", "conclusion": "failure"},
+                          {"name": "release", "state": "completed", "conclusion": "skipped"}])
+
+    def test_a_quality_run_is_one_stage_with_the_run_s_verdict(self):
+        self.assertEqual(report_end.stages([], "quality", "failed"),
+                         [{"name": "quality", "state": "completed", "conclusion": "failure"}])
+
+    def test_the_web_project_key_differs_from_its_repository_name(self):
+        remote = Remote([])
+        run(remote, REPOSITORY="StreamScapeTV/StreamScapeWeb")
+        self.assertEqual(remote.reports[-1]["p_project_key"], "streamscape-web")
+        self.assertEqual(remote.reports[-1]["p_run"]["log_prefix"], f"logs/StreamScapeWeb/{REQUEST_ID}/")
+
+    def test_a_report_that_cannot_be_made_never_fails_the_run(self):
+        self.assertEqual(report_end.main({**ENVIRON, "AGENT_STATE_SUPABASE_URL": ""}), 0)
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_every_entry_workflow_ends_in_the_report_job_after_all_other_jobs(self):
+        for ecosystem in ("gradle", "xcode", "python", "node", "dotnet"):
+            jobs = yaml.safe_load((ROOT / f".github/workflows/ci-{ecosystem}.yml").read_text())["jobs"]
+            job = jobs["report"]
+            self.assertEqual(list(jobs)[-1], "report", ecosystem)
+            self.assertEqual(job["needs"], [name for name in jobs if name != "report"], ecosystem)
+            self.assertEqual(job["if"], "${{ always() }}")
+            self.assertEqual(job["uses"], "./.github/workflows/ci-report-end.yml")
+            self.assertEqual(job["with"]["results"], "${{ join(needs.*.result, ' ') }}")
+            self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
+
+
+if __name__ == "__main__":
+    unittest.main()
