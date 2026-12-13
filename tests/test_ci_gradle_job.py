@@ -113,7 +113,11 @@ class GradleOneJobTests(unittest.TestCase):
 
     def test_a_hung_run_is_dumped_killed_and_still_ends_every_stage_with_an_exit_line(self):
         hang = repo({"gradlew": FAKE_GRADLEW.replace('echo "Starting a Gradle Daemon"', 'echo "Starting a Gradle Daemon"; sleep 60')})
-        done, outputs, _, logs = run_job(hang, ["lint", "test", "build"], "build", extra_env={}, extra_args=["--timeout-minutes", "0.03", "--stall-minutes", "0.01"])
+        # Fake jps/jstack: the real ones dump whatever JVMs the host runs, which can outlast the fake build's sleep.
+        tools = repo({"jps": "#!/bin/sh\necho '1 FakeGradleDaemon'\n", "jstack": "#!/bin/sh\necho 'Full thread dump'\n"},
+                     executable=("jps", "jstack"))
+        path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+        done, outputs, _, logs = run_job(hang, ["lint", "test", "build"], "build", extra_env={"PATH": path}, extra_args=["--timeout-minutes", "0.03", "--stall-minutes", "0.01"])
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(outputs, {"build": "failed", "test": "failed", "lint": "failed", "request_ok": "false"})
         for stage in ("lint", "test", "build"):
