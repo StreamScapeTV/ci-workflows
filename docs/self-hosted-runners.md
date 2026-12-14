@@ -59,16 +59,18 @@ steps into the runner user's home; nothing is read from the owner's home.
 - macOS: `launchctl bootout gui/$(id -u)/actions.runner.StreamScapeTV.runner1`, then `./config.sh remove --token <removal token>`.
 - Linux: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`, then `./config.sh remove --token <removal token>` as `<runner-user>`.
 
-## Throwaway Apple development certificates (hosted TestFlight runs)
+## Throwaway Apple development certificates (TestFlight runs)
 
-Automatic signing (`-allowProvisioningUpdates`) makes Xcode create an "Apple Development: Created via API" certificate on
-every fresh github-hosted runner, and Apple caps the certificates of an account (a full account fails every archive with
-"Your account has reached the maximum number of certificates"). The `apple.yml` step "Revoke this run's throwaway Apple
-development certificates" runs `scripts/ci/apple_development_certificate_cleanup.py` after the product lane and before the
-App Store Connect key is deleted. It revokes only certificates that are named "Created via API", are DEVELOPMENT or
-IOS_DEVELOPMENT on App Store Connect and whose serial number is in this runner's own keychains, so another run's or the
-owner's certificates are never touched. It admits only github-hosted macOS, never fails the release (a fixed
-`APPLE_DEV_CERT_CLEANUP=WARNING` line) and prints no serial or id.
+Automatic signing (`-allowProvisioningUpdates`) makes Xcode create an "Apple Development: Created via API" certificate
+whose private key is soon lost: a github-hosted runner is thrown away, and on the owner's Mac the key lands in the run's
+temporary distribution keychain (the only keychain during the run), which is deleted afterwards. The next archive then
+fails ("your account already has an Apple Development signing certificate for this machine, but its private key is not
+installed", or the account's certificate limit). The `apple.yml` step "Revoke this run's throwaway Apple development
+certificates" runs `scripts/ci/apple_development_certificate_cleanup.py` after the product lane and before the App Store
+Connect key and the temporary keychain are deleted. It revokes only certificates that are named "Created via API", are
+DEVELOPMENT or IOS_DEVELOPMENT on App Store Connect and whose certificate is in this run's keychains. On a self-hosted
+Mac it reads only the temporary distribution keychain, so the owner's certificates are never touched. It admits macOS
+only, never fails the release (a fixed `APPLE_DEV_CERT_CLEANUP=WARNING` line) and prints no serial or id.
 
 ## Apple Distribution signing on the owner's Mac
 

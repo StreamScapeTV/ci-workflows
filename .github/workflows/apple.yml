@@ -657,8 +657,8 @@ jobs:
         run: |
           source "${CI_STEP_LOG_SH}" apple "Revoke this run's throwaway Apple development certificates"
           set -Eeuo pipefail
-          # Automatic signing makes Xcode create an "Apple Development: Created via API" certificate on every fresh hosted
-          # runner; Apple caps them per account. This revokes only the ones whose private key is in this runner's keychains
+          # Automatic signing makes Xcode create an "Apple Development: Created via API" certificate whose private key is lost
+          # with a hosted runner or with this run's temporary keychain. This revokes only the ones whose key is here
           # (never fails the release; prints fixed counts only). It runs before the AuthKey is deleted below.
           python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_development_certificate_cleanup.py"
 
