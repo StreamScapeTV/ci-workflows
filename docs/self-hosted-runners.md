@@ -72,6 +72,11 @@ DEVELOPMENT or IOS_DEVELOPMENT on App Store Connect and whose certificate is in 
 Mac it reads only the temporary distribution keychain, so the owner's certificates are never touched. It admits macOS
 only, never fails the release (a fixed `APPLE_DEV_CERT_CLEANUP=WARNING` line) and prints no serial or id.
 
+When the secrets `APPLE_DEVELOPMENT_P12_BASE64` and `APPLE_DEVELOPMENT_P12_PASSWORD` are set (the ones device tests use),
+`distribution-setup` also imports that permanent development identity into the run's keychain, so Xcode reuses it and
+creates nothing to revoke. The step prints `APPLE_DEVELOPMENT_SIGNING=PASS`, `FAILED` or `NOT_CONFIGURED`; the release goes
+on either way. That certificate must not be a "Created via API" one, which the cleanup step would revoke.
+
 ## Apple Distribution signing on the owner's Mac
 
 `scripts/ci/apple_credential_preflight.py distribution-setup` and `distribution-cleanup` (the TestFlight signing step of
