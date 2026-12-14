@@ -253,7 +253,7 @@ class Preflight:
         if len(bundle) < 32 or len(bundle)>signing.MAX_P12_BYTES or bundle[0] != 0x30:
             raise PreflightFailure("P12_IMPORT", "INVALID_P12")
         _write_secret(self.root/"owner.p12",bundle,limit=signing.MAX_P12_BYTES)
-        keychain_password = secrets.token_urlsafe(36)
+        keychain_password = self.keychain_password = secrets.token_urlsafe(36)
         try:
             self._create_keychain(keychain_password)
         except (RuntimeError, signing.DeviceError):
@@ -330,6 +330,25 @@ class Preflight:
         except RuntimeError:
             raise PreflightFailure("CODESIGN_VERIFY","VERIFY_FAILED") from None
         self._stage("CODESIGN_VERIFY","PASS")
+
+    def import_development(self, bundle: bytes, password: str) -> bool:
+        """Adds the permanent Apple Development identity to the run's keychain, so Xcode reuses it for the archive."""
+        if (not password or len(password.encode("utf-8", "replace")) > 1024 or any(c in password for c in "\x00\r\n")
+                or len(bundle) < 32 or len(bundle) > signing.MAX_P12_BYTES or bundle[0] != 0x30):
+            return False
+        path = self.root / "development.p12"
+        try:
+            _write_secret(path, bundle, limit=signing.MAX_P12_BYTES)
+            _call(["security","import",str(path),"-k",str(self.keychain),"-P",password,
+                   "-T","/usr/bin/codesign","-T","/usr/bin/security"])
+            _call(["security","set-key-partition-list","-S","apple-tool:,apple:","-s","-k",self.keychain_password,
+                   str(self.keychain)])
+            found = signing._identity_records(_call(["security","find-identity","-v","-p","codesigning",str(self.keychain)]))
+        except (RuntimeError, OSError, signing.DeviceError):
+            return False
+        finally:
+            path.unlink(missing_ok=True)
+        return any(name.startswith(("Apple Development:", "iOS Development:")) for _, name in found)
 
     def _api(self, pem: bytes, kid: str, issuer: str) -> None:
         if not (0<len(pem)<=MAX_P8_BYTES and pem.startswith(b"-----BEGIN PRIVATE KEY-----")
@@ -508,6 +527,20 @@ def _distribution_credentials() -> tuple[str, bytes, str]:
     return team, bundle, password
 
 
+def _development_credentials() -> tuple[bytes, str] | None:
+    """The optional permanent Apple Development identity; None when the secret is not set."""
+    encoded = os.environ.pop("CI_APPLE_DEVELOPMENT_P12_BASE64", "")
+    password = os.environ.pop("CI_APPLE_DEVELOPMENT_P12_PASSWORD", "")
+    if not encoded:
+        return None
+    if len(encoded) > ((signing.MAX_P12_BYTES + 2) // 3) * 4 or not encoded.isascii():
+        return b"", password
+    try:
+        return base64.b64decode(encoded, validate=True), password
+    except (ValueError, binascii.Error):
+        return b"", password
+
+
 def distribution_setup(root: Path) -> int:
     """Prepare one ephemeral Apple Distribution identity for TestFlight only."""
     preflight = Preflight(root)
@@ -516,11 +549,17 @@ def distribution_setup(root: Path) -> int:
     preflight.keychain = preflight.root / "distribution.keychain-db"
     preflight._secure_root()
     team, bundle, password = _distribution_credentials()
+    development = _development_credentials()
     try:
         preflight._p12(team, bundle, password, certificate_prefixes=("Apple Distribution:",))
     except PreflightFailure as exc:
         raise RuntimeError(f"Apple Distribution signing setup failed ({exc.stage}={exc.code})") from None
     print("APPLE_DISTRIBUTION_SIGNING=PASS")
+    # Without it the archive still works: Xcode creates a throwaway certificate, which the job revokes afterwards.
+    if development is None:
+        print("APPLE_DEVELOPMENT_SIGNING=NOT_CONFIGURED")
+    else:
+        print("APPLE_DEVELOPMENT_SIGNING=" + ("PASS" if preflight.import_development(*development) else "FAILED"))
     return 0
 
 

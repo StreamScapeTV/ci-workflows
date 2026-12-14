@@ -473,6 +473,33 @@ class CredentialPreflightTests(unittest.TestCase):
                     preflight._distribution_admission()
                 self.assertIn(check,str(ctx.exception))
 
+    def test_the_optional_development_identity_is_imported_into_the_run_keychain(self):
+        inventory=f'1) {SIGNING_CERT_FINGERPRINT} "Apple Development: Owner (ABCDE12345)"\n1 valid identities found\n'.encode()
+        with tempfile.TemporaryDirectory() as td:
+            p=preflight.Preflight(Path(td))
+            p.root.mkdir()
+            p.keychain_password="keychain-password"
+            calls=[]
+            def command(args,**_kwargs):
+                calls.append(args[1])
+                return inventory if args[1]=="find-identity" else b""
+            with patch.object(preflight,"_call",side_effect=command):
+                self.assertTrue(p.import_development(b"\x30"+b"d"*63,"synthetic-password"))
+            self.assertEqual(calls,["import","set-key-partition-list","find-identity"])
+            self.assertEqual(list(p.root.iterdir()),[],"the p12 is removed")
+            with patch.object(preflight,"_call",side_effect=RuntimeError("tool text")):
+                self.assertFalse(p.import_development(b"\x30"+b"d"*63,"synthetic-password"))
+            self.assertEqual(list(p.root.iterdir()),[])
+            self.assertFalse(p.import_development(b"bad","synthetic-password"))
+
+    def test_development_credentials_are_optional_and_leave_the_environment(self):
+        with patch.dict(preflight.os.environ,{},clear=True):
+            self.assertIsNone(preflight._development_credentials())
+        env={"CI_APPLE_DEVELOPMENT_P12_BASE64":"%%%","CI_APPLE_DEVELOPMENT_P12_PASSWORD":"x"}
+        with patch.dict(preflight.os.environ,env,clear=True):
+            self.assertEqual(preflight._development_credentials(),(b"","x"))
+            self.assertEqual(dict(preflight.os.environ),{})
+
     def test_main_prints_failed_check_name(self):
         output=io.StringIO()
         with patch.dict(preflight.os.environ,{"GITHUB_REPOSITORY":"Other/repo"},clear=True),redirect_stdout(output):
