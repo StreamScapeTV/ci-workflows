@@ -66,6 +66,20 @@ class RequestMappingTests(unittest.TestCase):
             self.assertIn(selector, redaction)
 
 
+    def test_directus_google_services_config_is_scoped_materialised_and_redacted(self):
+        document = workflow("android.yml")
+        name = "DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64"
+        self.assertIn(name, document["on"]["workflow_call"]["secrets"])
+        scoped = "inputs.repository == 'StreamScapeTV/directus-front' && secrets." + name + " || ''"
+        steps = {step.get("id"): step for job in document["jobs"].values() for step in job.get("steps", [])}
+        prepare = steps["play_prepare"]
+        self.assertIn(scoped, prepare["env"]["ANDROID_GOOGLE_SERVICES_JSON_BASE64"])
+        self.assertIn('google_services_path="${release_root}/google-services.json"', prepare["run"])
+        self.assertIn("CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH", steps["commands"]["env"])
+        text = (WORKFLOWS / "android.yml").read_text()
+        redaction = next(line for line in text.splitlines() if "CI_SECRET_" + name + ":" in line)
+        self.assertIn(scoped, redaction)
+
     def test_validation_operations_map_to_the_repository_route_with_the_ecosystem_host(self):
         for operation in ("lint", "build", "test", "ui-test", "quality"):
             for ecosystem, host_os in (("gradle", "linux"), ("xcode", "macos")):
