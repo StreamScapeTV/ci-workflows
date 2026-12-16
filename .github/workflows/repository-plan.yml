@@ -164,7 +164,12 @@ jobs:
             *) echo "repository-owned CI source_is_tag must be true or false" >&2; exit 2 ;;
           esac
           full_ref="${namespace}/${REQUESTED_REF}"
-          git check-ref-format "${full_ref}" >/dev/null || { echo "repository-owned CI requested branch/tag name is not a valid Git ref" >&2; exit 2; }
+          # A request may name one exact commit instead of a branch: the full 40-hex id, checked out as it is.
+          if [[ "${REQUESTED_IS_TAG}" == false && "${REQUESTED_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            full_ref="${REQUESTED_REF}"
+          else
+            git check-ref-format "${full_ref}" >/dev/null || { echo "repository-owned CI requested branch/tag name is not a valid Git ref" >&2; exit 2; }
+          fi
           printf 'full_ref=%s\n' "${full_ref}" >> "${GITHUB_OUTPUT}"
 
       - name: Check out exact repository source for plan selection
