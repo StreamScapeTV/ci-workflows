@@ -640,6 +640,69 @@ jobs:
       build_number: ${{ fromJSON(needs.request.outputs.inputs_json).build_number }}
     secrets: inherit
 
+  # Image and chart of services/push-relay, from a push-relay-<X.Y.Z> tag. central_ci_request.py gives this route only to
+  # that tag of the one repository that owns it; directory, tag prefix and artifact name are literals here.
+  push_relay_host:
+    needs: request
+    if: ${{ needs.request.outputs.workflow_key == 'release.oci-component' && needs.request.outputs.test_profile == 'push-relay' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      runner_label: ${{ steps.host.outputs.runner_label }}
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Resolve runner label
+        id: host
+        shell: bash
+        env:
+          SOURCE_REPOSITORY: ${{ needs.request.outputs.repository }}
+          REQUEST_OPTIONS: ${{ inputs.options }}
+        run: |
+          set -Eeuo pipefail
+          resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
+            --repository "${SOURCE_REPOSITORY}" --host-os linux --options "${REQUEST_OPTIONS}")"
+          echo "${resolved}"
+          grep '^runner_label=' <<<"${resolved}" >> "${GITHUB_OUTPUT}"
+
+  push_relay_release:
+    needs: [request, push_relay_host]
+    concurrency:
+      group: central-release-${{ needs.request.outputs.repository }}-push-relay
+      cancel-in-progress: false
+    uses: ./.github/workflows/ci-oci-release-stage.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ needs.request.outputs.repository }}
+      ref: ${{ needs.request.outputs.ref }}
+      is_tag: ${{ needs.request.outputs.is_tag }}
+      stage: release
+      runner_label: ${{ needs.push_relay_host.outputs.runner_label }}
+      source_subdir: services/push-relay
+      tag_prefix: push-relay-
+      artifact: push-relay
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+      FORGEJO_REGISTRY_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
+      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
+      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
   library_package_release:
     needs: request
     if: ${{ needs.request.outputs.workflow_key == 'release.library-package' && needs.request.outputs.test_profile == 'publish' }}
