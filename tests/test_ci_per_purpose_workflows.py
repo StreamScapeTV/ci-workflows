@@ -461,6 +461,28 @@ class ActionsLogCarriesStatusOnlyTests(unittest.TestCase):
                 self.assertIn('--s3-prefix "logs/${REPOSITORY##*/}/${REQUEST_ID}/${STAGE}/"', text, name)
 
 
+class SetupSourceRefTests(unittest.TestCase):
+    def resolve(self, ref: str, is_tag: str) -> str:
+        steps = yaml.safe_load((ROOT / "actions/ci-setup/action.yml").read_text())["runs"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "ref")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "github-output"
+            output.write_text("")
+            subprocess.run(["bash", "-c", script], check=True, capture_output=True,
+                           env={**os.environ, "REQUESTED_REF": ref, "REQUESTED_IS_TAG": is_tag, "GITHUB_OUTPUT": str(output)})
+            return output.read_text()
+
+    def test_a_full_commit_id_is_checked_out_as_the_commit(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(self.resolve(sha, "false"), f"full_ref={sha}\n")
+
+    def test_branches_and_tags_keep_their_namespace(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        self.assertEqual(self.resolve("main", "false"), "full_ref=refs/heads/main\n")
+        self.assertEqual(self.resolve(sha[:12], "false"), f"full_ref=refs/heads/{sha[:12]}\n")
+        self.assertEqual(self.resolve(sha, "true"), f"full_ref=refs/tags/{sha}\n")
+
+
 class WorkflowShapeTests(unittest.TestCase):
     def entry(self, name):
         return yaml.safe_load((ROOT / f".github/workflows/ci-{name}.yml").read_text())
