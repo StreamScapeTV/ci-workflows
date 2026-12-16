@@ -26,6 +26,21 @@ name: Central CI release stage
         description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
         type: string
         required: true
+      source_subdir:
+        description: Directory of the source that holds VERSION and .ci/release.json; empty is the repository root
+        type: string
+        required: false
+        default: ""
+      tag_prefix:
+        description: Component release. Accepted only from the tag <tag_prefix><VERSION>, and only for a commit that is on main
+        type: string
+        required: false
+        default: ""
+      artifact:
+        description: When set, the only image and chart name this call may publish
+        type: string
+        required: false
+        default: ""
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -107,6 +122,24 @@ jobs:
           app_id: ${{ secrets.SOURCE_APP_ID }}
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
 
+      - name: Require the tagged commit to be on main
+        if: ${{ inputs.tag_prefix != '' }}
+        shell: bash
+        env:
+          SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          SOURCE_SHA: ${{ steps.setup.outputs.source_sha }}
+        run: |
+          set -Eeuo pipefail
+          status="$(printf 'header = "Authorization: Bearer %s"\n' "${SOURCE_TOKEN}" \
+            | curl --fail --silent --show-error --config - -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/${SOURCE_REPOSITORY}/compare/${SOURCE_SHA}...main?per_page=1" \
+            | jq -r '.status')"
+          case "${status}" in
+            ahead|identical) echo "tagged commit ${SOURCE_SHA} is on main" ;;
+            *) echo "tagged commit ${SOURCE_SHA} is not on main (compare: ${status}); nothing is built or published" >&2; exit 1 ;;
+          esac
+
       - name: Authenticate default Docker Hub image reads
         if: ${{ env.HAS_DOCKERHUB_READ == 'true' }}
         uses: ./central-ci/actions/dockerhub-read
@@ -150,6 +183,9 @@ jobs:
           CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
         with:
           phase: build
+          source_subdir: ${{ inputs.source_subdir }}
+          tag_prefix: ${{ inputs.tag_prefix }}
+          artifact: ${{ inputs.artifact }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work

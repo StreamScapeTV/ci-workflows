@@ -146,6 +146,40 @@ class RequestMappingTests(unittest.TestCase):
             self.assertEqual((result["workflow_key"], result["test_profile"]), (workflow_key, profile), repository)
             self.assertEqual(result["inputs_json"], "{}")
 
+    def test_only_a_push_relay_version_tag_of_directus_front_takes_the_component_route(self):
+        def route(repository, ref):
+            result = request.resolve(ecosystem="xcode", repository=repository, ref=ref, is_tag="true",
+                                     operation="release", options_raw="{}")
+            return result["workflow_key"], result["test_profile"]
+
+        self.assertEqual(route("StreamScapeTV/directus-front", "push-relay-0.1.0"), ("release.oci-component", "push-relay"))
+        for ref in ("1.4.0_57", "push-relay", "push-relay-0.1", "push-relay-0.1.0_2", "push-relay-0.1.0/x", "other-0.1.0"):
+            self.assertEqual(route("StreamScapeTV/directus-front", ref), ("release.mobile", "internal"), ref)
+        self.assertEqual(route("StreamScapeTV/iptv-apple", "push-relay-0.1.0"), ("release.apple", "testflight"))
+        self.assertEqual(route("Elsewhere/directus-front", "push-relay-0.1.0")[0], "release.repository")
+        with self.assertRaises(SystemExit):
+            request.resolve(ecosystem="xcode", repository="StreamScapeTV/directus-front", ref="push-relay-0.1.0",
+                            is_tag="false", operation="release", options_raw="{}")
+
+    def test_the_component_route_pins_directory_tag_and_artifact(self):
+        jobs = workflow("central-ci-dispatch.yml")["jobs"]
+        job = jobs["push_relay_release"]
+        self.assertEqual(job["uses"], "./.github/workflows/ci-oci-release-stage.yml")
+        self.assertEqual(
+            {key: job["with"][key] for key in ("source_subdir", "tag_prefix", "artifact")},
+            {"source_subdir": "services/push-relay",
+             "tag_prefix": "push-relay-", "artifact": "push-relay"})
+        gate = jobs["push_relay_host"]["if"]
+        self.assertIn("workflow_key == 'release.oci-component'", gate)
+        self.assertIn("test_profile == 'push-relay'", gate)
+        self.assertIn("push_relay_host", job["needs"])
+        steps = workflow("ci-oci-release-stage.yml")["jobs"]["stage"]["steps"]
+        names = [step["name"] for step in steps]
+        guard = names.index("Require the tagged commit to be on main")
+        self.assertLess(guard, names.index("Build images and charts (no registry credential)"))
+        self.assertLess(guard, names.index("Publish immutable images and charts"))
+        self.assertNotIn("FORGEJO", str(steps[guard]))
+
     def test_requests_outside_the_bound_fail_closed(self):
         for overrides in (
             {"operation": "release"},  # a release needs a tag

@@ -75,8 +75,11 @@ def read_version(source: Path) -> str:
     return lines[0]
 
 
-def check_authority(version: str, ref: str, is_tag: str) -> None:
-    if is_tag == "true":
+def check_authority(version: str, ref: str, is_tag: str, tag_prefix: str = "") -> None:
+    if tag_prefix:
+        if is_tag != "true" or ref != tag_prefix + version:
+            fail(f"a component release is only accepted from the tag {tag_prefix}{version} (its prefix and VERSION), got {ref}")
+    elif is_tag == "true":
         if ref != version:
             fail(f"release tag {ref} must equal VERSION {version}")
     elif ref != "main":
@@ -93,6 +96,12 @@ def bounded(source: Path, relative: str, *, directory: bool) -> Path:
     if (source / relative).is_symlink() or not (resolved.is_dir() if directory else resolved.is_file()):
         fail("a declared path has the wrong type or is a symlink")
     return resolved
+
+
+def check_artifact(artifacts: list, only: str) -> None:
+    """With ``only``, the product declaration may name nothing but that one image and chart."""
+    if only and [(a["image"], a["chart"]) for a in artifacts] != [(only, only)]:
+        fail(f"this release route publishes only image {only} and chart {only}")
 
 
 def load_artifacts(source: Path) -> list:
@@ -190,8 +199,9 @@ class Runner:
 def command_plan(args) -> int:
     source = Path(args.source).resolve()
     version = read_version(source)
-    check_authority(version, args.ref, args.is_tag)
+    check_authority(version, args.ref, args.is_tag, args.tag_prefix)
     artifacts = load_artifacts(source)
+    check_artifact(artifacts, args.artifact)
     print(json.dumps({"version": version, "artifacts": artifacts}, sort_keys=True))
     return 0
 
@@ -200,8 +210,9 @@ def command_build(args) -> int:
     source = Path(args.source).resolve()
     work = Path(args.work_dir).resolve()
     version = read_version(source)
-    check_authority(version, args.ref, args.is_tag)
+    check_authority(version, args.ref, args.is_tag, args.tag_prefix)
     artifacts = load_artifacts(source)
+    check_artifact(artifacts, args.artifact)
     packages = work / "packages"
     packages.mkdir(parents=True, exist_ok=True, mode=0o700)
     runner = Runner(Path(args.log_path), dict(os.environ))
@@ -306,6 +317,8 @@ def main(argv=None) -> int:
             item.add_argument("--source", default="source")
             item.add_argument("--ref", required=True)
             item.add_argument("--is-tag", required=True, choices=("true", "false"))
+            item.add_argument("--tag-prefix", default="")
+            item.add_argument("--artifact", default="")
     args = parser.parse_args(argv)
     return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)
 
