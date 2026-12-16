@@ -461,26 +461,78 @@ class ActionsLogCarriesStatusOnlyTests(unittest.TestCase):
                 self.assertIn('--s3-prefix "logs/${REPOSITORY##*/}/${REQUEST_ID}/${STAGE}/"', text, name)
 
 
-class SetupSourceRefTests(unittest.TestCase):
-    def resolve(self, ref: str, is_tag: str) -> str:
-        steps = yaml.safe_load((ROOT / "actions/ci-setup/action.yml").read_text())["runs"]["steps"]
-        script = next(step["run"] for step in steps if step.get("id") == "ref")
+class SourceRefResolutionTests(unittest.TestCase):
+    """Every place an entry workflow turns the request's ref into the checkout ref: a full commit id is that commit, also
+    when a branch of the same name exists; branches and tags keep their namespace."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def resolvers(self):
+        """The resolver scripts by entry path: ci-python/node/dotnet use ci-setup; ci-xcode/gradle plan, then execute."""
+        def load(path):
+            return yaml.safe_load((ROOT / path).read_text())
+        action = load("actions/ci-setup/action.yml")["runs"]["steps"]
+        plan = load(".github/workflows/repository-plan.yml")["jobs"]["plan"]["steps"]
+        execute = load(".github/workflows/repository.yml")["jobs"]["execute"]["steps"]
+        named = "Resolve exact repository source ref"
+        return {
+            "ci-setup": next(step["run"] for step in action if step.get("name") == named),
+            "repository-plan": next(step["run"] for step in plan if step.get("name") == named),
+            "repository": next(step["run"] for step in execute if step.get("name") == named),
+        }
+
+    def resolve(self, script: str, ref: str, is_tag: str):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "github-output"
             output.write_text("")
-            subprocess.run(["bash", "-c", script], check=True, capture_output=True,
-                           env={**os.environ, "REQUESTED_REF": ref, "REQUESTED_IS_TAG": is_tag, "GITHUB_OUTPUT": str(output)})
-            return output.read_text()
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                    env={**os.environ, "REQUESTED_REF": ref, "REQUESTED_IS_TAG": is_tag, "GITHUB_OUTPUT": str(output)})
+            return result.returncode, output.read_text()
+
+    def assert_everywhere(self, ref: str, is_tag: str, expected: str) -> None:
+        for name, script in self.resolvers().items():
+            with self.subTest(resolver=name, ref=ref, is_tag=is_tag):
+                self.assertEqual(self.resolve(script, ref, is_tag), (0, f"full_ref={expected}\n"))
 
     def test_a_full_commit_id_is_checked_out_as_the_commit(self):
-        sha = "0123456789abcdef0123456789abcdef01234567"
-        self.assertEqual(self.resolve(sha, "false"), f"full_ref={sha}\n")
+        self.assert_everywhere(self.SHA, "false", self.SHA)
 
-    def test_branches_and_tags_keep_their_namespace(self):
-        sha = "0123456789abcdef0123456789abcdef01234567"
-        self.assertEqual(self.resolve("main", "false"), "full_ref=refs/heads/main\n")
-        self.assertEqual(self.resolve(sha[:12], "false"), f"full_ref=refs/heads/{sha[:12]}\n")
-        self.assertEqual(self.resolve(sha, "true"), f"full_ref=refs/tags/{sha}\n")
+    def test_branches_keep_their_namespace(self):
+        for ref in ("main", "feature/x", self.SHA[:12], self.SHA + "0", self.SHA.upper(), "x" + self.SHA):
+            self.assert_everywhere(ref, "false", f"refs/heads/{ref}")
+
+    def test_tags_keep_their_namespace(self):
+        for ref in ("1.2.3", self.SHA):
+            self.assert_everywhere(ref, "true", f"refs/tags/{ref}")
+
+    def test_an_invalid_name_is_still_refused(self):
+        for name, script in self.resolvers().items():
+            for ref, is_tag in (("bad..ref", "false"), ("bad..ref", "true"), ("main", "maybe"), ("", "false")):
+                with self.subTest(resolver=name, ref=ref, is_tag=is_tag):
+                    code, output = self.resolve(script, ref, is_tag)
+                    self.assertNotEqual(code, 0)
+                    self.assertEqual(output, "")
+
+    def test_xcode_and_gradle_entries_hand_a_commit_on_unchanged(self):
+        dispatch = yaml.safe_load((ROOT / ".github/workflows/central-ci-dispatch.yml").read_text())["jobs"]
+        for ecosystem in ("xcode", "gradle"):
+            with self.subTest(ecosystem=ecosystem), tempfile.TemporaryDirectory() as directory:
+                entry = yaml.safe_load((ROOT / f".github/workflows/ci-{ecosystem}.yml").read_text())["jobs"]["dispatch"]
+                self.assertEqual(entry["uses"], "./.github/workflows/central-ci-dispatch.yml")
+                self.assertEqual(entry["with"]["ref"], "${{ inputs.ref }}")
+                output = Path(directory) / "github-output"
+                output.write_text("")
+                subprocess.run([sys.executable, str(ROOT / "scripts/ci/central_ci_request.py"), "--ecosystem", ecosystem],
+                               check=True, capture_output=True, cwd=directory,
+                               env={**os.environ, "REPOSITORY": "StreamScapeTV/example", "REF": self.SHA, "IS_TAG": "false",
+                                    "OPERATION": "test", "OPTIONS": "{}", "GITHUB_OUTPUT": str(output)})
+                self.assertIn(f"ref={self.SHA}\n", output.read_text())
+        self.assertEqual(dispatch["repository"]["uses"], "./.github/workflows/repository-plan.yml")
+        self.assertEqual(dispatch["repository"]["with"]["ref"], "${{ needs.request.outputs.ref }}")
+        plan = yaml.safe_load((ROOT / ".github/workflows/repository-plan.yml").read_text())["jobs"]["execute"]
+        self.assertEqual(plan["uses"], "./.github/workflows/repository.yml")
+        self.assertEqual(plan["with"]["ref"], "${{ inputs.ref }}")
+        self.assertEqual(plan["with"]["expected_source_sha"], "${{ needs.plan.outputs.source_sha }}")
 
 
 class WorkflowShapeTests(unittest.TestCase):
