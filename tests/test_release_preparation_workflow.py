@@ -23,35 +23,31 @@ def named(steps, name):
 
 class JobSeparationTests(unittest.TestCase):
     def setUp(self):
-        self.jobs = workflow("prepare-release")["jobs"]
-        self.version = workflow("prepare-release-version")
+        self.document = workflow("prepare-release")
+        self.jobs = self.document["jobs"]
 
-    def test_the_jobs_run_in_order_on_fresh_hosted_runners(self):
+    def test_read_and_version_run_together_and_publish_after_both(self):
         self.assertEqual(list(self.jobs), ["read", "version", "publish"])
-        self.assertEqual(self.jobs["version"]["needs"], "read")
-        self.assertEqual(self.jobs["publish"]["needs"], "version")
-        self.assertEqual(self.jobs["version"]["uses"], "./.github/workflows/prepare-release-version.yml")
-        for job in (self.jobs["read"], self.jobs["publish"], self.version["jobs"]["script"]):
+        self.assertNotIn("needs", self.jobs["read"])
+        self.assertNotIn("needs", self.jobs["version"])
+        self.assertEqual(self.jobs["publish"]["needs"], ["read", "version"])
+        for job in self.jobs.values():
             self.assertEqual(job["runs-on"], "ubuntu-latest")
 
-    def test_the_version_job_receives_only_the_key_of_its_source_archive(self):
-        self.assertEqual(self.jobs["version"]["secrets"], {"SOURCE_KEY": "${{ needs.read.outputs.key }}"})
-        on = self.version.get("on") or self.version[True]
-        self.assertEqual(set(on["workflow_call"]["secrets"]), {"SOURCE_KEY"})
-        self.assertEqual(self.version["permissions"], {"contents": "read"})
-        script = self.version["jobs"]["script"]
-        self.assertNotIn("permissions", script)
-        text = yaml.safe_dump(script)
-        self.assertEqual(set(re.findall(r"secrets\.([A-Za-z_]+)", text)), {"SOURCE_KEY"})
-        for forbidden in ("github.token", "create-github-app-token", "SOURCE_APP", "RELEASE_PUSH_TOKEN"):
+    def test_the_version_job_has_no_secrets_and_can_write_nothing(self):
+        job = self.jobs["version"]
+        self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
+        text = yaml.safe_dump(job)
+        for forbidden in ("secrets", "create-github-app-token", "SOURCE_APP", "RELEASE_PUSH_TOKEN"):
             self.assertNotIn(forbidden, text)
 
-    def test_the_key_is_in_the_environment_of_the_decrypt_step_only(self):
-        steps = self.version["jobs"]["script"]["steps"]
-        self.assertEqual([s["name"] for s in steps if "secrets." in yaml.safe_dump(s)], ["Decrypt the source"])
-        self.assertEqual(steps[-1]["name"], "Run the project's version script")
-        self.assertIn("prepare_release.py version ", steps[-1]["run"])
-        self.assertEqual(set(steps[-1]["env"]), {"REPOSITORY", "TAG", "PREPARATION"})
+    def test_the_script_runs_last_with_no_token_in_its_environment(self):
+        script = self.jobs["version"]["steps"][-1]
+        self.assertEqual(script["name"], "Run the project's version script")
+        self.assertIn("prepare_release.py version ", script["run"])
+        self.assertEqual(set(script["env"]), {"REPOSITORY", "TAG", "PREPARATION"})
+        with_token = [s["name"] for s in self.jobs["version"]["steps"] if "github.token" in yaml.safe_dump(s)]
+        self.assertEqual(with_token, ["Wait for the encrypted source"])
 
     def test_only_the_version_job_runs_the_script(self):
         for name in ("read", "publish"):
@@ -60,19 +56,35 @@ class JobSeparationTests(unittest.TestCase):
             self.assertNotIn("set-version", runs)
 
     def test_the_read_job_cannot_write_to_the_repository(self):
+        self.assertEqual(self.jobs["read"]["permissions"], {"contents": "read", "actions": "read"})
         token = named(self.jobs["read"]["steps"], "Prepare a read-only token for the one repository")
         self.assertEqual(token["with"]["permission-contents"], "read")
         self.assertEqual(token["with"]["repositories"], "${{ steps.admission.outputs.repository_name }}")
-        self.assertNotIn("write", [value for step in self.jobs["read"]["steps"] for value in (step.get("with") or {}).values()])
 
-    def test_the_publish_job_takes_nothing_from_earlier_jobs_but_the_reported_lines(self):
+    def test_no_job_or_step_output_can_carry_a_key(self):
+        # Review of #1312: a re-run with debug logging prints step and job outputs.
+        self.assertNotIn("outputs", self.jobs["read"])
+        self.assertEqual(self.jobs["version"]["outputs"], {"edits": "${{ steps.script.outputs.edits }}"})
+        self.assertEqual(self.jobs["publish"]["outputs"], {"source_sha": "${{ steps.publish.outputs.source_sha }}"})
+        for job, step in (("read", "Encrypt the source for the version job"),
+                          ("version", "Make the key pair for the source hand-over"), ("version", "Decrypt the source")):
+            step = named(self.jobs[job]["steps"], step)
+            self.assertNotIn("env", step)
+            self.assertNotIn("id", step)
+            for sink in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_STEP_SUMMARY", "::", "echo", "set -x"):
+                self.assertNotIn(sink, step["run"], (job, step["name"], sink))
+        uploads = [s["with"]["path"] for job in self.jobs.values() for s in job["steps"]
+                   if s.get("uses", "").startswith("actions/upload-artifact@")]
+        self.assertEqual(uploads, ["${{ runner.temp }}/release-preparation-source",
+                                   "${{ runner.temp }}/release-preparation-public/public.pem"])
+
+    def test_the_publish_job_takes_nothing_from_earlier_jobs_but_the_changed_file_names(self):
         steps = self.jobs["publish"]["steps"]
         text = yaml.safe_dump(self.jobs["publish"], width=1000)
         self.assertEqual(re.findall(r"needs\.[A-Za-z_.]+", text), ["needs.version.outputs.edits"])
         self.assertNotIn("artifact", text)
         self.assertNotIn("cache", text)
-        helpers = steps[0]
-        self.assertEqual(helpers["with"]["ref"], "${{ github.sha }}")
+        self.assertEqual(steps[0]["with"]["ref"], "${{ github.sha }}")
         source = named(steps, "Check out the authorized commit")
         self.assertEqual(source["with"]["ref"], "${{ fromJSON(inputs.preparation).source }}")
         self.assertFalse(source["with"]["persist-credentials"])
@@ -95,38 +107,76 @@ class JobSeparationTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
 class SourceHandOverTests(unittest.TestCase):
-    def test_the_real_encrypt_and_decrypt_steps_round_trip_the_tree_without_git(self):
-        encrypt = named(workflow("prepare-release")["jobs"]["read"]["steps"], "Encrypt the source for the version job")
-        decrypt = named(workflow("prepare-release-version")["jobs"]["script"]["steps"], "Decrypt the source")
+    """Runs the workflow's own key, encrypt and decrypt steps, traced, as the two jobs on two runners."""
+
+    def test_the_tree_arrives_and_no_key_is_printed_written_or_uploaded(self):
+        jobs = workflow("prepare-release")["jobs"]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            read, version, temp = root / "read", root / "version", root / "temp"
-            (read / "source/.git").mkdir(parents=True)
-            (read / "source/.ci").mkdir()
-            (read / "source/.git/config").write_text("private git metadata")
-            (read / "source/VERSION").write_text("1.0.0\n")
-            script = read / "source/.ci/set-version.sh"
+            logs, temps = [], {}
+            for job in ("read", "version"):
+                temps[job] = root / job / "temp"
+                temps[job].mkdir(parents=True)
+            sinks = [root / name for name in ("output", "env", "summary")]
+            for sink in sinks:
+                sink.touch()
+
+            def run(job, name):
+                env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(temps[job]), "COPYFILE_DISABLE": "1",
+                       "GITHUB_OUTPUT": str(sinks[0]), "GITHUB_ENV": str(sinks[1]), "GITHUB_STEP_SUMMARY": str(sinks[2])}
+                done = subprocess.run(["bash", "-c", named(jobs[job]["steps"], name)["run"]], cwd=root / job, env=env,
+                                      capture_output=True, text=True, check=True)
+                logs.append(done.stdout + done.stderr)
+
+            def artifact(source, destination):
+                shutil.copytree(source, destination)
+
+            source = root / "read/source"
+            (source / ".git").mkdir(parents=True)
+            (source / ".ci").mkdir()
+            (source / ".git/config").write_text("private git metadata")
+            (source / "VERSION").write_text("1.0.0 private-value\n")
+            script = source / ".ci/set-version.sh"
             script.write_text("#!/bin/sh\n")
             script.chmod(0o755)
-            version.mkdir()
-            temp.mkdir()
-            env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(temp), "GITHUB_OUTPUT": str(root / "output"),
-                   "COPYFILE_DISABLE": "1"}
-            done = subprocess.run(["bash", "-c", encrypt["run"]], cwd=read, env=env, capture_output=True, text=True, check=True)
-            key = (root / "output").read_text().strip().removeprefix("key=")
-            self.assertRegex(key, r"\A[0-9a-f]{64}\Z")
-            self.assertNotIn(key, done.stdout + done.stderr)
-            encrypted = temp / "source.tar.enc"
-            self.assertNotIn(b"1.0.0", encrypted.read_bytes())
-            (temp / "release-preparation").mkdir()
-            encrypted.rename(temp / "release-preparation/source.tar.enc")
-            subprocess.run(["bash", "-c", decrypt["run"]], cwd=version, env={**env, "SOURCE_KEY": key}, check=True)
-            self.assertEqual((version / "source/VERSION").read_text(), "1.0.0\n")
-            self.assertTrue(os.access(version / "source/.ci/set-version.sh", os.X_OK))
-            self.assertFalse((version / "source/.git").exists())
+
+            run("version", "Make the key pair for the source hand-over")
+            private = temps["version"] / "release-preparation-private/private.pem"
+            private_key = private.read_bytes()
+            public = temps["version"] / "release-preparation-public"
+            self.assertEqual(os.listdir(public), ["public.pem"])
+            self.assertNotIn(b"PRIVATE", (public / "public.pem").read_bytes())
+            artifact(public, temps["read"] / "release-preparation-key")
+            run("read", "Encrypt the source for the version job")
+            handed = temps["read"] / "release-preparation-source"
+            self.assertEqual(sorted(os.listdir(handed)), ["key.enc", "source.tar.enc"])
+
+            (root / "private.pem").write_bytes(private_key)
+            key = subprocess.check_output(["openssl", "pkeyutl", "-decrypt", "-inkey", str(root / "private.pem"),
+                                           "-pkeyopt", "rsa_padding_mode:oaep", "-in", str(handed / "key.enc")])
+            self.assertRegex(key.decode(), r"\A[0-9a-f]{64}\Z")
+            for file in handed.iterdir():
+                self.assertNotIn(key, file.read_bytes())
+                self.assertNotIn(b"private-value", file.read_bytes())
+
+            artifact(handed, temps["version"] / "release-preparation-source")
+            run("version", "Decrypt the source")
+            self.assertFalse(private.exists())
+            received = root / "version/source"
+            self.assertEqual((received / "VERSION").read_text(), "1.0.0 private-value\n")
+            self.assertTrue(os.access(received / ".ci/set-version.sh", os.X_OK))
+            self.assertFalse((received / ".git").exists())
+
+            self.assertEqual(logs, ["", "", ""])
+            self.assertEqual([sink.read_text() for sink in sinks], ["", "", ""])
 
 
 class EntryWiringTests(unittest.TestCase):
+    def test_every_caller_grants_what_the_called_jobs_ask_for(self):
+        for ecosystem in ENTRIES:
+            job = workflow(f"ci-{ecosystem}")["jobs"]["prepare"]
+            self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"}, ecosystem)
+
     def test_prepared_jobs_run_only_with_preparation_and_ordinary_jobs_only_without(self):
         for ecosystem in ENTRIES:
             jobs = workflow(f"ci-{ecosystem}")["jobs"]

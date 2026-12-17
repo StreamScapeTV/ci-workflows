@@ -459,9 +459,10 @@ A release that Agent State requested reaches the entry workflows with the `prepa
 sends and no other request has ([Preparing an Agent State release](../feature-specs/release.md#preparing-an-agent-state-release)).
 It is accepted only from the actor whose numeric id is the repository variable `RELEASE_BROKER_ACTOR_ID`, on the
 default branch. `prepare-release.yml` then tags the source before the ordinary release jobs run, in three jobs: one
-reads the source, one runs `.ci/set-version.sh` without the app key or any token for the repository and returns the
-changed version lines, and one validates those lines against its own checkout, commits if needed and pushes the branch
-and the new tag in one atomic push. The project's script never runs in a job that can write. The files it may change,
+reads the source and hands it over encrypted to the public key of the second, one runs `.ci/set-version.sh` without
+any secret and returns only the names of the version files it changed, and one computes the reserved version fields
+from its own checkout, commits if needed and pushes the branch and the new tag in one atomic push. To retry a failure
+of the first two jobs, re-run all jobs: they run together. The project's script never runs in a job that can write. The files it may change,
 and the fields in them, are fixed in `scripts/ci/prepare_release.py`.
 
 `.ci/release.sh` is still the only generic product release entrypoint, but execution is separately

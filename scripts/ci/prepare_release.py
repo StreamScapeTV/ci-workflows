@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Prepare one reserved release, in two jobs of prepare-release.yml that share no filesystem.
 
-`version` runs the project's script in a job without credentials and reports the changed lines of the version files.
-`publish` runs in a new job, from a new checkout and a new copy of this file, holds the write token and never runs
-project code. It treats the reported lines as untrusted input.
+`version` runs the project's script in a job without credentials, requires its result to be exactly the reserved
+version fields and reports only the names of the files it changed. `publish` runs in a new job, from a new checkout
+and a new copy of this file, holds the write token and never runs project code. It computes the new content itself.
+Logs and job outputs of this repository are public: nothing read from the target repository may be printed.
 """
 from __future__ import annotations
 
@@ -169,37 +170,35 @@ def one_field(text: str, pattern: str, expected: str) -> str:
     return text[:matches[0].start(1)] + expected + text[matches[0].end(1):]
 
 
-def json_metadata(before: str, after: str, path: str, version: str):
-    old, new = json.loads(before), json.loads(after)
-    require(isinstance(old, dict) and isinstance(new, dict), "invalid package metadata")
-    require(isinstance(old.get("version"), str) and new.get("version") == version,
-            "package version does not match reservation")
-    old["version"] = version
-    if path == "website/package-lock.json":
-        old_root, new_root = old["packages"][""], new["packages"][""]
-        require(isinstance(old_root.get("version"), str) and new_root.get("version") == version,
-                "package lock root version does not match reservation")
-        old_root["version"] = version
-    require(old == new, "unrelated package metadata changed")
-    fields = re.compile(r'("version"\s*:\s*)("(?:[^"\\]|\\.)*")')
-    old_matches, new_matches = list(fields.finditer(before)), list(fields.finditer(after))
-    require(len(old_matches) == len(new_matches), "package version fields changed shape")
-    for first, second in zip(old_matches, new_matches):
-        old_value, new_value = first.group(2), second.group(2)
-        if old_value != new_value:
-            require(json.loads(old_value) != json.loads(new_value) and new_value == json.dumps(version),
-                    "package version formatting or unrelated field changed")
-    require(fields.sub(r'\1"<version>"', before) == fields.sub(r'\1"<version>"', after),
-            "package formatting changed")
+def json_with_version(text: str, version: str, path: str) -> str:
+    """The same text with only the value of the package's own version field, or fields, replaced."""
+    owners = [(), ("packages", "")] if path == "website/package-lock.json" else [()]
+    for keys in owners:
+        wanted = json.loads(text)
+        owner = wanted
+        for key in keys:
+            owner = owner[key]
+        require(isinstance(owner, dict) and isinstance(owner.get("version"), str), "missing package version field")
+        if owner["version"] == version:
+            continue
+        owner["version"] = version
+        for match in re.finditer(r'"version"\s*:\s*("(?:[^"\\]|\\.)*")', text):
+            candidate = text[:match.start(1)] + json.dumps(version) + text[match.end(1):]
+            if json.loads(candidate) == wanted:
+                text = candidate
+                break
+        else:
+            raise PreparationError("missing or ambiguous version metadata field")
+    return text
 
 
-def validate_metadata(path: str, before: bytes, after: bytes, reservation: Reservation):
+def reserved_metadata(path: str, before: bytes, reservation: Reservation) -> bytes:
+    """The one permitted content of a version file: `before` with the reserved values in its version fields."""
     version, build = reservation.version, str(reservation.build)
-    old, new = before.decode(), after.decode()
+    old = before.decode()
     if path.endswith(".json"):
-        json_metadata(old, new, path, version)
-        return
-    if path == "VERSION":
+        expected = json_with_version(old, version, path)
+    elif path == "VERSION":
         if "MARKETING_VERSION" in old:
             expected = one_field(old, r"^MARKETING_VERSION[ \t]*=[ \t]*([0-9A-Za-z.-]+)[ \t]*\r?$", version)
             expected = one_field(expected, r"^CURRENT_PROJECT_VERSION[ \t]*=[ \t]*([0-9]+)[ \t]*\r?$", build)
@@ -209,18 +208,23 @@ def validate_metadata(path: str, before: bytes, after: bytes, reservation: Reser
     elif path == "RELEASE.md":
         expected = one_field(old, r"^The current standalone version is `([0-9A-Za-z.-]+)`\.[ \t]*\r?$", version)
     elif path == "chart/Chart.yaml":
-        expected = one_field(old, r'^version:[ \t]*[\'\"]?([0-9A-Za-z.-]+)[\'\"]?[ \t]*\r?$', version)
-        expected = one_field(expected, r'^appVersion:[ \t]*[\'\"]?([0-9A-Za-z.-]+)[\'\"]?[ \t]*\r?$', version)
+        expected = one_field(old, r'''^version:[ \t]*['\"]?([0-9A-Za-z.-]+)['\"]?[ \t]*\r?$''', version)
+        expected = one_field(expected, r'''^appVersion:[ \t]*['\"]?([0-9A-Za-z.-]+)['\"]?[ \t]*\r?$''', version)
     elif path == "pubspec.yaml":
         require(reservation.build > 0, "Flutter version requires a build reservation")
         expected = one_field(old, r"^version:[ \t]*([0-9A-Za-z.+-]+)[ \t]*\r?$", f"{version}+{build}")
     elif path == "app/build.gradle.kts":
         require(reservation.build > 0, "Android version requires a build reservation")
-        expected = one_field(old, r'^[ \t]*versionName[ \t]*=[ \t]*"([0-9A-Za-z.-]+)"[ \t]*\r?$', version)
+        expected = one_field(old, r'''^[ \t]*versionName[ \t]*=[ \t]*"([0-9A-Za-z.-]+)"[ \t]*\r?$''', version)
         expected = one_field(expected, r"^[ \t]*versionCode[ \t]*=[ \t]*([0-9]+)[ \t]*\r?$", build)
     else:
         raise PreparationError("unapproved version metadata path")
-    require(new == expected, f"{path} has unrelated edits or does not match the reservation")
+    return expected.encode()
+
+
+def validate_metadata(path: str, before: bytes, after: bytes, reservation: Reservation):
+    require(after == reserved_metadata(path, before, reservation),
+            f"{path} has unrelated edits or does not match the reservation")
 
 
 def version_changes(source: Path, reservation: Reservation, runner=run_script) -> dict:
@@ -295,43 +299,31 @@ def tagged_result(git: Git, reservation: Reservation, tag: str, tag_sha: str, ed
 
 
 def version_edits(source: Path, reservation: Reservation) -> str:
-    """Run the project's script and return {path: {line index: new line}} for the version files, as JSON.
+    """Run the project's script and return the names of the version files it changed, as a JSON list.
 
-    Only validated lines are reported: the value travels through a public repository's job outputs.
+    No content: the value is a job output and a step environment value in a public repository.
     """
-    report = {}
-    for path, after in version_changes(source.resolve(), reservation).items():
-        before = (source / path).read_bytes().decode().splitlines(keepends=True)
-        lines = after.decode().splitlines(keepends=True)
-        require(len(before) == len(lines), "version script changed the number of lines")
-        report[path] = {str(index): new for index, (old, new) in enumerate(zip(before, lines)) if old != new}
-    return json.dumps(report, sort_keys=True, separators=(",", ":"))
+    return json.dumps(sorted(version_changes(source.resolve(), reservation)), separators=(",", ":"))
 
 
 def reported_edits(git: Git, reservation: Reservation, report: str) -> dict:
-    """Apply the untrusted report to the authorized commit's own version files and validate the result."""
-    changes = json.loads(report)
-    require(isinstance(changes, dict), "invalid version edits")
+    """Compute the version edits from the authorized commit; the untrusted report must name exactly the changed files."""
+    changed = json.loads(report)
+    require(isinstance(changed, list) and all(isinstance(path, str) for path in changed)
+            and len(changed) == len(set(changed)), "invalid version edits")
     tree = git.run("ls-tree", "-z", reservation.source, "--", *VERSION_PATHS).decode()
-    tracked = {}
+    edits, tracked = {}, set()
     for entry in filter(None, tree.split("\0")):
         info, path = entry.split("\t", 1)
         require(info.split()[0] in ("100644", "100755"), "version metadata must be a regular file")
-        tracked[path] = git.run("cat-file", "blob", info.split()[2])
-    require(tracked, "no recognized version metadata")
-    require(changes.keys() <= tracked.keys(), "version edits name a file that is not version metadata")
-    edits = {}
-    for path, before in tracked.items():
-        lines = before.decode().splitlines(keepends=True)
-        replaced = changes.get(path, {})
-        require(isinstance(replaced, dict), "invalid version edits")
-        for index, line in replaced.items():
-            require(index.isdecimal() and int(index) < len(lines) and isinstance(line, str), "invalid version edits")
-            lines[int(index)] = line
-        after = "".join(lines).encode()
-        validate_metadata(path, before, after, reservation)
+        tracked.add(path)
+        before = git.run("cat-file", "blob", info.split()[2])
+        after = reserved_metadata(path, before, reservation)
+        require((after != before) == (path in changed), f"{path} does not match the reservation")
         if after != before:
             edits[path] = after
+    require(tracked, "no recognized version metadata")
+    require(set(changed) <= tracked, "version edits name a file that is not version metadata")
     return edits
 
 
@@ -391,7 +383,7 @@ def main():
             return
         require(token, "RELEASE_PUSH_TOKEN is required")
         print(publish(args.source, args.repository, args.tag, reservation, os.environ.get("VERSION_EDITS", ""), token))
-    except (PreparationError, ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+    except Exception as error:  # noqa: BLE001 - a traceback could quote private source
         parser.exit(1, f"release preparation: {error}\n" if isinstance(error, PreparationError)
                     else "release preparation: invalid source, metadata or execution failure\n")
 

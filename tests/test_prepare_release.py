@@ -139,17 +139,63 @@ class ReleasePreparationTests(unittest.TestCase):
                     self.prepare(self.reservation())
                 self.assert_nothing_pushed()
 
-    def test_publish_refuses_reported_edits_outside_the_version_fields(self):
+    def test_publish_refuses_a_report_that_is_not_exactly_the_changed_version_files(self):
         (self.work / "app.py").write_text("safe\n")
         self.source = self.commit("app")
         git(self.work, "push", "origin", "main")
-        for report in ({"app.py": {"0": "evil\n"}}, {".ci/set-version.sh": {"0": "#!/bin/sh\n"}},
-                       {"VERSION": {"0": "1.0.1\nextra\n"}}, {"VERSION": {"0": "9.9.9\n"}},
-                       {"VERSION": {"1": "1.0.1\n"}}, {"VERSION": {"-1": "1.0.1\n"}}, {"VERSION": "1.0.1\n"}, []):
+        for report in (["app.py"], [".ci/set-version.sh"], ["VERSION", "app.py"], ["VERSION", "VERSION"], [], [["VERSION"]],
+                       "VERSION", {"VERSION": {"0": "1.0.1\n"}}):
             with self.subTest(report=report):
                 with self.assertRaises(release.PreparationError):
                     self.publish(self.reservation(), json.dumps(report))
                 self.assert_nothing_pushed()
+
+    def run_cli(self, directory, reservation):
+        return subprocess.run([sys.executable, "-B", release.__file__, "version", "--source", str(directory),
+                               "--repository", "Owner/repo", "--tag", reservation.version,
+                               "--preparation", json.dumps(reservation.__dict__)], capture_output=True, text=True)
+
+    def test_single_line_package_json_is_not_reported(self):
+        # Review of #1312: the changed line was returned, and a one-line package.json is the whole file.
+        (self.work / "VERSION").unlink()
+        (self.work / "website").mkdir()
+        package = self.work / "website/package.json"
+        package.write_text('{"name":"private-name","version":"1.0.0","config":{"internal":"private-value"}}\n')
+        self.script.write_text('#!/bin/sh\nsed "s/1.0.0/$2/" website/package.json > p && cat p > website/package.json && rm p\n')
+        self.source = self.commit("one-line package")
+        git(self.work, "push", "origin", "main")
+        reservation = self.reservation()
+        run = self.run_cli(self.checkout(), reservation)
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, '["website/package.json"]\n', ""))
+        result = self.publish(reservation, run.stdout)
+        self.assertEqual(git(self.remote, "show", f"{result}:website/package.json"),
+                         '{"name":"private-name","version":"1.0.1","config":{"internal":"private-value"}}')
+
+    def test_a_failing_run_prints_nothing_from_the_source(self):
+        for script in ("echo private-output; echo private-error >&2; exit 3",
+                       "printf 'private-value\\n' > VERSION",
+                       "printf '%s private-value\\n' \"$2\" > VERSION",
+                       "echo x > private-file-name",
+                       "printf '\\377private-value' > VERSION"):
+            with self.subTest(script=script):
+                self.script.write_text("#!/bin/sh\n" + script + "\n")
+                self.source = self.commit("leaky script")
+                git(self.work, "push", "origin", "main")
+                run = self.run_cli(self.checkout(), self.reservation())
+                self.assertEqual((run.returncode, run.stdout), (1, ""))
+                self.assertRegex(run.stderr, r"\Arelease preparation: [^\n]+\n\Z")
+                self.assertNotIn("private", run.stderr)
+
+    def test_an_unexpected_exception_prints_no_traceback(self):
+        argv = ["prepare_release.py", "version", "--source", str(self.work), "--repository", "Owner/repo",
+                "--tag", "1.0.1", "--preparation", json.dumps(self.reservation().__dict__)]
+        with patch.object(sys, "argv", argv), patch("sys.stderr") as stderr, \
+                patch.object(release, "version_edits", side_effect=TypeError("private-value")):
+            with self.assertRaises(SystemExit):
+                release.main()
+        printed = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("release preparation: invalid source", printed)
+        self.assertNotIn("private-value", printed)
 
     def test_script_gets_none_of_the_step_environment(self):
         self.script.write_text("#!/bin/sh\n[ -z \"$PREPARATION_TEST_SECRET\" ] || exit 9\n"
