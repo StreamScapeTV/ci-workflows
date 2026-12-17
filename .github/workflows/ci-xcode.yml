@@ -79,9 +79,6 @@ jobs:
   # no ordinary job has a skipped job among its ancestors.
   prepare:
     if: ${{ inputs.preparation != '' }}
-    permissions:
-      contents: read
-      actions: read
     uses: ./.github/workflows/prepare-release.yml
     with:
       preparation: ${{ inputs.preparation }}

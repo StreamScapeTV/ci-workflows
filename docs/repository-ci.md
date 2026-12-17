@@ -458,12 +458,11 @@ The reset descriptor is lifecycle-only: it cannot change conformance expectation
 A release that Agent State requested reaches the entry workflows with the `preparation` input, which ci-broker
 sends and no other request has ([Preparing an Agent State release](../feature-specs/release.md#preparing-an-agent-state-release)).
 It is accepted only from the actor whose numeric id is the repository variable `RELEASE_BROKER_ACTOR_ID`, on the
-default branch. `prepare-release.yml` then tags the source before the ordinary release jobs run, in three jobs: one
-reads the source and hands it over encrypted to the public key of the second, one runs `.ci/set-version.sh` without
-any secret and returns only the names of the version files it changed, and one computes the reserved version fields
-from its own checkout, commits if needed and pushes the branch and the new tag in one atomic push. To retry a failure
-of the first two jobs, re-run all jobs: they run together. The project's script never runs in a job that can write. The files it may change,
-and the fields in them, are fixed in `scripts/ci/prepare_release.py`.
+default branch. `prepare-release.yml` then tags the source before the ordinary release jobs run. In one job it runs
+the project's own `.ci/set-version.sh` in a depth-one checkout, before the write token exists, and takes whatever the
+script changed (the project decides which files carry the version; nothing here lists them). It refuses a result that
+touches `.git`, `.github` or `.ci`, or that adds a link, changes a mode or deletes a file. A new helper copy and a new
+clone then commit the change if there is one and push the branch and the new tag in one atomic push.
 
 `.ci/release.sh` is still the only generic product release entrypoint, but execution is separately
 authorized by Central and requires an admitted immutable tag. The repository owns release commands,
