@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import traceback
 import uuid
 
 
@@ -128,6 +129,7 @@ class Git:
 
 def version_patch(source: Path, reservation: Reservation) -> bytes:
     """Run the project's script in the clean checkout and return what it changed as a patch."""
+    source = source.resolve()  # the script runs with this as its working directory, so a relative path would not resolve
     git = Git(source, "")
     require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "checkout SHA is not authorized")
     require(not git.run("status", "--porcelain", "--untracked-files=all"), "source checkout must be clean")
@@ -237,8 +239,11 @@ def main():
         require(token, "RELEASE_PUSH_TOKEN is required")
         print(publish(args.source, args.repository, args.tag, reservation, args.patch.read_bytes(), token))
     except Exception as error:  # noqa: BLE001 - a traceback could quote private source
+        # Fixed names only: the phase, the function of this file and the exception class, never a message or a path.
+        frames = [f.name for f in traceback.extract_tb(error.__traceback__) if Path(f.filename).name == Path(__file__).name]
         parser.exit(1, f"release preparation: {error}\n" if isinstance(error, PreparationError)
-                    else "release preparation: invalid source or execution failure\n")
+                    else f"release preparation: {args.phase} failed in {frames[-1] if frames else 'main'} "
+                         f"({type(error).__name__})\n")
 
 
 if __name__ == "__main__":
