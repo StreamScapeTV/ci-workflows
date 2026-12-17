@@ -15,7 +15,7 @@ run-name: CI python ${{ inputs.request_id }}
         type: string
         required: true
       preparation:
-        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
+        description: Release reservation from ci-broker for a release requested through Agent State; empty for every other request
         type: string
         required: false
         default: ""
@@ -75,29 +75,6 @@ jobs:
             scripts/ci
             contracts
 
-      - name: Validate broker release preparation
-        if: ${{ inputs.preparation != '' }}
-        shell: bash
-        env:
-          BROKER_ACTOR_ID: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
-          ACTOR_ID: ${{ github.actor_id }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          REPOSITORY: ${{ inputs.repository }}
-          TAG: ${{ inputs.ref }}
-          OPERATION: ${{ inputs.operation }}
-          IS_TAG: ${{ inputs.is_tag }}
-          PREPARATION: ${{ inputs.preparation }}
-        run: |
-          set -Eeuo pipefail
-          test -n "${BROKER_ACTOR_ID}"
-          test "${ACTOR_ID}" = "${BROKER_ACTOR_ID}"
-          test -n "${DEFAULT_BRANCH}"
-          test "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}"
-          test "${GITHUB_REPOSITORY}" = StreamScapeTV/ci-workflows
-          test "${OPERATION}" = release
-          test "${IS_TAG}" = true
-          python3 central-ci/scripts/ci/prepare_release.py --validate-only --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
-
       - name: Validate request
         id: validate
         shell: bash
@@ -136,11 +113,10 @@ jobs:
 
   python:
     needs: plan
-    if: ${{ needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-python-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
-      preparation: ${{ inputs.preparation }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
@@ -162,14 +138,81 @@ jobs:
 
   release:
     needs: [plan, python]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.python.result == 'success' }}
+    if: ${{ !cancelled() && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.python.result == 'success' }}
     uses: ./.github/workflows/ci-oci-release-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
-      expected_source_sha: ${{ inputs.preparation != '' && needs.python.outputs.source_sha || '' }}
+      stage: release
+      runner_label: ${{ needs.plan.outputs.runner_label }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+      FORGEJO_REGISTRY_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
+      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
+      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+  # Only for a release requested through Agent State. The jobs that need it are separate from the ordinary ones, so that
+  # no ordinary job has a skipped job among its ancestors.
+  prepare:
+    needs: plan
+    if: ${{ inputs.preparation != '' }}
+    uses: ./.github/workflows/prepare-release.yml
+    with:
+      preparation: ${{ inputs.preparation }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      operation: ${{ inputs.operation }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+
+  python_prepared:
+    needs: [plan, prepare]
+    if: ${{ inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
+    uses: ./.github/workflows/ci-python-stage.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      stages: ${{ needs.plan.outputs.job_stages }}
+      top: ${{ inputs.operation }}
+      options: ${{ needs.plan.outputs.options }}
+      runner_label: ${{ needs.plan.outputs.runner_label }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
+      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
+      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+  release_prepared:
+    name: ${{ inputs.preparation != '' && 'release' || 'prepared' }}
+    needs: [plan, prepare, python_prepared]
+    if: ${{ inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') }}
+    uses: ./.github/workflows/ci-oci-release-stage.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      expected_source_sha: ${{ needs.prepare.outputs.source_sha }}
       stage: release
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
@@ -188,7 +231,7 @@ jobs:
 
   # ci-workflows #1301: the run reports its own end to Agent State (ci-report-end.yml); ci-broker's report is the fallback.
   report:
-    needs: [plan, python, release]
+    needs: [plan, python, release, prepare, python_prepared, release_prepared]
     if: ${{ always() }}
     permissions:
       contents: read

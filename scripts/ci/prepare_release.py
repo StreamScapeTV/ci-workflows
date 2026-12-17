@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare one reserved release from the checkout already obtained by Central CI."""
+"""Prepare one reserved release, in two jobs of prepare-release.yml that share no filesystem.
+
+`version` runs the project's script in a job without credentials and reports the changed lines of the version files.
+`publish` runs in a new job, from a new checkout and a new copy of this file, holds the write token and never runs
+project code. It treats the reported lines as untrusted input.
+"""
 from __future__ import annotations
 
 import argparse
@@ -72,7 +77,7 @@ class Reservation:
 
 def git_environment(token: str = "") -> dict:
     env = {"PATH": os.defpath + ":" + os.environ.get("PATH", ""), "LANG": "C.UTF-8",
-           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
            "GIT_AUTHOR_NAME": "Agent State Release", "GIT_AUTHOR_EMAIL": "release@users.noreply.github.com",
            "GIT_COMMITTER_NAME": "Agent State Release", "GIT_COMMITTER_EMAIL": "release@users.noreply.github.com"}
     if token:
@@ -147,8 +152,7 @@ def snapshot(root: Path) -> dict:
 
 
 def run_script(directory: Path, reservation: Reservation):
-    # Runs on a disposable copy without .git, before the write token exists and
-    # with none of the step's environment. Output can quote private source and
+    # Runs on a disposable copy, with none of the step's environment. Output can quote private source and
     # this repository's run logs are public, so it is discarded.
     with tempfile.TemporaryDirectory() as home:
         result = subprocess.run([str(directory / ".ci/set-version.sh"), "--version", reservation.version,
@@ -290,51 +294,58 @@ def tagged_result(git: Git, reservation: Reservation, tag: str, tag_sha: str, ed
     return commit
 
 
-def apply_version(source: Path, reservation: Reservation, *, runner=run_script):
-    """First phase, without credentials: write the validated version edits into the clean checkout."""
-    require("RELEASE_PUSH_TOKEN" not in os.environ, "the version script must run without the write token")
-    source = source.resolve()
-    git = Git(source, "")
-    require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "checkout SHA is not authorized")
-    require(not git.run("status", "--porcelain", "--untracked-files=all", "--ignored=matching"),
-            "source checkout must be clean")
-    for path, content in version_changes(source, reservation, runner).items():
-        (source / path).write_bytes(content)
+def version_edits(source: Path, reservation: Reservation) -> str:
+    """Run the project's script and return {path: {line index: new line}} for the version files, as JSON.
+
+    Only validated lines are reported: the value travels through a public repository's job outputs.
+    """
+    report = {}
+    for path, after in version_changes(source.resolve(), reservation).items():
+        before = (source / path).read_bytes().decode().splitlines(keepends=True)
+        lines = after.decode().splitlines(keepends=True)
+        require(len(before) == len(lines), "version script changed the number of lines")
+        report[path] = {str(index): new for index, (old, new) in enumerate(zip(before, lines)) if old != new}
+    return json.dumps(report, sort_keys=True, separators=(",", ":"))
 
 
-def checkout_edits(git: Git, reservation: Reservation) -> dict:
-    """The first phase's edits, validated again against the authorized commit."""
-    status = git.run("status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching").decode()
-    changed = set()
-    for entry in filter(None, status.split("\0")):
-        require(entry[:3] == " M " and entry[3:] in VERSION_PATHS, "source checkout has unrelated changes")
-        changed.add(entry[3:])
+def reported_edits(git: Git, reservation: Reservation, report: str) -> dict:
+    """Apply the untrusted report to the authorized commit's own version files and validate the result."""
+    changes = json.loads(report)
+    require(isinstance(changes, dict), "invalid version edits")
+    tree = git.run("ls-tree", "-z", reservation.source, "--", *VERSION_PATHS).decode()
+    tracked = {}
+    for entry in filter(None, tree.split("\0")):
+        info, path = entry.split("\t", 1)
+        require(info.split()[0] in ("100644", "100755"), "version metadata must be a regular file")
+        tracked[path] = git.run("cat-file", "blob", info.split()[2])
+    require(tracked, "no recognized version metadata")
+    require(changes.keys() <= tracked.keys(), "version edits name a file that is not version metadata")
     edits = {}
-    tracked = git.run("ls-tree", "-z", "--name-only", reservation.source, "--", *VERSION_PATHS).decode()
-    for path in filter(None, tracked.split("\0")):
-        file = git.source / path
-        require(file.is_file() and not file.is_symlink(), "version metadata must be a regular file")
-        after = file.read_bytes()
-        validate_metadata(path, git.run("show", f"{reservation.source}:{path}"), after, reservation)
-        if path in changed:
+    for path, before in tracked.items():
+        lines = before.decode().splitlines(keepends=True)
+        replaced = changes.get(path, {})
+        require(isinstance(replaced, dict), "invalid version edits")
+        for index, line in replaced.items():
+            require(index.isdecimal() and int(index) < len(lines) and isinstance(line, str), "invalid version edits")
+            lines[int(index)] = line
+        after = "".join(lines).encode()
+        validate_metadata(path, before, after, reservation)
+        if after != before:
             edits[path] = after
-    require(changed == edits.keys(), "source checkout has unrelated changes")
     return edits
 
 
-def publish(source: Path, repository: str, tag: str, reservation: Reservation, token: str,
+def publish(source: Path, repository: str, tag: str, reservation: Reservation, report: str, token: str,
             *, expected_origin=None) -> str:
-    """Second phase: commit if needed, push branch and tag together, leave the checkout at the tagged commit."""
+    """Commit the reported version edits if needed and push branch and tag together; return the tagged commit."""
     source = source.resolve()
     git = Git(source, token)
     origin = expected_origin or f"https://github.com/{repository}"
     for args in (("remote", "get-url", "--all", "origin"), ("remote", "get-url", "--push", "--all", "origin")):
         urls = git.run(*args).decode().splitlines()
         require(urls in ([origin], [origin + ".git"]), "checkout origin does not match the authorized repository")
-    require(Path(git.run("rev-parse", "--show-toplevel").decode().strip()) == source,
-            "source must be the checkout root")
     require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "checkout SHA is not authorized")
-    edits = checkout_edits(git, reservation)
+    edits = reported_edits(git, reservation, report)
     branch_ref, tag_ref = f"refs/heads/{reservation.branch}", f"refs/tags/{tag}"
     refs = git.refs(branch_ref, tag_ref)
     require(branch_ref in refs, "reserved branch does not exist")
@@ -354,19 +365,15 @@ def publish(source: Path, repository: str, tag: str, reservation: Reservation, t
         if edits:
             push.append(f"{result}:{branch_ref}")
         succeeded = git.push(push, branch_ref, reservation.tip, tag_ref)
-        # Read back in either case: a lost acknowledgement or another job of this reservation may have pushed.
+        # Read back in either case: the acknowledgement of a successful push may have been lost.
         refs = git.refs(branch_ref, tag_ref)
         require(tag_ref in refs, "atomic release push failed" if not succeeded else "pushed tag is missing")
-    commit = tagged_result(git, reservation, tag, refs.get(tag_ref + "^{}", refs[tag_ref]), edits)
-    git.run("reset", "--hard", "--quiet", commit)
-    return commit
+    return tagged_result(git, reservation, tag, refs.get(tag_ref + "^{}", refs[tag_ref]), edits)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    phase = parser.add_mutually_exclusive_group()
-    phase.add_argument("--validate-only", action="store_true")
-    phase.add_argument("--apply-version", action="store_true", help="run .ci/set-version.sh; takes no credentials")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("phase", choices=("validate", "version", "publish"))
     parser.add_argument("--source", type=Path)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
@@ -374,15 +381,16 @@ def main():
     args = parser.parse_args()
     try:
         reservation = Reservation.parse(args.preparation, args.repository, args.tag)
-        if args.validate_only:
+        if args.phase == "validate":
             return
         require(args.source is not None, "source is required")
-        if args.apply_version:
-            apply_version(args.source, reservation)
-            return
         token = os.environ.get("RELEASE_PUSH_TOKEN", "")
+        if args.phase == "version":
+            require(not token, "the version script must run without the write token")
+            print(version_edits(args.source, reservation))
+            return
         require(token, "RELEASE_PUSH_TOKEN is required")
-        print(publish(args.source, args.repository, args.tag, reservation, token))
+        print(publish(args.source, args.repository, args.tag, reservation, os.environ.get("VERSION_EDITS", ""), token))
     except (PreparationError, ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         parser.exit(1, f"release preparation: {error}\n" if isinstance(error, PreparationError)
                     else "release preparation: invalid source, metadata or execution failure\n")

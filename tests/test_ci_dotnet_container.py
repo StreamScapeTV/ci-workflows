@@ -203,7 +203,7 @@ class WorkflowTests(unittest.TestCase):
         node = workflow("ci-node.yml")
         on = entry.get("on") or entry[True]
         self.assertEqual(set(on["workflow_dispatch"]["inputs"]), set((node.get("on") or node[True])["workflow_dispatch"]["inputs"]))
-        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release", "report"})
+        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release", "prepare", "dotnet_prepared", "rehearsal_prepared", "release_prepared", "report"})
         self.assertEqual(entry["jobs"]["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
         self.assertIn("--ecosystem dotnet", (WORKFLOWS / "ci-dotnet.yml").read_text())
         self.assertEqual(entry["jobs"]["dotnet"]["secrets"], {k: v for k, v in node["jobs"]["node"]["secrets"].items()})
@@ -213,8 +213,7 @@ class WorkflowTests(unittest.TestCase):
         release = entry["jobs"]["release"]
         self.assertEqual(release["uses"], "./.github/workflows/ci-oci-release-stage.yml")
         self.assertEqual(release["uses"], python["jobs"]["release"]["uses"])
-        python_with = {k: v.replace("needs.python.", "needs.dotnet.") for k, v in python["jobs"]["release"]["with"].items()}
-        self.assertEqual(release["with"], python_with)
+        self.assertEqual(release["with"], python["jobs"]["release"]["with"])
         self.assertEqual(release["secrets"], python["jobs"]["release"]["secrets"])
         self.assertEqual(release["needs"], ["plan", "dotnet", "rehearsal"])
         self.assertIn("needs.dotnet.result == 'success'", release["if"])

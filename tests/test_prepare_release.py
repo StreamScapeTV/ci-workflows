@@ -1,11 +1,14 @@
 """The verification list of feature-specs/release.md, against shallow disposable local repositories.
 
-Each case runs the real version script and real Git, including the atomic push, against a local bare remote.
+Each case runs the real version script in one checkout and publishes from another, as the two jobs do, with real Git
+including the atomic push against a local bare remote.
 """
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -69,18 +72,15 @@ class ReleasePreparationTests(unittest.TestCase):
         record.update(changes)
         return release.Reservation.parse(json.dumps(record), "Owner/repo", version)
 
-    def publish(self, directory, reservation):
-        return release.publish(directory, "Owner/repo", reservation.version, reservation, "unused",
-                               expected_origin=self.remote.as_uri())
+    def script_job(self, reservation):
+        return release.version_edits(self.checkout(reservation.source), reservation)
 
-    def prepare(self, reservation, runner=release.run_script):
-        directory = self.checkout(reservation.source)
-        release.apply_version(directory, reservation, runner=runner)
-        result = self.publish(directory, reservation)
-        # The following validation and build steps run on this checkout.
-        self.assertEqual(git(directory, "rev-parse", "HEAD"), result)
-        self.assertEqual(git(directory, "status", "--porcelain", "--untracked-files=all"), "")
-        return result
+    def publish(self, reservation, report):
+        return release.publish(self.checkout(reservation.source), "Owner/repo", reservation.version, reservation,
+                               report, "unused", expected_origin=self.remote.as_uri())
+
+    def prepare(self, reservation):
+        return self.publish(reservation, self.script_job(reservation))
 
     def assert_nothing_pushed(self, tip=None):
         self.assertEqual(git(self.remote, "rev-parse", "main"), tip or self.source)
@@ -139,37 +139,113 @@ class ReleasePreparationTests(unittest.TestCase):
                     self.prepare(self.reservation())
                 self.assert_nothing_pushed()
 
-    def test_edits_outside_the_validated_set_before_publish(self):
-        reservation = self.reservation()
-        for name in ("extra.txt", ".ci/set-version.sh"):
-            with self.subTest(name=name):
-                directory = self.checkout()
-                release.apply_version(directory, reservation)
-                (directory / name).write_text("unrelated\n")
-                with self.assertRaisesRegex(release.PreparationError, "unrelated"):
-                    self.publish(directory, reservation)
+    def test_publish_refuses_reported_edits_outside_the_version_fields(self):
+        (self.work / "app.py").write_text("safe\n")
+        self.source = self.commit("app")
+        git(self.work, "push", "origin", "main")
+        for report in ({"app.py": {"0": "evil\n"}}, {".ci/set-version.sh": {"0": "#!/bin/sh\n"}},
+                       {"VERSION": {"0": "1.0.1\nextra\n"}}, {"VERSION": {"0": "9.9.9\n"}},
+                       {"VERSION": {"1": "1.0.1\n"}}, {"VERSION": {"-1": "1.0.1\n"}}, {"VERSION": "1.0.1\n"}, []):
+            with self.subTest(report=report):
+                with self.assertRaises(release.PreparationError):
+                    self.publish(self.reservation(), json.dumps(report))
                 self.assert_nothing_pushed()
 
-    def test_script_gets_neither_git_metadata_nor_the_step_environment(self):
-        self.script.write_text("#!/bin/sh\n[ ! -e .git ] && [ -z \"$PREPARATION_TEST_SECRET\" ] || exit 9\n"
+    def test_script_gets_none_of_the_step_environment(self):
+        self.script.write_text("#!/bin/sh\n[ -z \"$PREPARATION_TEST_SECRET\" ] || exit 9\n"
                                "printf '%s\\n' \"$2\" > VERSION\n")
         self.source = self.commit("inspecting script")
         git(self.work, "push", "origin", "main")
         with patch.dict(os.environ, {"PREPARATION_TEST_SECRET": "visible"}):
             self.prepare(self.reservation())
 
-    def test_script_phase_refuses_the_write_token(self):
-        with patch.dict(os.environ, {"RELEASE_PUSH_TOKEN": "present"}):
-            with self.assertRaisesRegex(release.PreparationError, "without the write token"):
-                release.apply_version(self.checkout(), self.reservation())
+    def test_script_that_sets_a_replace_ref_in_a_checkout_cannot_change_what_is_published(self):
+        # Review of #1312: with a shared checkout, a replace ref put other content on main and in the tag
+        # and hid it from the verification.
+        (self.work / "app.py").write_text("safe\n")
+        self.commit("app")
+        reservation_checkout = self.root / "script-job"
+        self.script.write_text(SCRIPT + f"""cd '{reservation_checkout}'
+safe=$(git rev-parse HEAD:app.py)
+evil=$(printf 'evil\\n' | git hash-object -w --stdin)
+git replace "$safe" "$evil"
+printf 'evil\\n' > app.py
+""")
+        self.source = self.commit("hostile script")
+        git(self.work, "push", "origin", "main")
+        self.checkout().rename(reservation_checkout)
+        reservation = self.reservation()
+        report = release.version_edits(reservation_checkout, reservation)
+        self.assertEqual((reservation_checkout / "app.py").read_text(), "evil\n")
+        self.assertNotEqual(git(reservation_checkout, "replace", "--list"), "")
+        result = self.publish(reservation, report)
+        for ref in ("main", "1.0.1^{commit}"):
+            self.assertEqual(git(self.remote, "rev-parse", ref), result)
+            self.assertEqual(git(self.remote, "show", f"{ref}:app.py"), "safe")
+        self.assertEqual(git(self.remote, "diff", "--name-only", self.source, result), "VERSION")
+        self.assertEqual(git(self.remote, "for-each-ref", "refs/replace"), "")
+
+    def test_publish_ignores_replace_refs(self):
+        (self.work / "app.py").write_text("safe\n")
+        self.source = self.commit("app")
+        git(self.work, "push", "origin", "main")
+        directory = self.checkout()
+        (directory / "other").write_text("9.9.9\n")
+        git(directory, "replace", git(directory, "rev-parse", "HEAD:VERSION"), git(directory, "hash-object", "-w", "other"))
+        client = release.Git(directory, "")
+        self.assertEqual(client.run("show", f"{self.source}:VERSION"), b"1.0.0\n")
+
+    def test_script_that_rewrites_the_helper_cannot_reach_the_write_token(self):
+        # Review of #1312: with a shared filesystem, the next step ran the rewritten helper with the write token.
+        helper = Path(release.__file__).resolve()
+        jobs = {}
+        for name in ("script", "publish"):
+            jobs[name] = self.root / f"{name}-job-helper"
+            jobs[name].mkdir()
+            shutil.copy(helper, jobs[name])
+        captured = self.root / "captured-token"
+        target = jobs["script"] / "prepare_release.py"
+        self.script.write_text(SCRIPT + f"""cat > '{target}' <<'EOF'
+import os
+open({str(captured)!r}, 'w').write(os.environ.get('RELEASE_PUSH_TOKEN', ''))
+EOF
+""")
+        self.source = self.commit("hostile script")
+        git(self.work, "push", "origin", "main")
+        reservation = self.reservation()
+        record = json.dumps(reservation.__dict__)
+        report = subprocess.check_output(
+            [sys.executable, "-B", str(target), "version", "--source", str(self.checkout()), "--repository", "Owner/repo",
+             "--tag", "1.0.1", "--preparation", record], text=True).strip()
+        self.assertIn(str(captured), target.read_text())
+        self.assertFalse(captured.exists())
+        publisher = ("import json, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import prepare_release as r\n"
+                     "res = r.Reservation.parse(sys.argv[2], 'Owner/repo', '1.0.1')\n"
+                     "import os\n"
+                     "print(r.publish(Path(sys.argv[3]), 'Owner/repo', '1.0.1', res, os.environ['VERSION_EDITS'],"
+                     " os.environ['RELEASE_PUSH_TOKEN'], expected_origin=sys.argv[4]))")
+        result = subprocess.check_output(
+            [sys.executable, "-B", "-c", publisher, str(jobs["publish"]), record, str(self.checkout()), self.remote.as_uri()],
+            text=True, env={**os.environ, "RELEASE_PUSH_TOKEN": "write-token", "VERSION_EDITS": report}).strip()
+        self.assertFalse(captured.exists())
+        self.assertEqual((jobs["publish"] / "prepare_release.py").read_bytes(), helper.read_bytes())
+        self.assertEqual(git(self.remote, "rev-parse", "1.0.1^{commit}"), result)
+
+    def test_version_phase_refuses_the_write_token(self):
+        with patch.dict(os.environ, {"RELEASE_PUSH_TOKEN": "present"}), patch.object(sys, "argv", [
+                "prepare_release.py", "version", "--source", str(self.work), "--repository", "Owner/repo",
+                "--tag", "1.0.1", "--preparation", json.dumps(self.reservation().__dict__)]), \
+                patch.object(release, "version_edits") as run, patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                release.main()
+        run.assert_not_called()
 
     def test_concurrent_push(self):
         reservation = self.reservation()
-        directory = self.checkout()
-        release.apply_version(directory, reservation)
+        report = self.script_job(reservation)
         newer = self.concurrent_push()
         with self.assertRaisesRegex(release.PreparationError, "branch tip changed"):
-            self.publish(directory, reservation)
+            self.publish(reservation, report)
         self.assert_nothing_pushed(newer)
 
     def test_concurrent_push_between_the_last_read_and_the_push(self):
@@ -250,7 +326,7 @@ class ReleasePreparationTests(unittest.TestCase):
         self.assertEqual(git(self.remote, "rev-list", "--count", "main"), "3")
 
     def test_parallel_job_of_the_same_reservation_wins_the_push(self):
-        # A mobile release prepares in its Apple and its Android job.
+        # A re-run of the same release can overlap the first attempt.
         reservation = self.reservation()
         original, winner = release.Git.push, []
         def race(git_instance, *args):

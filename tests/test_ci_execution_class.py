@@ -93,7 +93,7 @@ class NoCallerSelectionTests(unittest.TestCase):
         self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options", "preparation"})
         # AS#1225: the entry hands off to the restored dispatch; the restored repository workflows resolve the host
         # from the repository and OS only (ci_execution_class.py runner-label, Agent State get_ci_runner_label, #1226).
-        self.assertEqual(list(entry["jobs"]), ["dispatch", "report"])
+        self.assertEqual(list(entry["jobs"]), ["dispatch", "prepare", "dispatch_prepared", "report"])
         self.assertEqual(entry["jobs"]["dispatch"]["uses"], "./.github/workflows/central-ci-dispatch.yml")
         text = (WORKFLOWS / "ci-xcode.yml").read_text()
         self.assertNotIn("self-hosted", text)

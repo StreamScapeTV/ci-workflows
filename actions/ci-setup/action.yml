@@ -13,12 +13,6 @@ inputs:
     required: true
   is_tag:
     required: true
-  preparation:
-    required: false
-    default: ""
-  broker_actor_id:
-    required: false
-    default: ""
   app_id:
     required: true
   private_key:
@@ -38,7 +32,7 @@ inputs:
 
 outputs:
   source_sha:
-    value: ${{ steps.prepare.outputs.source_sha || steps.verify.outputs.source_sha }}
+    value: ${{ steps.verify.outputs.source_sha }}
   token:
     description: Read-only source token (masked)
     value: ${{ steps.token_org.outputs.token || steps.token_repo.outputs.token }}
@@ -90,8 +84,8 @@ runs:
       id: ref
       shell: bash
       env:
-        REQUESTED_REF: ${{ inputs.preparation != '' && fromJSON(inputs.preparation).source || inputs.ref }}
-        REQUESTED_IS_TAG: ${{ inputs.preparation != '' && 'false' || inputs.is_tag }}
+        REQUESTED_REF: ${{ inputs.ref }}
+        REQUESTED_IS_TAG: ${{ inputs.is_tag }}
       run: |
         set -Eeuo pipefail
         test -n "${REQUESTED_REF}" || { echo "CI requires one non-empty branch or tag name" >&2; exit 2; }
@@ -132,19 +126,6 @@ runs:
         test -z "$(git -C source status --porcelain --untracked-files=all)" || { echo "source checkout is not clean" >&2; exit 2; }
         printf 'source_sha=%s\n' "${source_sha}" >> "${GITHUB_OUTPUT}"
         printf 'Observed source %s\n' "${source_sha}"
-
-    - name: Prepare the reserved release in the existing source checkout
-      id: prepare
-      if: ${{ inputs.preparation != '' }}
-      uses: ./central-ci/actions/prepare-release
-      with:
-        source: source
-        repository: ${{ inputs.repository }}
-        tag: ${{ inputs.ref }}
-        preparation: ${{ inputs.preparation }}
-        broker_actor_id: ${{ inputs.broker_actor_id }}
-        app_id: ${{ inputs.app_id }}
-        private_key: ${{ inputs.private_key }}
 
     - name: Configure ephemeral Git and registry authentication
       id: auth

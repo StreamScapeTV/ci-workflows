@@ -1,0 +1,73 @@
+# The job of prepare-release.yml that runs the project's `.ci/set-version.sh`. It has no app key, no token for the target
+# repository and nothing that can write to it. Its only secret opens the encrypted source of this run. Everything it
+# returns is untrusted: the publish job validates it against its own checkout.
+name: Central CI release version script
+
+"on":
+  workflow_call:
+    inputs:
+      preparation:
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+    secrets:
+      SOURCE_KEY:
+        required: true
+    outputs:
+      edits:
+        description: Changed lines of the version files, as JSON
+        value: ${{ jobs.script.outputs.edits }}
+
+permissions:
+  contents: read
+
+jobs:
+  script:
+    name: script
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      edits: ${{ steps.script.outputs.edits }}
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Fetch the encrypted source
+        uses: actions/download-artifact@v4
+        with:
+          name: release-preparation-source
+          path: ${{ runner.temp }}/release-preparation
+
+      - name: Decrypt the source
+        shell: bash
+        env:
+          SOURCE_KEY: ${{ secrets.SOURCE_KEY }}
+        run: |
+          set -Eeuo pipefail
+          mkdir source
+          openssl enc -d -aes-256-ctr -pbkdf2 -pass env:SOURCE_KEY -in "${RUNNER_TEMP}/release-preparation/source.tar.enc" \
+            | tar -C source -xf -
+
+      - name: Run the project's version script
+        id: script
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          PREPARATION: ${{ inputs.preparation }}
+        run: |
+          set -Eeuo pipefail
+          edits="$(python3 central-ci/scripts/ci/prepare_release.py version --source source --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}")"
+          printf 'edits=%s\n' "${edits}" >> "${GITHUB_OUTPUT}"

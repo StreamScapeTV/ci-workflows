@@ -16,7 +16,7 @@ run-name: CI xcode ${{ inputs.request_id }}
         type: string
         required: true
       preparation:
-        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
+        description: Release reservation from ci-broker for a release requested through Agent State; empty for every other request
         type: string
         required: false
         default: ""
@@ -56,7 +56,44 @@ permissions:
 
 jobs:
   dispatch:
+    if: ${{ inputs.preparation == '' }}
     name: ${{ inputs.operation }}
+    # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
+    # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
+    # keeps the called workflow's contents: read.
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/central-ci-dispatch.yml
+    with:
+      request_id: ${{ inputs.request_id }}
+      ecosystem: xcode
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      operation: ${{ inputs.operation }}
+      options: ${{ inputs.options }}
+    secrets: inherit
+
+  # Only for a release requested through Agent State. The jobs that need it are separate from the ordinary ones, so that
+  # no ordinary job has a skipped job among its ancestors.
+  prepare:
+    if: ${{ inputs.preparation != '' }}
+    uses: ./.github/workflows/prepare-release.yml
+    with:
+      preparation: ${{ inputs.preparation }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      operation: ${{ inputs.operation }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+
+  dispatch_prepared:
+    name: ${{ inputs.preparation != '' && 'release' || 'prepared' }}
+    needs: prepare
+    if: ${{ inputs.preparation != '' }}
     # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
     # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call
     # keeps the called workflow's contents: read.
@@ -77,7 +114,7 @@ jobs:
 
   # ci-workflows #1301: the run reports its own end to Agent State (ci-report-end.yml); ci-broker's report is the fallback.
   report:
-    needs: [dispatch]
+    needs: [dispatch, prepare, dispatch_prepared]
     if: ${{ always() }}
     permissions:
       contents: read

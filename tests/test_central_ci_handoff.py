@@ -224,11 +224,11 @@ class HandOffWiringTests(unittest.TestCase):
     def test_entry_workflows_call_the_restored_dispatch_with_the_broker_inputs(self):
         for ecosystem in ("gradle", "xcode"):
             entry = workflow(f"ci-{ecosystem}.yml")
-            self.assertEqual(list(entry["jobs"]), ["dispatch", "report"])
+            self.assertEqual(list(entry["jobs"]), ["dispatch", "prepare", "dispatch_prepared", "report"])
             job = entry["jobs"]["dispatch"]
             self.assertEqual(job["uses"], "./.github/workflows/central-ci-dispatch.yml")
             self.assertEqual(job["with"]["ecosystem"], ecosystem)
-            for name in ("request_id", "repository", "ref", "is_tag", "operation", "options", "preparation"):
+            for name in ("request_id", "repository", "ref", "is_tag", "operation", "options"):
                 self.assertEqual(job["with"][name], f"${{{{ inputs.{name} }}}}")
             self.assertEqual(job["secrets"], "inherit")
 

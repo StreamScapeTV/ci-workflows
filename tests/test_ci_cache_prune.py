@@ -255,8 +255,8 @@ class PruneWorkflowTests(unittest.TestCase):
 
     def test_every_caller_of_repository_yml_grants_actions_write_to_the_call_only(self):
         callers = {
-            "ci-gradle.yml": ["dispatch"],
-            "ci-xcode.yml": ["dispatch"],
+            "ci-gradle.yml": ["dispatch", "dispatch_prepared"],
+            "ci-xcode.yml": ["dispatch", "dispatch_prepared"],
             "central-ci-dispatch.yml": ["repository", "repository_release", "library_package_release"],
             "repository-plan.yml": ["execute"],
             "library-package-release.yml": ["readiness", "release_prepare"],

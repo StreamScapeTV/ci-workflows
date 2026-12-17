@@ -556,7 +556,8 @@ class WorkflowShapeTests(unittest.TestCase):
             # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
             # request on the same branch would cancel the first (the runner serializes and cancels by request id)
             self.assertNotIn("concurrency", document)
-            expected = ["dispatch", "report"] if name in HANDED_OFF else ["plan", name, "release", "report"]
+            expected = (["dispatch", "prepare", "dispatch_prepared", "report"] if name in HANDED_OFF
+                        else ["plan", name, "release", "prepare", f"{name}_prepared", "release_prepared", "report"])
             self.assertEqual(list(document["jobs"]), expected)
 
     def test_no_automatic_triggers(self):
@@ -617,11 +618,7 @@ class WorkflowShapeTests(unittest.TestCase):
         for ecosystem in ("node", "python"):
             self.assertEqual(self.entry(ecosystem)["jobs"]["release"]["needs"], ["plan", ecosystem])  # succeeds only when build and test passed
             self.assertTrue(self.entry(ecosystem)["jobs"]["release"]["if"].endswith(f"&& needs.{ecosystem}.result == 'success' }}}}"))
-            actual = self.entry(ecosystem)["jobs"]["release"]["with"]
-            expected = self.entry("node")["jobs"]["release"]["with"]
-            self.assertEqual({k: v for k, v in actual.items() if k != "expected_source_sha"},
-                             {k: v for k, v in expected.items() if k != "expected_source_sha"})
-            self.assertIn(f"needs.{ecosystem}.outputs.source_sha", actual["expected_source_sha"])
+            self.assertEqual(self.entry(ecosystem)["jobs"]["release"]["with"], self.entry("node")["jobs"]["release"]["with"])
             self.assertEqual(self.entry(ecosystem)["jobs"]["release"]["secrets"], self.entry("node")["jobs"]["release"]["secrets"])
         release = self.entry("node")["jobs"]["release"]
         self.assertIn("contains(fromJSON(needs.plan.outputs.stages), 'release')", release["if"])

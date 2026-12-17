@@ -13,11 +13,6 @@ name: Library/package release transaction
         type: string
         required: false
         default: ""
-      preparation:
-        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
-        type: string
-        required: false
-        default: ""
       repository:
         type: string
         required: true
@@ -99,13 +94,6 @@ jobs:
           }
           git check-ref-format "refs/tags/${SOURCE_REF}" >/dev/null
 
-      - name: Require authorized release operation for preparation
-        if: ${{ inputs.preparation != '' }}
-        shell: bash
-        env:
-          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
-        run: test "${SOURCE_IS_TAG}" = true
-
       - name: Prepare source token
         id: source
         uses: actions/create-github-app-token@v2
@@ -129,23 +117,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.preparation != '' && fromJSON(inputs.preparation).source || format('refs/tags/{0}', inputs.ref) }}
+          ref: refs/tags/${{ inputs.ref }}
           token: ${{ steps.source.outputs.token }}
           path: source
           fetch-depth: 1
           persist-credentials: false
-
-      - name: Prepare the reserved release in the existing source checkout
-        if: ${{ inputs.preparation != '' }}
-        uses: ./central-ci/actions/prepare-release
-        with:
-          source: source
-          repository: ${{ inputs.repository }}
-          tag: ${{ inputs.ref }}
-          preparation: ${{ inputs.preparation }}
-          broker_actor_id: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
-          app_id: ${{ secrets.SOURCE_APP_ID }}
-          private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
 
       - name: Resolve exact tagged source identity
         id: source_identity
