@@ -1,0 +1,317 @@
+# Prepares and tags the source of a release requested through Agent State (feature-specs/release.md, "Preparing an Agent State
+# release"). Called by the five entry workflows only when the dispatch has `preparation`. Three jobs, so that the project's
+# version script never shares a job, a filesystem or a process with the app key or the write token:
+#   read    has the app key, runs no project code, hands the source on encrypted (this repository's artifacts are public);
+#   version has no secrets: it makes a key pair, publishes the public half, decrypts the source and runs the project's script;
+#   publish starts from a new checkout and new helpers, has the write token and runs no project code.
+# read and version run at the same time and meet through two artifacts of this run. No key that opens the source is ever a
+# job or step output, a secret or an environment file value: logs here are public, also on a re-run with debug logging.
+# Logs and outputs must not contain anything read from the target repository. The version job returns file names only.
+name: Central CI release preparation
+
+"on":
+  workflow_call:
+    inputs:
+      preparation:
+        description: Release reservation JSON from ci-broker
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      ref:
+        description: The reserved tag
+        type: string
+        required: true
+      is_tag:
+        type: string
+        required: true
+      operation:
+        type: string
+        required: true
+    secrets:
+      SOURCE_APP_ID:
+        required: true
+      SOURCE_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      source_sha:
+        description: The commit of the release tag
+        value: ${{ jobs.publish.outputs.source_sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    name: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Validate the release reservation and its sender
+        id: admission
+        shell: bash
+        env:
+          BROKER_ACTOR_ID: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
+          ACTOR_ID: ${{ github.actor_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          OPERATION: ${{ inputs.operation }}
+          IS_TAG: ${{ inputs.is_tag }}
+          PREPARATION: ${{ inputs.preparation }}
+        run: |
+          set -Eeuo pipefail
+          test -n "${BROKER_ACTOR_ID}"
+          test "${ACTOR_ID}" = "${BROKER_ACTOR_ID}"
+          test -n "${DEFAULT_BRANCH}"
+          test "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}"
+          test "${GITHUB_REPOSITORY}" = StreamScapeTV/ci-workflows
+          test "${OPERATION}" = release
+          test "${IS_TAG}" = true
+          [[ "${REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]]
+          python3 central-ci/scripts/ci/prepare_release.py validate --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
+          printf 'repository_name=%s\n' "${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
+
+      - name: Wait for the public key of the version job
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: release-preparation-key-${{ github.run_attempt }}
+        run: |
+          set -Eeuo pipefail
+          for _ in $(seq 60); do
+            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${ARTIFACT}" --jq .total_count)" || count=0
+            test "${count}" = 1 && exit 0
+            sleep 10
+          done
+          echo "the version job did not publish its public key" >&2
+          exit 1
+
+      - name: Fetch the public key
+        uses: actions/download-artifact@v4
+        with:
+          name: release-preparation-key-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-preparation-key
+
+      - name: Prepare a read-only token for the one repository
+        id: token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          repositories: ${{ steps.admission.outputs.repository_name }}
+          permission-contents: read
+          permission-metadata: read
+
+      - name: Check out the authorized commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ fromJSON(inputs.preparation).source }}
+          token: ${{ steps.token.outputs.token }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      # The archive key is a variable of this shell and leaves it only wrapped for the version job's public key.
+      # Tool errors are discarded because they can name files of the private source.
+      - name: Encrypt the source for the version job
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="${RUNNER_TEMP}/release-preparation-source"
+          mkdir "${out}"
+          key="$(openssl rand -hex 32)"
+          printf '%s' "${key}" | openssl pkeyutl -encrypt -pubin -inkey "${RUNNER_TEMP}/release-preparation-key/public.pem" \
+            -pkeyopt rsa_padding_mode:oaep -out "${out}/key.enc" 2>/dev/null
+          tar -C source --exclude=./.git -cf - . 2>/dev/null \
+            | SOURCE_KEY="${key}" openssl enc -aes-256-ctr -pbkdf2 -pass env:SOURCE_KEY -out "${out}/source.tar.enc" 2>/dev/null
+          unset key
+
+      - name: Hand the encrypted source to the version job
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preparation-source-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-preparation-source
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      edits: ${{ steps.script.outputs.edits }}
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Make the key pair for the source hand-over
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir "${RUNNER_TEMP}/release-preparation-private" "${RUNNER_TEMP}/release-preparation-public"
+          private="${RUNNER_TEMP}/release-preparation-private/private.pem"
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "${private}" 2>/dev/null
+          openssl pkey -in "${private}" -pubout -out "${RUNNER_TEMP}/release-preparation-public/public.pem"
+
+      - name: Publish the public key
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preparation-key-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-preparation-public/public.pem
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Wait for the encrypted source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: release-preparation-source-${{ github.run_attempt }}
+        run: |
+          set -Eeuo pipefail
+          for _ in $(seq 120); do
+            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${ARTIFACT}" --jq .total_count)" || count=0
+            test "${count}" = 1 && exit 0
+            sleep 10
+          done
+          echo "the read job did not hand over the source" >&2
+          exit 1
+
+      - name: Fetch the encrypted source
+        uses: actions/download-artifact@v4
+        with:
+          name: release-preparation-source-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-preparation-source
+
+      # The private key is deleted and the archive key is gone with this shell before any project code runs.
+      - name: Decrypt the source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          private="${RUNNER_TEMP}/release-preparation-private/private.pem"
+          in="${RUNNER_TEMP}/release-preparation-source"
+          key="$(openssl pkeyutl -decrypt -inkey "${private}" -pkeyopt rsa_padding_mode:oaep -in "${in}/key.enc" 2>/dev/null)"
+          rm -f -- "${private}"
+          mkdir source
+          SOURCE_KEY="${key}" openssl enc -d -aes-256-ctr -pbkdf2 -pass env:SOURCE_KEY -in "${in}/source.tar.enc" 2>/dev/null \
+            | tar -C source -xf - 2>/dev/null
+          unset key
+
+      - name: Run the project's version script
+        id: script
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          PREPARATION: ${{ inputs.preparation }}
+        run: |
+          set -Eeuo pipefail
+          edits="$(python3 central-ci/scripts/ci/prepare_release.py version --source source --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}")"
+          printf 'edits=%s\n' "${edits}" >> "${GITHUB_OUTPUT}"
+
+  publish:
+    name: publish
+    needs: [read, version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      source_sha: ${{ steps.publish.outputs.source_sha }}
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Validate the release reservation and its sender
+        id: admission
+        shell: bash
+        env:
+          BROKER_ACTOR_ID: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
+          ACTOR_ID: ${{ github.actor_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          OPERATION: ${{ inputs.operation }}
+          IS_TAG: ${{ inputs.is_tag }}
+          PREPARATION: ${{ inputs.preparation }}
+        run: |
+          set -Eeuo pipefail
+          test -n "${BROKER_ACTOR_ID}"
+          test "${ACTOR_ID}" = "${BROKER_ACTOR_ID}"
+          test -n "${DEFAULT_BRANCH}"
+          test "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}"
+          test "${GITHUB_REPOSITORY}" = StreamScapeTV/ci-workflows
+          test "${OPERATION}" = release
+          test "${IS_TAG}" = true
+          [[ "${REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]]
+          python3 central-ci/scripts/ci/prepare_release.py validate --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
+          printf 'repository_name=%s\n' "${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
+
+      - name: Prepare the write token for the one repository
+        id: token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          repositories: ${{ steps.admission.outputs.repository_name }}
+          permission-contents: write
+          permission-metadata: read
+
+      - name: Check out the authorized commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ fromJSON(inputs.preparation).source }}
+          token: ${{ steps.token.outputs.token }}
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Commit the version fields if needed and push the branch and the tag together
+        id: publish
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          PREPARATION: ${{ inputs.preparation }}
+          VERSION_EDITS: ${{ needs.version.outputs.edits }}
+          RELEASE_PUSH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -Eeuo pipefail
+          sha="$(python3 central-ci/scripts/ci/prepare_release.py publish --source source --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}")"
+          [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]
+          printf 'source_sha=%s\n' "${sha}" >> "${GITHUB_OUTPUT}"

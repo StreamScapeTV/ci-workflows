@@ -17,6 +17,11 @@ name: Central CI dispatch
         description: gradle or xcode (the entry workflow)
         type: string
         required: true
+      preparation:
+        description: Set for a release that prepare-release.yml already tagged; the mobile routes then skip their post-publication bump
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -632,6 +637,7 @@ jobs:
     with:
       request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
+      preparation: ${{ inputs.preparation }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}
@@ -752,6 +758,7 @@ jobs:
     with:
       request_options: ${{ inputs.options }}
       request_id: ${{ inputs.request_id }}
+      preparation: ${{ inputs.preparation }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       source_is_tag: ${{ needs.request.outputs.is_tag == 'true' }}

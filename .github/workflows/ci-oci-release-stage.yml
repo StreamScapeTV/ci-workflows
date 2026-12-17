@@ -10,6 +10,10 @@ name: Central CI release stage
       request_id:
         type: string
         required: true
+      expected_source_sha:
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -121,6 +125,14 @@ jobs:
           is_tag: ${{ inputs.is_tag }}
           app_id: ${{ secrets.SOURCE_APP_ID }}
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+
+      - name: Verify the prepared release tag source
+        if: ${{ inputs.expected_source_sha != '' }}
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          OBSERVED_SOURCE_SHA: ${{ steps.setup.outputs.source_sha }}
+        run: test "${OBSERVED_SOURCE_SHA}" = "${EXPECTED_SOURCE_SHA}"
 
       - name: Require the tagged commit to be on main
         if: ${{ inputs.tag_prefix != '' }}

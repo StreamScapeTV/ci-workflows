@@ -19,6 +19,11 @@ name: Apple TestFlight
         type: string
         required: false
         default: release
+      preparation:
+        description: Set for a release whose build number Agent State reserved; skips the post-publication build bump
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: false
@@ -428,7 +433,7 @@ jobs:
 
       - name: Preflight tag-driven Apple post-publication bump
         id: mobile_bump_contract
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag }}
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ inputs.repository || github.repository }}
@@ -698,7 +703,7 @@ jobs:
 
       - name: Check out Apple development branch for isolated bump staging
         id: mobile_bump_stage_checkout
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.commands.outcome == 'success' && steps.testflight_cleanup.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.commands.outcome == 'success' && steps.testflight_cleanup.outcome == 'success' }}
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.repository || github.repository }}
@@ -710,7 +715,7 @@ jobs:
 
       - name: Prepare Git-metadata-free Apple build bump staging
         id: mobile_bump_stage
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_stage_checkout.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_stage_checkout.outcome == 'success' }}
         shell: bash
         run: |
           source "${CI_STEP_LOG_SH}" apple "Prepare Git-metadata-free Apple build bump staging"
@@ -736,7 +741,7 @@ jobs:
 
       - name: Run product-owned Apple build bump in isolated staging tree
         id: mobile_bump_product
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_stage.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_stage.outcome == 'success' }}
         shell: bash
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
@@ -765,7 +770,7 @@ jobs:
 
       - name: Check out current Apple development branch for post-publication bump
         id: mobile_bump_checkout
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_product.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_product.outcome == 'success' }}
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.repository || github.repository }}
@@ -777,7 +782,7 @@ jobs:
 
       - name: Validate Apple staged build bump output
         id: mobile_bump_validate
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_checkout.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_checkout.outcome == 'success' }}
         shell: bash
         env:
           EXPECTED_HEAD: ${{ steps.mobile_bump_stage.outputs.expected_head }}
@@ -866,7 +871,7 @@ jobs:
 
       - name: Create post-publication Apple build bump token
         id: mobile_bump_token
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.commands.outcome == 'success' && steps.testflight_cleanup.outcome == 'success' && steps.mobile_bump_validate.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.commands.outcome == 'success' && steps.testflight_cleanup.outcome == 'success' && steps.mobile_bump_validate.outcome == 'success' }}
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.SOURCE_APP_ID }}
@@ -878,7 +883,7 @@ jobs:
 
       - name: Advance and publish next Apple build number
         id: mobile_bump
-        if: ${{ inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_token.outcome == 'success' }}
+        if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag && steps.mobile_bump_token.outcome == 'success' }}
         shell: bash
         env:
           TARGET_TOKEN: ${{ steps.mobile_bump_token.outputs.token }}
@@ -944,7 +949,7 @@ jobs:
 
       - name: Clean post-publication Apple build bump workspace
         id: mobile_bump_cleanup
-        if: ${{ always() && inputs.test_profile == 'testflight' && inputs.source_is_tag }}
+        if: ${{ always() && inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag }}
         shell: bash
         run: |
           source "${CI_STEP_LOG_SH}" apple "Clean post-publication Apple build bump workspace"
@@ -959,7 +964,7 @@ jobs:
       - name: Report post-publication TestFlight bump failure
         if: >-
           ${{
-            always() && inputs.test_profile == 'testflight' && inputs.source_is_tag &&
+            always() && inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag &&
             steps.commands.outcome == 'success' &&
             (
               steps.testflight_cleanup.outcome != 'success' ||

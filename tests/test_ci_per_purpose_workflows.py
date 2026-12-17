@@ -550,13 +550,14 @@ class WorkflowShapeTests(unittest.TestCase):
             on = document.get("on") or document[True]
             self.assertEqual(set(on), {"workflow_dispatch"})
             inputs = on["workflow_dispatch"]["inputs"]
-            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
+            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options", "preparation"})
             self.assertIn("inputs.request_id", document["run-name"])
             self.assertEqual(document["permissions"], {"contents": "read"})
             # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
             # request on the same branch would cancel the first (the runner serializes and cancels by request id)
             self.assertNotIn("concurrency", document)
-            expected = ["dispatch", "report"] if name in HANDED_OFF else ["plan", name, "release", "report"]
+            expected = (["dispatch", "prepare", "dispatch_prepared", "report"] if name in HANDED_OFF
+                        else ["plan", name, "release", "prepare", f"{name}_prepared", "release_prepared", "report"])
             self.assertEqual(list(document["jobs"]), expected)
 
     def test_no_automatic_triggers(self):

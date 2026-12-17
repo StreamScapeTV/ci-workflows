@@ -203,7 +203,7 @@ class WorkflowTests(unittest.TestCase):
         node = workflow("ci-node.yml")
         on = entry.get("on") or entry[True]
         self.assertEqual(set(on["workflow_dispatch"]["inputs"]), set((node.get("on") or node[True])["workflow_dispatch"]["inputs"]))
-        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release", "report"})
+        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release", "prepare", "dotnet_prepared", "rehearsal_prepared", "release_prepared", "report"})
         self.assertEqual(entry["jobs"]["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
         self.assertIn("--ecosystem dotnet", (WORKFLOWS / "ci-dotnet.yml").read_text())
         self.assertEqual(entry["jobs"]["dotnet"]["secrets"], {k: v for k, v in node["jobs"]["node"]["secrets"].items()})
