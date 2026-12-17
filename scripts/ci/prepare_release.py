@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Prepare one reserved release, in two jobs of prepare-release.yml that share no filesystem.
+"""Prepare one reserved release: run the project's `.ci/set-version.sh`, then commit what it changed and tag.
 
-`version` runs the project's script in a job without credentials, requires its result to be exactly the reserved
-version fields and reports only the names of the files it changed. `publish` runs in a new job, from a new checkout
-and a new copy of this file, holds the write token and never runs project code. It computes the new content itself.
-Logs and job outputs of this repository are public: nothing read from the target repository may be printed.
+The project's script decides which files carry the version, as it does for the project's other CI scripts. `version`
+runs it in the checkout before any write token exists and saves the change as a patch. `publish` applies that patch to a
+fresh clone, makes one commit if there is one, and pushes the branch and the new tag together. Logs of this
+repository are public: nothing read from the target repository is printed.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 from dataclasses import dataclass
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-import stat
 import subprocess
 import tempfile
 import uuid
@@ -31,8 +28,7 @@ SEMVER = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
                     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
 SHA = re.compile(r"[0-9a-f]{40}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+")
-VERSION_PATHS = ("VERSION", "RELEASE.md", "agent-client/package.json", "website/package.json",
-                 "website/package-lock.json", "chart/Chart.yaml", "pubspec.yaml", "app/build.gradle.kts")
+PROTECTED = {".git", ".github", ".ci"}  # first path components the script may not touch
 
 
 def require(condition, message):
@@ -130,243 +126,100 @@ class Git:
             return result.returncode == 0
 
 
-def snapshot(root: Path) -> dict:
-    """Record files, modes and symlinks without following a repository symlink."""
-    result = {}
-    def walk(directory):
-        for path in directory.iterdir():
-            if path == root / ".git":
-                continue
-            mode = path.lstat().st_mode
-            name = path.relative_to(root).as_posix()
-            if stat.S_ISDIR(mode):
-                result[name] = (mode, None)
-                walk(path)
-            elif stat.S_ISREG(mode):
-                result[name] = (mode, hashlib.sha256(path.read_bytes()).hexdigest())
-            elif stat.S_ISLNK(mode):
-                result[name] = (mode, os.readlink(path))
-            else:
-                raise PreparationError("unsupported file in source snapshot")
-    walk(root)
-    return result
-
-
-def run_script(directory: Path, reservation: Reservation):
-    # Runs on a disposable copy, with none of the step's environment. Output can quote private source and
-    # this repository's run logs are public, so it is discarded.
-    with tempfile.TemporaryDirectory() as home:
-        result = subprocess.run([str(directory / ".ci/set-version.sh"), "--version", reservation.version,
-                                 "--build-number", str(reservation.build)], cwd=directory,
-                                env={"PATH": os.environ.get("PATH", os.defpath), "HOME": home, "LANG": "C.UTF-8"},
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                timeout=180)
-    require(result.returncode == 0, ".ci/set-version.sh failed")
-
-
-def one_field(text: str, pattern: str, expected: str) -> str:
-    matches = list(re.finditer(pattern, text, re.M))
-    require(len(matches) == 1, "missing or ambiguous version metadata field")
-    return text[:matches[0].start(1)] + expected + text[matches[0].end(1):]
-
-
-def json_with_version(text: str, version: str, path: str) -> str:
-    """The same text with only the value of the package's own version field, or fields, replaced."""
-    owners = [(), ("packages", "")] if path == "website/package-lock.json" else [()]
-    for keys in owners:
-        wanted = json.loads(text)
-        owner = wanted
-        for key in keys:
-            owner = owner[key]
-        require(isinstance(owner, dict) and isinstance(owner.get("version"), str), "missing package version field")
-        if owner["version"] == version:
-            continue
-        owner["version"] = version
-        for match in re.finditer(r'"version"\s*:\s*("(?:[^"\\]|\\.)*")', text):
-            candidate = text[:match.start(1)] + json.dumps(version) + text[match.end(1):]
-            if json.loads(candidate) == wanted:
-                text = candidate
-                break
-        else:
-            raise PreparationError("missing or ambiguous version metadata field")
-    return text
-
-
-def reserved_metadata(path: str, before: bytes, reservation: Reservation) -> bytes:
-    """The one permitted content of a version file: `before` with the reserved values in its version fields."""
-    version, build = reservation.version, str(reservation.build)
-    old = before.decode()
-    if path.endswith(".json"):
-        expected = json_with_version(old, version, path)
-    elif path == "VERSION":
-        if "MARKETING_VERSION" in old:
-            expected = one_field(old, r"^MARKETING_VERSION[ \t]*=[ \t]*([0-9A-Za-z.-]+)[ \t]*\r?$", version)
-            expected = one_field(expected, r"^CURRENT_PROJECT_VERSION[ \t]*=[ \t]*([0-9]+)[ \t]*\r?$", build)
-            require(reservation.build > 0, "Apple version requires a build reservation")
-        else:
-            expected = one_field(old, r"\A([0-9A-Za-z.-]+)(?:\r?\n)?\Z", version)
-    elif path == "RELEASE.md":
-        expected = one_field(old, r"^The current standalone version is `([0-9A-Za-z.-]+)`\.[ \t]*\r?$", version)
-    elif path == "chart/Chart.yaml":
-        expected = one_field(old, r'''^version:[ \t]*['\"]?([0-9A-Za-z.-]+)['\"]?[ \t]*\r?$''', version)
-        expected = one_field(expected, r'''^appVersion:[ \t]*['\"]?([0-9A-Za-z.-]+)['\"]?[ \t]*\r?$''', version)
-    elif path == "pubspec.yaml":
-        require(reservation.build > 0, "Flutter version requires a build reservation")
-        expected = one_field(old, r"^version:[ \t]*([0-9A-Za-z.+-]+)[ \t]*\r?$", f"{version}+{build}")
-    elif path == "app/build.gradle.kts":
-        require(reservation.build > 0, "Android version requires a build reservation")
-        expected = one_field(old, r'''^[ \t]*versionName[ \t]*=[ \t]*"([0-9A-Za-z.-]+)"[ \t]*\r?$''', version)
-        expected = one_field(expected, r"^[ \t]*versionCode[ \t]*=[ \t]*([0-9]+)[ \t]*\r?$", build)
-    else:
-        raise PreparationError("unapproved version metadata path")
-    return expected.encode()
-
-
-def validate_metadata(path: str, before: bytes, after: bytes, reservation: Reservation):
-    require(after == reserved_metadata(path, before, reservation),
-            f"{path} has unrelated edits or does not match the reservation")
-
-
-def version_changes(source: Path, reservation: Reservation, runner=run_script) -> dict:
+def version_patch(source: Path, reservation: Reservation) -> bytes:
+    """Run the project's script in the clean checkout and return what it changed as a patch."""
+    git = Git(source, "")
+    require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "checkout SHA is not authorized")
+    require(not git.run("status", "--porcelain", "--untracked-files=all"), "source checkout must be clean")
     script = source / ".ci/set-version.sh"
-    require(script.is_file() and not script.is_symlink() and not script.parent.is_symlink()
-            and script.stat().st_mode & stat.S_IXUSR, "an executable .ci/set-version.sh is required")
-    with tempfile.TemporaryDirectory() as directory:
-        copy = Path(directory) / "source"
-        shutil.copytree(source, copy, symlinks=True, ignore=lambda root, names: [".git"] if Path(root) == source else [])
-        original = snapshot(copy)
-        runner(copy, reservation)
-        require(not (copy / ".git").exists() and not (copy / ".git").is_symlink(), "version script wrote Git metadata")
-        modified = snapshot(copy)
-        require(original.keys() == modified.keys(), "version script added or removed files")
-        edits = {}
-        metadata = set(VERSION_PATHS) & original.keys()
-        require(metadata, "no recognized version metadata")
-        for path in original:
-            old, new = original[path], modified[path]
-            require(old[0] == new[0], "version script changed file modes")
-            if path in metadata:
-                require(stat.S_ISREG(old[0]), "version metadata must be a regular file")
-                before, after = (source / path).read_bytes(), (copy / path).read_bytes()
-                validate_metadata(path, before, after, reservation)
-                if before != after:
-                    edits[path] = after
-            else:
-                require(old == new, "version script changed unrelated files")
-        return edits
+    require(script.is_file() and not script.is_symlink() and os.access(script, os.X_OK),
+            "an executable .ci/set-version.sh is required")
+    # A clean environment: no GITHUB_ENV, GITHUB_PATH or GITHUB_OUTPUT to write to, and no token.
+    with tempfile.TemporaryDirectory() as home:
+        done = subprocess.run([str(script), "--version", reservation.version, "--build-number", str(reservation.build)],
+                              cwd=source, env={"PATH": os.environ.get("PATH", os.defpath), "HOME": home, "LANG": "C.UTF-8"},
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+    require(done.returncode == 0, ".ci/set-version.sh failed")
+    require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "version script moved HEAD")
+    return staged_patch(git)
+
+
+def staged_patch(git: Git) -> bytes:
+    """The staged change as a patch, refused when it deletes, changes a mode or touches a protected path or a link."""
+    git.run("add", "--all")
+    raw = git.run("diff", "--cached", "--raw", "-z", "--no-renames").decode().split("\0")
+    for info, path in zip(raw[0::2], raw[1::2]):
+        old_mode, new_mode, _, _, status = info[1:].split()
+        require(status in ("A", "M") and new_mode in ("100644", "100755") and (status == "A" or old_mode == new_mode),
+                "the version script may only add or edit regular files")
+        require(path.split("/")[0] not in PROTECTED, "the version script may not touch .git, .github or .ci")
+    return git.run("diff", "--cached", "--binary", "--full-index", "--no-renames")
+
+
+def tagged_result(git: Git, reservation: Reservation, tag: str, tag_sha: str, tree: str, changed: bool) -> str:
+    git.run("fetch", "--depth=1", "--no-tags", "origin", f"refs/tags/{tag}", remote=True)
+    commit = git.run("rev-parse", "FETCH_HEAD^{commit}").decode().strip()
+    require(commit == tag_sha, "tag changed while being fetched")
+    if commit == reservation.source:
+        require(not changed, "existing tag's source does not match what the version script makes")
+        return commit
+    require(reservation.source == reservation.tip and changed, "tag is not at the authorized source")
+    header, message = git.run("cat-file", "commit", commit).split(b"\n\n", 1)
+    parents = [line[7:].decode() for line in header.splitlines() if line.startswith(b"parent ")]
+    require(parents == [reservation.source] and message == commit_message(reservation, tag)
+            and git.run("rev-parse", f"{commit}^{{tree}}").decode().strip() == tree,
+            "existing tag does not select this reservation's version commit")
+    return commit
 
 
 def commit_message(reservation: Reservation, tag: str) -> bytes:
     return f"Prepare release {tag}\n\nRelease-Preparation: {reservation.id}\n".encode()
 
 
-def create_commit(git: Git, reservation: Reservation, tag: str, edits: dict) -> str:
-    with tempfile.TemporaryDirectory() as directory:
-        env = {"GIT_INDEX_FILE": str(Path(directory) / "index")}
-        git.run("read-tree", reservation.source, extra_env=env)
-        for path, content in edits.items():
-            mode = git.run("ls-tree", reservation.source, "--", path).split()[0].decode()
-            blob = git.run("hash-object", "-w", "--stdin", data=content).decode().strip()
-            git.run("update-index", "--cacheinfo", f"{mode},{blob},{path}", extra_env=env)
-        tree = git.run("write-tree", extra_env=env).decode().strip()
-        return git.run("commit-tree", tree, "-p", reservation.source,
-                       data=commit_message(reservation, tag)).decode().strip()
-
-
-def tagged_result(git: Git, reservation: Reservation, tag: str, tag_sha: str, edits: dict) -> str:
-    git.run("fetch", "--depth=1", "--no-tags", "origin", f"refs/tags/{tag}", remote=True)
-    commit = git.run("rev-parse", "FETCH_HEAD^{commit}").decode().strip()
-    require(commit == tag_sha, "tag changed while being fetched")
-    if commit == reservation.source:
-        require(not edits, "existing tag's metadata does not match the reservation")
-        return commit
-    require(reservation.source == reservation.tip and bool(edits), "tag is not at the authorized source")
-    raw = git.run("cat-file", "commit", commit)
-    header, message = raw.split(b"\n\n", 1)
-    parents = [line[7:].decode() for line in header.splitlines() if line.startswith(b"parent ")]
-    require(parents == [reservation.source] and message == commit_message(reservation, tag),
-            "existing tag does not select this reservation's version commit")
-    # Explicit tree comparison works even when the fetched commit has a shallow boundary.
-    expected_paths = sorted(edits)
-    changed = git.run("diff", "--name-only", "-z", reservation.source, commit).decode().split("\0")[:-1]
-    require(sorted(changed) == expected_paths, "tagged version commit changed unexpected paths")
-    for path, expected in edits.items():
-        original_mode = git.run("ls-tree", reservation.source, "--", path).split()[0]
-        final_mode = git.run("ls-tree", commit, "--", path).split()[0]
-        require(original_mode == final_mode and git.run("show", f"{commit}:{path}") == expected,
-                "tagged version commit does not contain the exact reserved edits")
-    return commit
-
-
-def version_edits(source: Path, reservation: Reservation) -> str:
-    """Run the project's script and return the names of the version files it changed, as a JSON list.
-
-    No content: the value is a job output and a step environment value in a public repository.
-    """
-    return json.dumps(sorted(version_changes(source.resolve(), reservation)), separators=(",", ":"))
-
-
-def reported_edits(git: Git, reservation: Reservation, report: str) -> dict:
-    """Compute the version edits from the authorized commit; the untrusted report must name exactly the changed files."""
-    changed = json.loads(report)
-    require(isinstance(changed, list) and all(isinstance(path, str) for path in changed)
-            and len(changed) == len(set(changed)), "invalid version edits")
-    tree = git.run("ls-tree", "-z", reservation.source, "--", *VERSION_PATHS).decode()
-    edits, tracked = {}, set()
-    for entry in filter(None, tree.split("\0")):
-        info, path = entry.split("\t", 1)
-        require(info.split()[0] in ("100644", "100755"), "version metadata must be a regular file")
-        tracked.add(path)
-        before = git.run("cat-file", "blob", info.split()[2])
-        after = reserved_metadata(path, before, reservation)
-        require((after != before) == (path in changed), f"{path} does not match the reservation")
-        if after != before:
-            edits[path] = after
-    require(tracked, "no recognized version metadata")
-    require(set(changed) <= tracked, "version edits name a file that is not version metadata")
-    return edits
-
-
-def publish(source: Path, repository: str, tag: str, reservation: Reservation, report: str, token: str,
+def publish(source: Path, repository: str, tag: str, reservation: Reservation, patch: bytes, token: str,
             *, expected_origin=None) -> str:
-    """Commit the reported version edits if needed and push branch and tag together; return the tagged commit."""
+    """Commit the patch if there is one and push branch and tag together; return the tagged commit."""
     source = source.resolve()
     git = Git(source, token)
     origin = expected_origin or f"https://github.com/{repository}"
     for args in (("remote", "get-url", "--all", "origin"), ("remote", "get-url", "--push", "--all", "origin")):
-        urls = git.run(*args).decode().splitlines()
-        require(urls in ([origin], [origin + ".git"]), "checkout origin does not match the authorized repository")
+        require(git.run(*args).decode().splitlines() in ([origin], [origin + ".git"]),
+                "checkout origin does not match the authorized repository")
     require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "checkout SHA is not authorized")
-    edits = reported_edits(git, reservation, report)
+    if patch:
+        git.run("apply", "--index", "--binary", data=patch)
+        staged_patch(git)
+    tree = git.run("write-tree").decode().strip()
     branch_ref, tag_ref = f"refs/heads/{reservation.branch}", f"refs/tags/{tag}"
     refs = git.refs(branch_ref, tag_ref)
     require(branch_ref in refs, "reserved branch does not exist")
     if tag_ref not in refs:
         require(not reservation.existing, "reserved existing tag disappeared")
         require(refs[branch_ref] == reservation.tip, "reserved branch tip changed")
-        require(not edits or reservation.source == reservation.tip,
-                "historical source needs version edits; owner decision required")
-        result = create_commit(git, reservation, tag, edits) if edits else reservation.source
+        require(not patch or reservation.source == reservation.tip,
+                "historical source needs version changes; owner decision required")
+        result = reservation.source
+        if patch:
+            result = git.run("commit-tree", tree, "-p", reservation.source, data=commit_message(reservation, tag)).decode().strip()
         # The reservation marker is how ci-broker recognizes the tag of this release.
         metadata = json.dumps({"commit": result, "id": reservation.id, "repository": repository.lower(), "tag": tag},
                               separators=(",", ":"))
         tagger = git.run("var", "GIT_COMMITTER_IDENT").decode().strip()
         tag_object = git.run("mktag", data=(f"object {result}\ntype commit\ntag {tag}\ntagger {tagger}\n\n"
                                              f"Release {tag}\n\nagent-state-release: {metadata}\n").encode()).decode().strip()
-        push = [f"{tag_object}:{tag_ref}"]
-        if edits:
-            push.append(f"{result}:{branch_ref}")
+        push = [f"{tag_object}:{tag_ref}"] + ([f"{result}:{branch_ref}"] if patch else [])
         succeeded = git.push(push, branch_ref, reservation.tip, tag_ref)
         # Read back in either case: the acknowledgement of a successful push may have been lost.
         refs = git.refs(branch_ref, tag_ref)
         require(tag_ref in refs, "atomic release push failed" if not succeeded else "pushed tag is missing")
-    return tagged_result(git, reservation, tag, refs.get(tag_ref + "^{}", refs[tag_ref]), edits)
+    return tagged_result(git, reservation, tag, refs.get(tag_ref + "^{}", refs[tag_ref]), tree, bool(patch))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("phase", choices=("validate", "version", "publish"))
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--patch", type=Path)
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--preparation", required=True)
@@ -375,17 +228,17 @@ def main():
         reservation = Reservation.parse(args.preparation, args.repository, args.tag)
         if args.phase == "validate":
             return
-        require(args.source is not None, "source is required")
-        token = os.environ.get("RELEASE_PUSH_TOKEN", "")
+        require(args.source is not None and args.patch is not None, "source and patch are required")
         if args.phase == "version":
-            require(not token, "the version script must run without the write token")
-            print(version_edits(args.source, reservation))
+            require(not os.environ.get("RELEASE_PUSH_TOKEN"), "the version script must run without the write token")
+            args.patch.write_bytes(version_patch(args.source, reservation))
             return
+        token = os.environ.get("RELEASE_PUSH_TOKEN", "")
         require(token, "RELEASE_PUSH_TOKEN is required")
-        print(publish(args.source, args.repository, args.tag, reservation, os.environ.get("VERSION_EDITS", ""), token))
+        print(publish(args.source, args.repository, args.tag, reservation, args.patch.read_bytes(), token))
     except Exception as error:  # noqa: BLE001 - a traceback could quote private source
         parser.exit(1, f"release preparation: {error}\n" if isinstance(error, PreparationError)
-                    else "release preparation: invalid source, metadata or execution failure\n")
+                    else "release preparation: invalid source or execution failure\n")
 
 
 if __name__ == "__main__":
