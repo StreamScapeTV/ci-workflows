@@ -101,3 +101,15 @@ When a simple SemVer lookup against the fixed private registry coordinate answer
 ## Compatibility with exact-source CI
 
 This specification does not weaken exact-source CI, review, merge, or source-snapshot protections. Those protections may use commit/tree SHAs to prove what source was validated or integrated. They are source-evidence mechanisms, not release-identity mechanisms.
+
+## Preparing an Agent State release
+
+For an automated release requested through Agent State, Agent State reserves the release version and any platform build number. This replaces step 1 above for these requests. CI Broker dispatches the existing release workflow. The caller needs neither a local hook nor a pre-existing tag.
+
+Before publication the workflow uses a depth-one checkout of the authorized source in the target repository. Use the existing source checkout for preparation. The project supplies an executable `.ci/set-version.sh --version VERSION --build-number NUMBER`. Only the project knows how to update its version fields. Missing or failing scripts stop the release. The script runs without write credentials. It does not commit, push or tag.
+
+The workflow checks the changes and permits only version metadata. No changelog, formatting, dependency or unrelated changes are allowed. If the version already matches, no commit is needed. Otherwise the workflow makes one version commit. It never rewinds the integration branch or overwrites concurrent work. A branch update and its new tag are pushed together. A previously pushed tag, including a manual tag, is accepted only at the authorized commit with matching version metadata. Never move a tag or rewrite its source. Retry the same reservation without duplicating a commit or tag.
+
+The resulting immutable tag selects the exact source for the ordinary validation, build and publication stages. Preserve native tag formats and existing publication gates. Ordinary test and build jobs and legacy tag-driven requests do not prepare releases.
+
+Verify with shallow disposable repositories, including no change, version-only edits, a missing script, unrelated edits, a concurrent push, an existing matching or conflicting tag and retries. Do not publish during verification.
