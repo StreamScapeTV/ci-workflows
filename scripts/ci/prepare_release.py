@@ -134,9 +134,11 @@ def version_patch(source: Path, reservation: Reservation) -> bytes:
     script = source / ".ci/set-version.sh"
     require(script.is_file() and not script.is_symlink() and os.access(script, os.X_OK),
             "an executable .ci/set-version.sh is required")
-    done = subprocess.run([str(script), "--version", reservation.version, "--build-number", str(reservation.build)],
-                          cwd=source, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                          timeout=600)
+    # A clean environment: no GITHUB_ENV, GITHUB_PATH or GITHUB_OUTPUT to write to, and no token.
+    with tempfile.TemporaryDirectory() as home:
+        done = subprocess.run([str(script), "--version", reservation.version, "--build-number", str(reservation.build)],
+                              cwd=source, env={"PATH": os.environ.get("PATH", os.defpath), "HOME": home, "LANG": "C.UTF-8"},
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
     require(done.returncode == 0, ".ci/set-version.sh failed")
     require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "version script moved HEAD")
     return staged_patch(git)

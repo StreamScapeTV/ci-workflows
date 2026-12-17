@@ -200,6 +200,23 @@ class ReleasePreparationTests(unittest.TestCase):
         self.assertIn("release preparation: invalid source", printed)
         self.assertNotIn("secret-value", printed)
 
+    def test_the_script_cannot_reach_the_next_step_through_the_runner_files(self):
+        files = {name: self.root / name for name in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT")}
+        for file in files.values():
+            file.touch()
+        # The script tries every runner file it could be given, then insists it has no token.
+        self.push_script(
+            "for target in \"$GITHUB_ENV\" \"$GITHUB_PATH\" \"$GITHUB_OUTPUT\"; do\n"
+            "  [ -z \"$target\" ] || { echo PYTHONPATH=/tmp >> \"$target\"; echo /tmp >> \"$target\"; }\n"
+            "done\n"
+            "[ -z \"${ACTIONS_RUNTIME_TOKEN:-}\" ] || exit 9\n"
+            "printf '%s\\n' \"$2\" > VERSION")
+        env = {**{name: str(file) for name, file in files.items()}, "ACTIONS_RUNTIME_TOKEN": "present"}
+        with patch.dict(os.environ, env):
+            patch_bytes = release.version_patch(self.checkout(), self.reservation())
+        self.assertIn(b"+1.0.1", patch_bytes)
+        self.assertEqual([file.read_text() for file in files.values()], ["", "", ""])
+
     def test_version_phase_refuses_the_write_token(self):
         done = self.run_cli("version", self.checkout(), self.reservation(), self.root / "p", RELEASE_PUSH_TOKEN="present")
         self.assertEqual(done.returncode, 1)
