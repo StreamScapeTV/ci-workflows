@@ -169,6 +169,11 @@ class ReleasePreparationTests(unittest.TestCase):
                                "--preparation", json.dumps(reservation.__dict__)], capture_output=True, text=True,
                               env={**os.environ, **env})
 
+    def run_cli_relative(self, phase, workspace, reservation, patch_name):
+        return subprocess.run([sys.executable, "-B", release.__file__, phase, "--source", "source", "--patch", patch_name,
+                               "--repository", "Owner/repo", "--tag", reservation.version,
+                               "--preparation", json.dumps(reservation.__dict__)], capture_output=True, text=True, cwd=workspace)
+
     def test_nothing_from_the_source_is_printed(self):
         self.push_script("printf 'secret-content %s\\n' \"$2\" > VERSION; echo secret-output; echo secret-error >&2")
         reservation = self.reservation()
@@ -189,16 +194,45 @@ class ReleasePreparationTests(unittest.TestCase):
                 self.assertRegex(done.stderr, r"\Arelease preparation: [^\n]+\n\Z")
                 self.assertNotIn("secret", done.stderr)
 
-    def test_an_unexpected_exception_prints_no_traceback(self):
+    def test_an_unexpected_exception_names_the_phase_and_function_but_no_source(self):
+        def explode(source, reservation):
+            raise RuntimeError("secret-message secret/path")
         argv = ["prepare_release.py", "version", "--source", str(self.work), "--patch", str(self.root / "p"),
                 "--repository", "Owner/repo", "--tag", "1.0.1", "--preparation", json.dumps(self.reservation().__dict__)]
-        with patch.object(sys, "argv", argv), patch("sys.stderr") as stderr, \
-                patch.object(release, "version_patch", side_effect=TypeError("secret-value")):
+        with patch.object(sys, "argv", argv), patch("sys.stderr") as stderr, patch.object(release, "version_patch", explode):
             with self.assertRaises(SystemExit):
                 release.main()
         printed = "".join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertIn("release preparation: invalid source", printed)
-        self.assertNotIn("secret-value", printed)
+        self.assertEqual(printed, "release preparation: version failed in main (RuntimeError)\n")
+
+    def test_a_relative_source_path_works_as_the_workflow_step_passes_it(self):
+        # The step runs `prepare_release.py version --source source` from the workspace; the first real release of the
+        # single-job design failed because the script path was resolved against the script's own working directory.
+        reservation = self.reservation()
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        self.checkout().rename(workspace / "source")
+        done = self.run_cli_relative("version", workspace, reservation, "version.patch")
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+        self.assertIn("+1.0.1", (workspace / "version.patch").read_text())
+        self.checkout().rename(workspace / "publish-source")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(workspace)
+        result = release.publish(Path("publish-source"), "Owner/repo", "1.0.1", reservation,
+                                 Path("version.patch").read_bytes(), "unused", expected_origin=self.remote.as_uri())
+        self.assertEqual(git(self.remote, "rev-parse", "1.0.1^{commit}"), result)
+        self.assertEqual(git(self.remote, "show", f"{result}:VERSION"), "1.0.1")
+
+    def test_the_failing_line_tells_which_phase_failed(self):
+        for phase, extra, expected in (("version", ["--source", "missing-dir"], "release preparation: Git rev-parse failed"),
+                                       ("publish", ["--source", "missing-dir"], "release preparation: RELEASE_PUSH_TOKEN is required")):
+            with self.subTest(phase=phase):
+                done = subprocess.run([sys.executable, "-B", release.__file__, phase, *extra, "--patch", "p",
+                                       "--repository", "Owner/repo", "--tag", "1.0.1",
+                                       "--preparation", json.dumps(self.reservation().__dict__)],
+                                      capture_output=True, text=True, cwd=self.root, env={**os.environ, "RELEASE_PUSH_TOKEN": ""})
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(expected, done.stderr)
 
     def test_the_script_cannot_reach_the_next_step_through_the_runner_files(self):
         files = {name: self.root / name for name in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT")}
