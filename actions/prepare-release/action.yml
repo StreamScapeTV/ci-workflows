@@ -45,6 +45,16 @@ runs:
         test -z "$(git -C "${SOURCE}" status --porcelain --untracked-files=all)"
         printf 'repository_name=%s\n' "${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
 
+    - name: Run the project's version script without write credentials
+      id: version
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        REPOSITORY: ${{ inputs.repository }}
+        TAG: ${{ inputs.tag }}
+        PREPARATION: ${{ inputs.preparation }}
+      run: python3 central-ci/scripts/ci/prepare_release.py --apply-version --source "${SOURCE}" --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
+
     - name: Prepare repository-scoped write token
       id: token
       uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2

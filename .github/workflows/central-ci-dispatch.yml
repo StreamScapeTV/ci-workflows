@@ -711,7 +711,6 @@ jobs:
     uses: ./.github/workflows/ci-oci-release-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
-      preparation: ${{ inputs.preparation }}
       repository: ${{ needs.request.outputs.repository }}
       ref: ${{ needs.request.outputs.ref }}
       is_tag: ${{ needs.request.outputs.is_tag }}

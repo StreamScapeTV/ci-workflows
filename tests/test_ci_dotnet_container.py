@@ -213,7 +213,8 @@ class WorkflowTests(unittest.TestCase):
         release = entry["jobs"]["release"]
         self.assertEqual(release["uses"], "./.github/workflows/ci-oci-release-stage.yml")
         self.assertEqual(release["uses"], python["jobs"]["release"]["uses"])
-        self.assertEqual(release["with"], python["jobs"]["release"]["with"])
+        python_with = {k: v.replace("needs.python.", "needs.dotnet.") for k, v in python["jobs"]["release"]["with"].items()}
+        self.assertEqual(release["with"], python_with)
         self.assertEqual(release["secrets"], python["jobs"]["release"]["secrets"])
         self.assertEqual(release["needs"], ["plan", "dotnet", "rehearsal"])
         self.assertIn("needs.dotnet.result == 'success'", release["if"])

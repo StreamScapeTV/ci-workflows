@@ -14,11 +14,6 @@ name: Central CI release stage
         type: string
         required: false
         default: ""
-      preparation:
-        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
-        type: string
-        required: false
-        default: ""
       repository:
         type: string
         required: true
@@ -128,8 +123,6 @@ jobs:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
-          preparation: ${{ inputs.preparation }}
-          broker_actor_id: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
           app_id: ${{ secrets.SOURCE_APP_ID }}
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
 

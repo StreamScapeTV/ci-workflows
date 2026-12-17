@@ -90,7 +90,7 @@ class NoCallerSelectionTests(unittest.TestCase):
     def test_the_entry_workflow_has_no_class_or_runner_input_and_resolves_from_the_repository_only(self):
         entry = workflow("ci-xcode.yml")
         inputs = (entry.get("on") or entry[True])["workflow_dispatch"]["inputs"]
-        self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
+        self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options", "preparation"})
         # AS#1225: the entry hands off to the restored dispatch; the restored repository workflows resolve the host
         # from the repository and OS only (ci_execution_class.py runner-label, Agent State get_ci_runner_label, #1226).
         self.assertEqual(list(entry["jobs"]), ["dispatch", "report"])

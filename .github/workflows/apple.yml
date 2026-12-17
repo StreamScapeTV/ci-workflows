@@ -234,6 +234,7 @@ jobs:
           SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
           TEST_PROFILE: ${{ inputs.test_profile }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Validate broker release preparation before write access"
           set -Eeuo pipefail
           test -n "${BROKER_ACTOR_ID}"
           test "${ACTOR_ID}" = "${BROKER_ACTOR_ID}"
@@ -247,6 +248,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "${expected_sha}"
           test -z "$(git status --porcelain --untracked-files=all)"
           printf 'repository_name=%s\n' "${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run the project's version script without write credentials
+        if: ${{ inputs.preparation != '' }}
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          PREPARATION: ${{ inputs.preparation }}
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Run the project's version script without write credentials"
+          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/prepare_release.py" --apply-version --source . --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
 
       - name: Prepare repository-scoped release write token
         if: ${{ inputs.preparation != '' }}
@@ -269,6 +281,7 @@ jobs:
           PREPARATION: ${{ inputs.preparation }}
           RELEASE_PUSH_TOKEN: ${{ steps.preparation_token.outputs.token }}
         run: |
+          source "${CI_STEP_LOG_SH}" apple "Prepare the reserved release in the existing source checkout"
           set -Eeuo pipefail
           sha="$(python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/prepare_release.py" --source . --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}")"
           [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]

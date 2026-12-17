@@ -60,18 +60,20 @@ class ReleasePreparationWorkflowTests(unittest.TestCase):
         self.assertEqual(prepare["with"]["source"], checkout["with"]["path"])
         self.assertIn("steps.prepare.outputs.source_sha", setup["outputs"]["source_sha"]["value"])
         action = load("actions/prepare-release/action.yml")["runs"]["steps"]
-        self.assertEqual([step["id"] for step in action], ["admission", "token", "prepare"])
+        self.assertEqual([step["id"] for step in action], ["admission", "version", "token", "prepare"])
+        self.assertIn("--apply-version", action[1]["run"])
         self.assertIn("--validate-only", action[0]["run"])
         self.assertIn('test "$(git -C "${SOURCE}" rev-parse HEAD)"', action[0]["run"])
-        self.assertEqual(action[1]["with"]["permission-contents"], "write")
-        self.assertEqual(action[1]["with"]["repositories"], "${{ steps.admission.outputs.repository_name }}")
-        self.assertEqual(action[2]["env"]["RELEASE_PUSH_TOKEN"], "${{ steps.token.outputs.token }}")
-        self.assertFalse(any("RELEASE_PUSH_TOKEN" in step.get("env", {}) for step in action[:2]))
+        self.assertEqual(action[2]["with"]["permission-contents"], "write")
+        self.assertEqual(action[2]["with"]["repositories"], "${{ steps.admission.outputs.repository_name }}")
+        self.assertEqual(action[3]["env"]["RELEASE_PUSH_TOKEN"], "${{ steps.token.outputs.token }}")
+        self.assertFalse(any("RELEASE_PUSH_TOKEN" in step.get("env", {}) for step in action[:3]))
 
     def test_restored_release_routes_prepare_once_per_initial_checkout(self):
         dispatch = workflow("central-ci-dispatch")["jobs"]
         self.assertNotIn("preparation", dispatch["repository"]["with"])
-        for route in ("repository_release", "apple_release", "android_release", "library_package_release", "push_relay_release"):
+        self.assertNotIn("preparation", dispatch["push_relay_release"]["with"])
+        for route in ("repository_release", "apple_release", "android_release", "library_package_release"):
             self.assertEqual(dispatch[route]["with"]["preparation"], "${{ inputs.preparation }}")
         for name, checkout_name in (("repository-plan", "Check out exact repository source for plan selection"),
                                     ("library-package-release", "Check out exact tagged source")):
@@ -87,11 +89,14 @@ class ReleasePreparationWorkflowTests(unittest.TestCase):
             steps = workflow(name)["jobs"][job]["steps"]
             checkout = named(steps, "Check out source")
             approve = named(steps, "Validate broker release preparation before write access")
+            version = named(steps, "Run the project's version script without write credentials")
+            self.assertIn("--apply-version", version["run"])
+            self.assertNotIn("token", str(version["env"]).lower())
             token = named(steps, "Prepare repository-scoped release write token")
             prepare = named(steps, "Prepare the reserved release in the existing source checkout")
             self.assertIn("fromJSON(inputs.preparation).source", checkout["with"]["ref"])
             self.assertEqual(checkout["with"]["fetch-depth"], 1)
-            for previous, following in ((checkout, approve), (approve, token), (token, prepare), (prepare, named(steps, identity))):
+            for previous, following in ((checkout, approve), (approve, version), (version, token), (token, prepare), (prepare, named(steps, identity))):
                 self.assertLess(steps.index(previous), steps.index(following))
             self.assertEqual(token["with"]["permission-contents"], "write")
             self.assertEqual(token["with"]["repositories"], "${{ steps.preparation_admission.outputs.repository_name }}")
