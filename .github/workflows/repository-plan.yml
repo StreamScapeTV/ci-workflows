@@ -18,6 +18,11 @@ name: Repository-owned CI execution plan
         type: string
         required: false
         default: ""
+      preparation:
+        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -139,6 +144,15 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Require authorized release operation for preparation
+        if: ${{ inputs.preparation != '' }}
+        shell: bash
+        env:
+          SOURCE_IS_TAG: ${{ inputs.source_is_tag }}
+          OPERATION: ${{ inputs.operation }}
+          RELEASE_AUTHORIZED: ${{ inputs.release_authorized }}
+        run: test "${SOURCE_IS_TAG}" = true && test "${OPERATION}" = release && test "${RELEASE_AUTHORIZED}" = true
+
       - name: Prepare source token
         id: source
         uses: actions/create-github-app-token@v2
@@ -176,11 +190,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ steps.source_ref.outputs.full_ref }}
+          ref: ${{ inputs.preparation != '' && fromJSON(inputs.preparation).source || steps.source_ref.outputs.full_ref }}
           token: ${{ steps.source.outputs.token }}
           path: source
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Prepare the reserved release in the existing source checkout
+        if: ${{ inputs.preparation != '' }}
+        uses: ./central-ci/actions/prepare-release
+        with:
+          source: source
+          repository: ${{ inputs.repository }}
+          tag: ${{ inputs.ref }}
+          preparation: ${{ inputs.preparation }}
+          broker_actor_id: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
+          app_id: ${{ secrets.SOURCE_APP_ID }}
+          private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
 
       - name: Verify exact parent source identity
         id: source_identity

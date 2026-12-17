@@ -11,6 +11,11 @@ name: Central CI Node stages
       request_id:
         type: string
         required: true
+      preparation:
+        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -36,6 +41,9 @@ name: Central CI Node stages
         description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
         type: string
         required: true
+    outputs:
+      source_sha:
+        value: ${{ jobs.stages.outputs.source_sha }}
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -66,6 +74,8 @@ jobs:
     name: stages
     runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 120
+    outputs:
+      source_sha: ${{ steps.setup.outputs.source_sha }}
     steps:
       - name: stage lint requested
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
@@ -123,6 +133,8 @@ jobs:
           repository: ${{ inputs.repository }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
+          preparation: ${{ inputs.preparation }}
+          broker_actor_id: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
           app_id: ${{ secrets.SOURCE_APP_ID }}
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           registry_netrc: "true"

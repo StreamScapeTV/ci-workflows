@@ -550,7 +550,7 @@ class WorkflowShapeTests(unittest.TestCase):
             on = document.get("on") or document[True]
             self.assertEqual(set(on), {"workflow_dispatch"})
             inputs = on["workflow_dispatch"]["inputs"]
-            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
+            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options", "preparation"})
             self.assertIn("inputs.request_id", document["run-name"])
             self.assertEqual(document["permissions"], {"contents": "read"})
             # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
@@ -617,7 +617,11 @@ class WorkflowShapeTests(unittest.TestCase):
         for ecosystem in ("node", "python"):
             self.assertEqual(self.entry(ecosystem)["jobs"]["release"]["needs"], ["plan", ecosystem])  # succeeds only when build and test passed
             self.assertTrue(self.entry(ecosystem)["jobs"]["release"]["if"].endswith(f"&& needs.{ecosystem}.result == 'success' }}}}"))
-            self.assertEqual(self.entry(ecosystem)["jobs"]["release"]["with"], self.entry("node")["jobs"]["release"]["with"])
+            actual = self.entry(ecosystem)["jobs"]["release"]["with"]
+            expected = self.entry("node")["jobs"]["release"]["with"]
+            self.assertEqual({k: v for k, v in actual.items() if k != "expected_source_sha"},
+                             {k: v for k, v in expected.items() if k != "expected_source_sha"})
+            self.assertIn(f"needs.{ecosystem}.outputs.source_sha", actual["expected_source_sha"])
             self.assertEqual(self.entry(ecosystem)["jobs"]["release"]["secrets"], self.entry("node")["jobs"]["release"]["secrets"])
         release = self.entry("node")["jobs"]["release"]
         self.assertIn("contains(fromJSON(needs.plan.outputs.stages), 'release')", release["if"])

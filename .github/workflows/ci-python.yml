@@ -14,6 +14,11 @@ run-name: CI python ${{ inputs.request_id }}
         description: Request id chosen by the agent runner (appears in run-name and the log prefix)
         type: string
         required: true
+      preparation:
+        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
+        type: string
+        required: false
+        default: ""
       repository:
         description: StreamScapeTV/<name>
         type: string
@@ -70,6 +75,29 @@ jobs:
             scripts/ci
             contracts
 
+      - name: Validate broker release preparation
+        if: ${{ inputs.preparation != '' }}
+        shell: bash
+        env:
+          BROKER_ACTOR_ID: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
+          ACTOR_ID: ${{ github.actor_id }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPOSITORY: ${{ inputs.repository }}
+          TAG: ${{ inputs.ref }}
+          OPERATION: ${{ inputs.operation }}
+          IS_TAG: ${{ inputs.is_tag }}
+          PREPARATION: ${{ inputs.preparation }}
+        run: |
+          set -Eeuo pipefail
+          test -n "${BROKER_ACTOR_ID}"
+          test "${ACTOR_ID}" = "${BROKER_ACTOR_ID}"
+          test -n "${DEFAULT_BRANCH}"
+          test "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}"
+          test "${GITHUB_REPOSITORY}" = StreamScapeTV/ci-workflows
+          test "${OPERATION}" = release
+          test "${IS_TAG}" = true
+          python3 central-ci/scripts/ci/prepare_release.py --validate-only --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
+
       - name: Validate request
         id: validate
         shell: bash
@@ -112,6 +140,7 @@ jobs:
     uses: ./.github/workflows/ci-python-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
+      preparation: ${{ inputs.preparation }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
@@ -140,6 +169,7 @@ jobs:
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
+      expected_source_sha: ${{ inputs.preparation != '' && needs.python.outputs.source_sha || '' }}
       stage: release
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:

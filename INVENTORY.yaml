@@ -31,6 +31,7 @@ workflows:
   self_check: .github/workflows/self-check.yml
 actions:
   ci_setup: actions/ci-setup/action.yml
+  prepare_release: actions/prepare-release/action.yml
   ci_cache: actions/ci-cache/action.yml
   ci_release: actions/ci-release/action.yml
   ci_step_log_action: actions/ci-step-log/action.yml
@@ -60,6 +61,7 @@ scripts:
   ci_scrub_log: scripts/ci/ci_scrub_log.py
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
+  prepare_release: scripts/ci/prepare_release.py
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py

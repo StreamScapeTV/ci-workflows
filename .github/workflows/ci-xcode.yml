@@ -15,6 +15,11 @@ run-name: CI xcode ${{ inputs.request_id }}
         description: Request id chosen by the agent runner (appears in run-name and the log prefix)
         type: string
         required: true
+      preparation:
+        description: Broker-authorized release preparation JSON; empty for ordinary CI and legacy releases
+        type: string
+        required: false
+        default: ""
       repository:
         description: StreamScapeTV/<name>
         type: string
@@ -62,6 +67,7 @@ jobs:
     with:
       request_id: ${{ inputs.request_id }}
       ecosystem: xcode
+      preparation: ${{ inputs.preparation }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}

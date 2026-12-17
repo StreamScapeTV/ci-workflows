@@ -228,7 +228,7 @@ class HandOffWiringTests(unittest.TestCase):
             job = entry["jobs"]["dispatch"]
             self.assertEqual(job["uses"], "./.github/workflows/central-ci-dispatch.yml")
             self.assertEqual(job["with"]["ecosystem"], ecosystem)
-            for name in ("request_id", "repository", "ref", "is_tag", "operation", "options"):
+            for name in ("request_id", "repository", "ref", "is_tag", "operation", "options", "preparation"):
                 self.assertEqual(job["with"][name], f"${{{{ inputs.{name} }}}}")
             self.assertEqual(job["secrets"], "inherit")
 
