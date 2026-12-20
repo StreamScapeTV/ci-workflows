@@ -7,9 +7,11 @@ path explicitly (``security ... <path>``, ``codesign --keychain <path>``, ``OTHE
 fastlane match ``keychain_name`` and ``keychain_password``). Repository scripts receive it as ``CI_SIGNING_KEYCHAIN``
 (path) and ``CI_SIGNING_KEYCHAIN_PASSWORD``.
 
-Nothing here, and nothing generated from here, may change the user's default keychain or search list: the login keychain
-of a persistent Mac stays as the owner left it (Bitwarden, docker login and agents keep using it). A repository test
-fails if any script or workflow in this repository sets the user default keychain or search list.
+Nothing here, and nothing generated from here, may change the user's default keychain: the login keychain of a persistent
+Mac stays the default (Bitwarden, docker login and agents keep using it). The one change to the user search list is
+``add_to_search_list``: Xcode's automatic signing looks for identities only in that list (``--keychain`` reaches codesign,
+not Xcode's lookup), so the keychain is appended after the user's own entries for the job and taken out again before it
+is deleted. A repository test fails if any other script or workflow sets the user default keychain or search list.
 """
 from __future__ import annotations
 
@@ -64,6 +66,27 @@ class SigningKeychain:
         """Let codesign and Xcode use the imported keys without a prompt."""
         self._run(["security", "set-key-partition-list", "-S", "apple-tool:,apple:", "-s", "-k",
                    self._password(), str(self.path)])
+
+    def add_to_search_list(self) -> None:
+        """Append this keychain after the user's own search list entries so Xcode finds the imported identities."""
+        current = self._search_list()
+        if str(self.path) not in current:
+            self._run(["security", "list-keychains", "-d", "user", "-s", *current, str(self.path)])
+
+    def remove_from_search_list(self) -> None:
+        """Put the user's search list back without this keychain; the other entries keep their order."""
+        current = self._search_list()
+        rest = [entry for entry in current if entry != str(self.path)]
+        # Never write an empty list: deleting the keychain also drops it from the list.
+        if rest != current and rest:
+            self._run(["security", "list-keychains", "-d", "user", "-s", *rest])
+
+    def _search_list(self) -> list[str]:
+        text = self._run(["security", "list-keychains", "-d", "user"]).decode("utf-8", errors="strict")
+        entries = [line.strip().strip('"') for line in text.splitlines() if line.strip().strip('"')]
+        if any(not entry.startswith("/") for entry in entries):
+            raise RuntimeError("user keychain search list invalid")
+        return entries
 
     def identities(self, *, valid_only: bool = True) -> bytes:
         return self._run(identity_arguments(self.path, valid_only=valid_only))

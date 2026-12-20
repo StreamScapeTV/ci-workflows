@@ -433,6 +433,10 @@ class Preflight:
             try:
                 if self.keychain.is_symlink():
                     raise RuntimeError("managed keychain symlink")
+                try:
+                    self._signing().remove_from_search_list()
+                except RuntimeError:
+                    errors.append("search-list")  # delete-keychain below drops it from the list as well
                 self._signing().delete()
             except RuntimeError:
                 errors.append("keychain")
@@ -532,6 +536,10 @@ def distribution_setup(root: Path) -> int:
         preflight._p12(team, bundle, password, certificate_prefixes=("Apple Distribution:",))
     except PreflightFailure as exc:
         raise RuntimeError(f"Apple Distribution signing setup failed ({exc.stage}={exc.code})") from None
+    try:
+        preflight._signing().add_to_search_list()
+    except RuntimeError:
+        raise RuntimeError("Apple Distribution signing setup failed (SEARCH_LIST=KEYCHAIN_SETUP_FAILED)") from None
     print("APPLE_DISTRIBUTION_SIGNING=PASS")
     _export_environment(preflight._signing().environment())
     # Without it the archive still works: Xcode creates a throwaway certificate, which the job revokes afterwards.
