@@ -562,10 +562,11 @@ and actual noninteractive signature remain mandatory proof. These diagnostics
 do not otherwise relax certificate policy.
 Failure does not authorize a certificate/profile mutation or a further physical-device test. The job and
 its `always()` cleanup purge the transient P12/P8, probe and public certificate
-before attempting keychain restoration and deletion. Search-list and default
-keychain restoration are attempted independently. The separate cleanup stage
-preserves the credential results. After successful payload purge, restoration
-failures retain recovery metadata and any undeleted managed keychain for a retry;
+before attempting keychain deletion. The managed keychain is only ever addressed
+by its path (`docs/apple-signing-keychain.md`): no default keychain or search
+list is read, changed or restored. The separate cleanup stage
+preserves the credential results. After successful payload purge, a deletion
+failure retains any undeleted managed keychain for a retry;
 a filesystem purge failure remains a failed cleanup and must be resolved before
 reuse. Treat **only actual terminal run
 evidence**, not a green source self-check, as credential proof. Resolve a failed

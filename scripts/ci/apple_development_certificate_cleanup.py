@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 
 import apple_credential_preflight as preflight
+import apple_signing_keychain as keychain_step
 import repository_apple_physical_device as signing
 
 API_URL = preflight.API_URL
@@ -57,7 +58,7 @@ def keychains(root: Path) -> list[str] | None:
     """The keychains to read: [] for the runner's own search list, None when nothing may be read."""
     if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
         return []
-    keychain = root / "central-apple-distribution-signing-v1" / "distribution.keychain-db"
+    keychain = keychain_step.static_directory(root) / keychain_step.KEYCHAIN_NAME
     if not keychain.is_file() or keychain.is_symlink():
         return None
     return [str(keychain)]

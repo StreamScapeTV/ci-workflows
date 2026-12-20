@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from contextlib import redirect_stdout
 import io
 import json
@@ -366,53 +367,34 @@ class CredentialPreflightTests(unittest.TestCase):
             self.assertEqual(sum('-v' in call for call in calls), 2)
             pre.cleanup()
 
-    def test_cleanup_always_purges_credentials_and_probes_then_retries_context(self):
-        for failed_operation in ('list-keychains','default-keychain','delete-keychain'):
-            with self.subTest(operation=failed_operation),tempfile.TemporaryDirectory() as td:
-                p=preflight.Preflight(Path(td))
-                p._secure_root()
-                p.state.write_text(json.dumps({'search':['/synthetic/login.keychain-db'],'default':'/synthetic/login.keychain-db'}))
-                p.keychain.write_bytes(b'synthetic-keychain')
-                for name in ('owner.p12','api.p8','pub.pem','leaf.pem','probe.c','probe'):
-                    (p.root/name).write_bytes(b'synthetic-private-payload')
-                nested=p.root/'central-apple-public-leaf-interrupted'
-                nested.mkdir()
-                (nested/'leaf.pem').write_bytes(b'synthetic-public-leaf')
-                calls=[]
-                failure=failed_operation
-                def command(args,**_kwargs):
-                    calls.append(args)
-                    for name in ('owner.p12','api.p8','probe.c','probe'):
-                        self.assertFalse((p.root/name).exists())
-                    if args[1]==failure:
-                        raise RuntimeError('synthetic-private-failure')
-                    if args[1]=='delete-keychain':
-                        p.keychain.unlink()
-                    return b''
-                with patch.object(preflight,'_call',side_effect=command):
-                    with self.assertRaisesRegex(RuntimeError,'private keychain cleanup failed'):
-                        p.cleanup()
-                    self.assertTrue(any(args[1]=='list-keychains' for args in calls))
-                    self.assertTrue(any(args[1]=='default-keychain' for args in calls))
-                    self.assertTrue(p.state.is_file())
-                    expected={p.state.name,p.keychain.name} if failed_operation=='delete-keychain' else {p.state.name}
-                    self.assertEqual({path.name for path in p.root.iterdir()},expected)
-                    failure=None
-                    p.cleanup()
-                self.assertFalse(p.root.exists())
-
-    def test_invalid_cleanup_state_still_removes_credentials_without_claiming_restoration(self):
+    def test_cleanup_always_purges_credentials_and_probes_then_retries_the_keychain_delete(self):
         with tempfile.TemporaryDirectory() as td:
             p=preflight.Preflight(Path(td))
             p._secure_root()
-            p.state.write_text('{invalid-state')
-            (p.root/'owner.p12').write_bytes(b'synthetic-p12')
-            (p.root/'api.p8').write_bytes(b'synthetic-p8')
-            with patch.object(preflight,'_call') as command:
+            p.keychain.write_bytes(b'synthetic-keychain')
+            for name in ('owner.p12','api.p8','pub.pem','leaf.pem','probe.c','probe'):
+                (p.root/name).write_bytes(b'synthetic-private-payload')
+            nested=p.root/'central-apple-public-leaf-interrupted'
+            nested.mkdir()
+            (nested/'leaf.pem').write_bytes(b'synthetic-public-leaf')
+            calls=[]
+            failing=True
+            def command(args,**_kwargs):
+                calls.append(args)
+                for name in ('owner.p12','api.p8','probe.c','probe'):
+                    self.assertFalse((p.root/name).exists())
+                if failing:
+                    raise RuntimeError('synthetic-private-failure')
+                p.keychain.unlink()
+                return b''
+            with patch.object(preflight,'_call',side_effect=command):
                 with self.assertRaisesRegex(RuntimeError,'private keychain cleanup failed'):
                     p.cleanup()
-            command.assert_not_called()
-            self.assertEqual(list(p.root.iterdir()),[p.state])
+                self.assertEqual({path.name for path in p.root.iterdir()},{p.keychain.name})
+                failing=False
+                p.cleanup()
+            self.assertEqual([a[:2] for a in calls],[["security","delete-keychain"]]*2)
+            self.assertFalse(p.root.exists())
 
     def test_cleanup_result_never_overwrites_successful_credential_stages(self):
         with tempfile.TemporaryDirectory() as td:
@@ -524,23 +506,41 @@ class CredentialPreflightTests(unittest.TestCase):
             self.assertNotIn("/tmp/central-ci.lock",output.getvalue())
 
 
-    def test_a_missing_default_keychain_is_refused_before_any_keychain_is_touched(self):
+    def test_the_keychain_is_created_at_its_static_path_without_reading_or_changing_the_user_lists(self):
         calls=[]
-        def private_call(args,**kwargs):
-            calls.append(args)
-            if args[:2]==["security","list-keychains"] and len(args)==4:
-                return b'"/Users/runner/Library/Keychains/login.keychain-db"\n'
-            if args[:2]==["security","default-keychain"] and len(args)==4:
-                raise RuntimeError("private command unsuccessful")
-            return b""
         with tempfile.TemporaryDirectory() as td:
             p=preflight.Preflight(Path(td))
             p._secure_root()
-            with patch.object(preflight,"_call",side_effect=private_call):
-                with self.assertRaises(RuntimeError):
-                    p._create_keychain("pw")
-            self.assertFalse(any(a[:2]==["security","create-keychain"] for a in calls))
-            self.assertFalse(p.state.exists())
+            with patch.object(preflight,"_call",side_effect=lambda args,**kw:calls.append(args) or b""):
+                p._create_keychain("pw")
+            self.assertEqual([a[1] for a in calls],["create-keychain","unlock-keychain","set-keychain-settings"])
+            self.assertTrue(all(a[-1]==str(p.keychain) for a in calls))
+            self.assertEqual(p.keychain.name,"signing.keychain-db")
+
+    def test_distribution_setup_exports_the_keychain_to_later_steps(self):
+        with tempfile.TemporaryDirectory() as td:
+            env_file=Path(td)/"github-env"
+            temp=Path(td)/"temp"
+            temp.mkdir()
+            seen=[]
+            def private_call(args,**kwargs):
+                seen.append(args)
+                if args[1]=="find-identity":
+                    return f'1) {SIGNING_CERT_FINGERPRINT} "Apple Distribution: Synthetic (ABCDE12345)"\n'.encode()
+                if args[1]=="find-certificate":
+                    return SIGNING_CERT_PEM
+                return b""
+            env={"CI_APPLE_TEAM_ID":"ABCDE12345","CI_APPLE_DISTRIBUTION_P12_BASE64":base64.b64encode(b"\x30"+b"p"*63).decode(),
+                 "CI_APPLE_DISTRIBUTION_P12_PASSWORD":"fake","GITHUB_ENV":str(env_file)}
+            with patch.dict(preflight.os.environ,env,clear=True),patch.object(preflight,"_call",side_effect=private_call),\
+                    patch.object(preflight.signing,"_imported_certificate_metadata",return_value=("ABCDE12345","01")),\
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(preflight.distribution_setup(temp),0)
+            exported=dict(line.split("=",1) for line in env_file.read_text().splitlines())
+            self.assertEqual(exported["CI_SIGNING_KEYCHAIN"],str(temp/"central-apple-signing-v1"/"signing.keychain-db"))
+            self.assertTrue(exported["CI_SIGNING_KEYCHAIN_PASSWORD"])
+            signs=[a for a in seen if a[0]=="codesign" and "--force" in a]
+            self.assertEqual(signs[0][signs[0].index("--keychain")+1],exported["CI_SIGNING_KEYCHAIN"])
 
     def test_main_names_failed_check_for_non_runtime_errors(self):
         out=io.StringIO()
