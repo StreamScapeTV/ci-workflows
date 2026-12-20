@@ -22,6 +22,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import apple_signing_keychain as keychain_step
 import repository_apple_physical_device as signing
 
 ROOT_NAME = "central-apple-credential-preflight-v1"
@@ -212,8 +213,8 @@ class Preflight:
         if temp.is_symlink() or not temp.is_dir() or not temp.is_absolute():
             raise RuntimeError("invalid runner temp")
         self.root = temp / ROOT_NAME
-        self.state = self.root / "keychain-state.json"
-        self.keychain = self.root / "preflight.keychain-db"
+        self.keychain = self.root / keychain_step.KEYCHAIN_NAME
+        self.keychain_password: str | None = None
         self.status = dict.fromkeys(STAGES, "NOT_APPLICABLE")
         self.serial: str | None = None
 
@@ -228,17 +229,14 @@ class Preflight:
         self.root.mkdir(mode=0o700)
         self.root.chmod(0o700)
 
+    def _signing(self) -> "keychain_step.SigningKeychain":
+        step = keychain_step.SigningKeychain(self.keychain, _call)
+        step.password = self.keychain_password
+        return step
+
     def _create_keychain(self, password: str) -> None:
-        search = signing._keychains(_call(["security","list-keychains","-d","user"]), "keychains")
-        defaults = signing._keychains(_call(["security","default-keychain","-d","user"]), "keychain")
-        if len(defaults) != 1:
-            raise RuntimeError("keychain context invalid")
-        # Persist safe private cleanup state BEFORE touching the user keychain.
-        state = json.dumps({"search":search,"default":defaults[0]},separators=(",", ":")).encode()
-        _write_secret(self.state, state, limit=16 * 1024)
-        _call(["security","create-keychain","-p",password,str(self.keychain)])
-        _call(["security","unlock-keychain","-p",password,str(self.keychain)])
-        _call(["security","set-keychain-settings","-lut","21600",str(self.keychain)])
+        # The keychain is only ever addressed by its path: no list or default of the user is read or changed.
+        self.keychain_password = self._signing().create(password)
 
     def _p12(self, team: str, bundle: bytes, password: str, *, certificate_prefixes: tuple[str, ...] = ("Apple Development:", "iOS Development:")) -> None:
         if signing.TEAM_RE.fullmatch(team) is None:
@@ -259,19 +257,16 @@ class Preflight:
         except (RuntimeError, signing.DeviceError):
             raise PreflightFailure("P12_IMPORT", "KEYCHAIN_SETUP_FAILED") from None
         try:
-            _call(["security","import",str(self.root/"owner.p12"),"-k",str(self.keychain),"-P",password,
-                   "-T","/usr/bin/codesign","-T","/usr/bin/security"])
+            self._signing().import_p12(self.root/"owner.p12", password)
         except RuntimeError:
             raise PreflightFailure("P12_IMPORT", "IMPORT_FAILED") from None
         try:
-            _call(["security","set-key-partition-list","-S","apple-tool:,apple:","-s","-k",keychain_password,str(self.keychain)])
-            _call(["security","list-keychains","-d","user","-s",str(self.keychain)])
-            _call(["security","default-keychain","-d","user","-s",str(self.keychain)])
+            self._signing().allow_apple_tools()
         except RuntimeError:
             raise PreflightFailure("P12_IMPORT", "KEYCHAIN_SETUP_FAILED") from None
         self._stage("P12_IMPORT","PASS")
         try:
-            found = signing._identity_records(_call(["security","find-identity","-p","codesigning",str(self.keychain)]),valid_only=False)
+            found = signing._identity_records(self._signing().identities(valid_only=False),valid_only=False)
         except (RuntimeError, signing.DeviceError):
             raise PreflightFailure("PRIVATE_KEY_PRESENT","CERT_INVALID") from None
         if len(found)!=1:
@@ -290,7 +285,7 @@ class Preflight:
         self.serial = serial
         self._stage("CERT_TEAM_MATCH","PASS")
         try:
-            valid = signing._identity_records(_call(["security","find-identity","-v","-p","codesigning",str(self.keychain)]))
+            valid = signing._identity_records(self._signing().identities())
         except (RuntimeError, signing.DeviceError):
             raise PreflightFailure("CERT_TRUST_VALID","CERT_INVALID") from None
         if len(valid)!=1 or valid[0] != found[0]:
@@ -304,9 +299,7 @@ class Preflight:
                 if diagnostic == "VALID_LEAF_G3_ISSUER_NOT_IN_KEYCHAIN":
                     try:
                         signing.import_pinned_wwdr_g3(self.keychain, command=_call)
-                        valid = signing._identity_records(_call([
-                            "security","find-identity","-v","-p","codesigning",str(self.keychain),
-                        ]))
+                        valid = signing._identity_records(self._signing().identities())
                     except (RuntimeError, signing.DeviceError):
                         raise PreflightFailure("CERT_TRUST_VALID","CERT_INVALID") from None
                     if len(valid)==1 and valid[0] == found[0]:
@@ -321,7 +314,7 @@ class Preflight:
         except RuntimeError:
             raise PreflightFailure("CODESIGN","COMPILE_FAILED") from None
         try:
-            _call(["codesign","--force","--sign",valid[0][0],"--timestamp=none",str(binary)])
+            _call(["codesign","--force","--sign",valid[0][0],*self._signing().codesign_flags(),"--timestamp=none",str(binary)])
         except RuntimeError as exc:
             raise PreflightFailure("CODESIGN",getattr(exc,"cause","SIGN_FAILED")) from None
         self._stage("CODESIGN","PASS")
@@ -339,11 +332,9 @@ class Preflight:
         path = self.root / "development.p12"
         try:
             _write_secret(path, bundle, limit=signing.MAX_P12_BYTES)
-            _call(["security","import",str(path),"-k",str(self.keychain),"-P",password,
-                   "-T","/usr/bin/codesign","-T","/usr/bin/security"])
-            _call(["security","set-key-partition-list","-S","apple-tool:,apple:","-s","-k",self.keychain_password,
-                   str(self.keychain)])
-            found = signing._identity_records(_call(["security","find-identity","-v","-p","codesigning",str(self.keychain)]))
+            self._signing().import_p12(path, password)
+            self._signing().allow_apple_tools()
+            found = signing._identity_records(self._signing().identities())
         except (RuntimeError, OSError, signing.DeviceError):
             return False
         finally:
@@ -427,9 +418,9 @@ class Preflight:
             raise RuntimeError("private cleanup target invalid")
         errors=[]
         # Remove credential/probe payloads before potentially failing keychain
-        # commands. Only recovery state and the managed keychain can remain.
+        # commands. Only the managed keychain can remain.
         for path in self.root.iterdir():
-            if path in (self.state, self.keychain):
+            if path == self.keychain:
                 continue
             try:
                 if path.is_symlink() or not path.is_dir():
@@ -438,41 +429,15 @@ class Preflight:
                     shutil.rmtree(path)
             except OSError:
                 errors.append("private-file")
-        if self.state.exists() or self.state.is_symlink():
-            try:
-                if (self.state.is_symlink() or not self.state.is_file()
-                        or self.state.stat().st_size > 16 * 1024):
-                    raise ValueError
-                state=json.loads(self.state.read_text(encoding="utf-8"))
-                search=state["search"]
-                default=state["default"]
-                if (set(state)!={"search","default"} or not isinstance(search,list)
-                    or any(not isinstance(v,str) or not v.startswith("/") or any(c in v for c in "\x00\r\n") for v in search)
-                    or not isinstance(default,str) or not default.startswith("/") or any(c in default for c in "\x00\r\n")):
-                    raise ValueError
-            except (OSError,ValueError,RuntimeError,KeyError,TypeError):
-                errors.append("context")
-            else:
-                for command in (
-                    *([["security","list-keychains","-d","user","-s",*search]] if search else []),
-                    ["security","default-keychain","-d","user","-s",default],
-                ):
-                    try:
-                        _call(command)
-                    except RuntimeError:
-                        errors.append("context")
-        elif self.keychain.exists() or self.keychain.is_symlink():
-            errors.append("context")
         if self.keychain.exists() or self.keychain.is_symlink():
             try:
                 if self.keychain.is_symlink():
                     raise RuntimeError("managed keychain symlink")
-                _call(["security","delete-keychain",str(self.keychain)])
+                self._signing().delete()
             except RuntimeError:
                 errors.append("keychain")
         if errors or self.keychain.exists() or self.keychain.is_symlink():
             raise RuntimeError("private keychain cleanup failed")
-        self.state.unlink(missing_ok=True)
         self.root.rmdir()
         if self.root.exists() or self.root.is_symlink():
             raise RuntimeError("private cleanup residue")
@@ -541,12 +506,25 @@ def _development_credentials() -> tuple[bytes, str] | None:
         return b"", password
 
 
+def _export_environment(values: dict[str, str]) -> None:
+    """Hand CI_SIGNING_KEYCHAIN (path) and its per-run password to the later steps of this job."""
+    target = os.environ.get("GITHUB_ENV", "")
+    if not target:
+        return
+    with open(target, "a", encoding="utf-8") as handle:
+        for name, value in values.items():
+            if any(c in value for c in "\r\n"):
+                raise RuntimeError("signing keychain value invalid")
+            if name == keychain_step.ENV_PASSWORD:
+                print(f"::add-mask::{value}")
+            handle.write(f"{name}={value}\n")
+
+
 def distribution_setup(root: Path) -> int:
     """Prepare one ephemeral Apple Distribution identity for TestFlight only."""
     preflight = Preflight(root)
-    preflight.root = root / "central-apple-distribution-signing-v1"
-    preflight.state = preflight.root / "keychain-state.json"
-    preflight.keychain = preflight.root / "distribution.keychain-db"
+    preflight.root = keychain_step.static_directory(root)
+    preflight.keychain = preflight.root / keychain_step.KEYCHAIN_NAME
     preflight._secure_root()
     team, bundle, password = _distribution_credentials()
     development = _development_credentials()
@@ -555,6 +533,7 @@ def distribution_setup(root: Path) -> int:
     except PreflightFailure as exc:
         raise RuntimeError(f"Apple Distribution signing setup failed ({exc.stage}={exc.code})") from None
     print("APPLE_DISTRIBUTION_SIGNING=PASS")
+    _export_environment(preflight._signing().environment())
     # Without it the archive still works: Xcode creates a throwaway certificate, which the job revokes afterwards.
     if development is None:
         print("APPLE_DEVELOPMENT_SIGNING=NOT_CONFIGURED")
@@ -565,9 +544,8 @@ def distribution_setup(root: Path) -> int:
 
 def distribution_cleanup(root: Path) -> int:
     preflight = Preflight(root)
-    preflight.root = root / "central-apple-distribution-signing-v1"
-    preflight.state = preflight.root / "keychain-state.json"
-    preflight.keychain = preflight.root / "distribution.keychain-db"
+    preflight.root = keychain_step.static_directory(root)
+    preflight.keychain = preflight.root / keychain_step.KEYCHAIN_NAME
     preflight.cleanup()
     print("APPLE_DISTRIBUTION_SIGNING_CLEANUP=PASS")
     return 0

@@ -57,6 +57,7 @@ scripts:
   ci_report_end: scripts/ci/ci_report_end.py
   ci_execution_class: scripts/ci/ci_execution_class.py
   macos_keychain_guard: scripts/ci/macos_keychain_guard.py
+  apple_signing_keychain: scripts/ci/apple_signing_keychain.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
   ci_step_log: scripts/ci/ci_step_log.py

@@ -1,0 +1,34 @@
+# Apple signing keychain (one reusable step)
+
+`scripts/ci/apple_signing_keychain.py` is the only code in ci-workflows that creates, unlocks, fills and deletes the
+temporary signing keychain. `apple_credential_preflight.py` (preflight and TestFlight `distribution-setup`/`-cleanup`),
+`repository_apple_physical_device.py` (device tests) and `apple_development_certificate_cleanup.py` all use it.
+
+## Rules
+
+- The keychain is at a static path under `RUNNER_TEMP`: `central-apple-signing-v1/signing.keychain-db`.
+- Every command that needs a keychain gets that path explicitly (`security ... <path>`, `codesign --keychain <path>`,
+  `OTHER_CODE_SIGN_FLAGS=--keychain <path>`, fastlane match `keychain_name` and `keychain_password`).
+- Nothing runs `security default-keychain -s` or `security list-keychains -s` (user domain or any other). The owner's login
+  keychain (Bitwarden, docker login, agents) is never replaced for the job. `tests/test_apple_signing_keychain.py` fails if
+  a script or workflow here does. `macos_keychain_guard.py` stays as the safety net for what a repository script does on
+  its own; it is the only file allowed to write the lists, and only to put them back.
+
+## For repository scripts (`.ci/release.sh` and the like)
+
+The signing step exports two variables to the later steps of the job (and to the device-test entrypoint):
+
+- `CI_SIGNING_KEYCHAIN`: absolute path of the unlocked keychain holding the imported identity.
+- `CI_SIGNING_KEYCHAIN_PASSWORD`: per-run random password for it (masked in logs).
+
+Use them like this, and never change the user's default keychain or search list:
+
+- `codesign --keychain "$CI_SIGNING_KEYCHAIN" ...`
+- `xcodebuild archive|build ... "OTHER_CODE_SIGN_FLAGS=--keychain $CI_SIGNING_KEYCHAIN"`
+- `security unlock-keychain -p "$CI_SIGNING_KEYCHAIN_PASSWORD" "$CI_SIGNING_KEYCHAIN"` and
+  `security import <file> -k "$CI_SIGNING_KEYCHAIN" ...` if the script needs them (never without the path).
+- fastlane match: `keychain_name: ENV["CI_SIGNING_KEYCHAIN"]`, `keychain_password: ENV["CI_SIGNING_KEYCHAIN_PASSWORD"]`,
+  with `readonly` and no `create_keychain`.
+
+Known limit: with automatic signing and `-allowProvisioningUpdates`, Xcode may still save a new key in the login keychain;
+the throwaway-certificate cleanup reads only the signing keychain and cannot revoke such a certificate.

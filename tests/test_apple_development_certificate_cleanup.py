@@ -96,7 +96,7 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
         root = self._root()
         with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "self-hosted"}):
             self.assertIsNone(cleanup.keychains(root), "without the temporary keychain nothing is read")
-            keychain = root / "central-apple-distribution-signing-v1" / "distribution.keychain-db"
+            keychain = root / "central-apple-signing-v1" / "signing.keychain-db"
             keychain.parent.mkdir()
             keychain.write_text("")
             self.assertEqual(cleanup.keychains(root), [str(keychain)])
