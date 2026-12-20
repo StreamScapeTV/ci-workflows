@@ -431,6 +431,18 @@ jobs:
             printf 'CI_APPLE_TESTFLIGHT_TEMP_DIR=%s\n' "${release_root}"
           } >> "${GITHUB_ENV}"
 
+      # Notes first: a release without notes stops here, before any build or upload (docs/ci-conventions/changelog.md).
+      - name: Validate TestFlight What to Test notes
+        id: testflight_notes_validate
+        if: ${{ inputs.test_profile == 'testflight' }}
+        shell: bash
+        env:
+          CI_REQUEST_OPTIONS: ${{ inputs.request_options }}
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Validate TestFlight What to Test notes"
+          set -Eeuo pipefail
+          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/testflight_whats_to_test.py" validate
+
       - name: Preflight tag-driven Apple post-publication bump
         id: mobile_bump_contract
         if: ${{ inputs.preparation == '' && inputs.test_profile == 'testflight' && inputs.source_is_tag }}
@@ -657,6 +669,23 @@ jobs:
               exit 0
               ;;
           esac
+
+      # After the upload (and its processing in App Store Connect), before the AuthKey is removed. A failure here does not
+      # stop the build-number bump; the "Report TestFlight What to Test failure" step turns the run red afterwards.
+      - name: Set TestFlight What to Test
+        id: testflight_notes
+        if: ${{ inputs.test_profile == 'testflight' && steps.commands.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 60
+        shell: bash
+        env:
+          CI_REQUEST_OPTIONS: ${{ inputs.request_options }}
+          CI_APPLE_TESTFLIGHT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          CI_APPLE_TESTFLIGHT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Set TestFlight What to Test"
+          set -Eeuo pipefail
+          python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/testflight_whats_to_test.py" apply
 
       - name: Revoke this run's throwaway Apple development certificates
         if: ${{ always() && inputs.test_profile == 'testflight' }}
@@ -982,6 +1011,14 @@ jobs:
         run: |
           source "${CI_STEP_LOG_SH}" apple "Report post-publication TestFlight bump failure"
           echo "TestFlight publication succeeded, but the development build-number advance is incomplete. Rerun the same tag after correcting the bump failure; the product release wrapper must reconcile the already-accepted version/build without re-uploading it." >&2
+          exit 1
+
+      - name: Report TestFlight What to Test failure
+        if: ${{ always() && inputs.test_profile == 'testflight' && steps.testflight_notes.outcome == 'failure' }}
+        shell: bash
+        run: |
+          source "${CI_STEP_LOG_SH}" apple "Report TestFlight What to Test failure"
+          echo "The build was uploaded, but its What to Test notes were not set in App Store Connect. Fix the cause shown in the step above and set the notes again; do not upload the build again." >&2
           exit 1
 
       - name: Save native Apple binary artifacts

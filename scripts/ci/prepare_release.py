@@ -18,7 +18,11 @@ import re
 import subprocess
 import tempfile
 import traceback
+import sys
 import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import changelog_notes  # noqa: E402  (the shared changelog promotion, docs/ci-conventions/changelog.md)
 
 
 class PreparationError(Exception):
@@ -143,6 +147,16 @@ def version_patch(source: Path, reservation: Reservation) -> bytes:
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
     require(done.returncode == 0, ".ci/set-version.sh failed")
     require(git.run("rev-parse", "HEAD").decode().strip() == reservation.source, "version script moved HEAD")
+    changelog = source / "CHANGELOG.md"
+    if changelog.exists() or changelog.is_symlink():
+        # A project that keeps a CHANGELOG.md gets its Unreleased entries moved under this release; no entries, no release.
+        require(changelog.is_file() and not changelog.is_symlink(), "CHANGELOG.md must be a regular file")
+        try:
+            changelog_notes.promote(changelog, reservation.version, str(reservation.build) if reservation.build else "")
+        except changelog_notes.ChangelogError as error:
+            # Fixed text: nothing read from the target repository is printed. `changelog_notes.py check` shows the cause locally.
+            raise PreparationError("CHANGELOG.md has no valid Unreleased entries for this release "
+                                   "(a release with nothing a user would notice does not ship)") from None
     return staged_patch(git)
 
 

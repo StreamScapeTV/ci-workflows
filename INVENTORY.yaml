@@ -62,6 +62,8 @@ scripts:
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   prepare_release: scripts/ci/prepare_release.py
+  changelog_notes: scripts/ci/changelog_notes.py
+  testflight_whats_to_test: scripts/ci/testflight_whats_to_test.py
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py

@@ -36,6 +36,8 @@ option) and `build_identity` = the tag. That job alone gets the App Store Connec
 `CI_APPLE_TEAM_ID`, `CI_APP_STORE_CONNECT_KEY_ID`, `CI_APP_STORE_CONNECT_ISSUER_ID` and
 `CI_APP_STORE_CONNECT_API_KEY_P8_BASE64`. See `per-purpose-ci-workflows.md`, section Native release.
 
+The TestFlight lane (`apple.yml`) also needs the project's `CHANGELOG.md`: the release fails before the build without notes for the release and sets TestFlight "What to Test" after the upload. See [`changelog.md`](changelog.md).
+
 Test fixtures: the `test` stage (only) gets the shared integration fixtures as a JSON file named by
 `CI_TEST_FIXTURE_FILE`.
 

@@ -366,6 +366,30 @@ class ReleasePreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(release.PreparationError, "tag does not match"):
             release.Reservation.parse(record, "Owner/repo", "1.0.1")
 
+    def push_changelog(self, text):
+        (self.work / "CHANGELOG.md").write_text(text)
+        self.source = self.commit("changelog")
+        git(self.work, "push", "origin", "main")
+
+    def test_a_changelog_has_its_unreleased_entries_promoted_in_the_release_commit(self):
+        self.push_changelog("# Changelog\n\n## Unreleased\n\n### Added\n\n- Opens clusters\n")
+        reservation = self.reservation(version="1.0.1")
+        result = self.prepare(reservation)
+        changed = git(self.remote, "diff", "--name-only", self.source, result)
+        self.assertEqual(changed, "CHANGELOG.md\nVERSION")
+        text = git(self.remote, "show", f"{result}:CHANGELOG.md")
+        self.assertIn("## Unreleased\n\n## 1.0.1\n\n### Added\n\n- Opens clusters", text)
+
+    def test_a_changelog_without_entries_stops_the_release_before_any_push(self):
+        self.push_changelog("# Changelog\n\n## Unreleased\n")
+        with self.assertRaisesRegex(release.PreparationError, "CHANGELOG.md has no valid Unreleased entries"):
+            self.prepare(self.reservation(version="1.0.1"))
+        self.assert_nothing_pushed()
+
+    def test_a_project_without_a_changelog_is_not_affected(self):
+        result = self.prepare(self.reservation())
+        self.assertNotIn("CHANGELOG.md", git(self.remote, "ls-tree", "--name-only", result))
+
 
 if __name__ == "__main__":
     unittest.main()
