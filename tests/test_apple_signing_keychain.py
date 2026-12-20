@@ -10,12 +10,15 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import apple_signing_keychain as step  # noqa: E402
 
-# Only the runner-level safety net may write the user's lists (it puts them back as it found them).
+# Only the runner-level safety net may write the user's lists (it puts them back as it found them), and the signing step
+# may append its own keychain to the search list for the job (Xcode's automatic signing looks nowhere else).
 SAFETY_NET = "scripts/ci/macos_keychain_guard.py"
+SIGNING_STEP = "scripts/ci/apple_signing_keychain.py"
 _GAP = r"(?:\\\n|[^\n])*?"  # anything up to the end of the command, across `\\` line continuations
 SETS_USER_LIST = re.compile(
     r"(default-keychain|list-keychains)" + _GAP + r"(['\"\s])-s\b|(['\"])-s\3" + _GAP + r"(default-keychain|list-keychains)"
     r"|\bsetup_ci\b")  # fastlane setup_ci makes its own default keychain
+SETS_DEFAULT = re.compile(r"default-keychain" + _GAP + r"(['\"\s])-s\b|(['\"])-s\2" + _GAP + r"default-keychain")
 
 
 class SigningKeychainTests(unittest.TestCase):
@@ -56,6 +59,44 @@ class SigningKeychainTests(unittest.TestCase):
             keychain.environment()
 
 
+class SearchListTests(unittest.TestCase):
+    LOGIN = "/Users/runner/Library/Keychains/login.keychain-db"
+    SYSTEM = "/Library/Keychains/System.keychain"
+
+    def make(self, listed: list[str]):
+        state = {"list": list(listed)}
+        calls: list[list[str]] = []
+
+        def run(argv: list[str]) -> bytes:
+            calls.append(argv)
+            if argv[1] == "list-keychains" and "-s" in argv:
+                state["list"] = argv[argv.index("-s") + 1:]
+            elif argv[1] == "list-keychains":
+                return "".join(f'    "{entry}"\n' for entry in state["list"]).encode()
+            return b""
+
+        keychain = step.SigningKeychain(Path("/run/temp/central-apple-signing-v1/signing.keychain-db"), run)
+        return keychain, state, calls
+
+    def test_the_keychain_joins_after_the_users_entries_and_leaves_them_as_they_were(self) -> None:
+        keychain, state, calls = self.make([self.LOGIN, self.SYSTEM])
+        keychain.add_to_search_list()
+        keychain.add_to_search_list()
+        self.assertEqual(state["list"], [self.LOGIN, self.SYSTEM, str(keychain.path)])
+        keychain.remove_from_search_list()
+        self.assertEqual(state["list"], [self.LOGIN, self.SYSTEM])
+        self.assertTrue(all(call[1] == "list-keychains" and call[2:4] == ["-d", "user"] for call in calls))
+
+    def test_removal_never_writes_an_empty_list_and_a_relative_entry_is_refused(self) -> None:
+        keychain, state, calls = self.make([])
+        state["list"] = ["/run/temp/central-apple-signing-v1/signing.keychain-db"]
+        keychain.remove_from_search_list()
+        self.assertEqual([c for c in calls if "-s" in c], [])
+        keychain, _, _ = self.make(["relative.keychain"])
+        with self.assertRaises(RuntimeError):
+            keychain.add_to_search_list()
+
+
 class NoUserKeychainListChangeTests(unittest.TestCase):
     def test_no_script_or_workflow_sets_the_default_or_search_list(self) -> None:
         offenders = []
@@ -65,7 +106,7 @@ class NoUserKeychainListChangeTests(unittest.TestCase):
                 if not path.is_file() or relative == SAFETY_NET or path.suffix in (".png", ".pyc", ".zip"):
                     continue
                 text = path.read_text(encoding="utf-8", errors="ignore")
-                for match in SETS_USER_LIST.finditer(text):
+                for match in (SETS_DEFAULT if relative == SIGNING_STEP else SETS_USER_LIST).finditer(text):
                     offenders.append(f"{relative}:{text.count(chr(10), 0, match.start()) + 1}")
         self.assertEqual(offenders, [])
 

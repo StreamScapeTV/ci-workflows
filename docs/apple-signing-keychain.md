@@ -9,10 +9,14 @@ temporary signing keychain. `apple_credential_preflight.py` (preflight and TestF
 - The keychain is at a static path under `RUNNER_TEMP`: `central-apple-signing-v1/signing.keychain-db`.
 - Every command that needs a keychain gets that path explicitly (`security ... <path>`, `codesign --keychain <path>`,
   `OTHER_CODE_SIGN_FLAGS=--keychain <path>`, fastlane match `keychain_name` and `keychain_password`).
-- Nothing runs `security default-keychain -s` or `security list-keychains -s` (user domain or any other). The owner's login
-  keychain (Bitwarden, docker login, agents) is never replaced for the job. `tests/test_apple_signing_keychain.py` fails if
-  a script or workflow here does. `macos_keychain_guard.py` stays as the safety net for what a repository script does on
-  its own; it is the only file allowed to write the lists, and only to put them back.
+- Nothing runs `security default-keychain -s` (user domain or any other): the owner's login keychain (Bitwarden, docker
+  login, agents) stays the default. The one change to the user search list: `add_to_search_list` appends the signing
+  keychain after the user's own entries during TestFlight `distribution-setup`, and `distribution-cleanup` takes it out
+  again before deleting it. Xcode's automatic signing looks for identities only in that list; `--keychain` in
+  `OTHER_CODE_SIGN_FLAGS` reaches codesign but not Xcode's identity lookup (proved on Xcode 27.2, 20 Dec 2026: the archive
+  of directus-front 1.0.0_135 failed with "No signing certificate" while the identities were in the signing keychain).
+  `tests/test_apple_signing_keychain.py` fails if any other script or workflow writes the default or the search list.
+  `macos_keychain_guard.py` stays as the safety net for what a repository script does on its own.
 
 ## For repository scripts (`.ci/release.sh` and the like)
 
@@ -21,7 +25,7 @@ The signing step exports two variables to the later steps of the job (and to the
 - `CI_SIGNING_KEYCHAIN`: absolute path of the unlocked keychain holding the imported identity.
 - `CI_SIGNING_KEYCHAIN_PASSWORD`: per-run random password for it (masked in logs).
 
-Use them like this, and never change the user's default keychain or search list:
+Use them like this, and never change the user's default keychain or search list yourself:
 
 - `codesign --keychain "$CI_SIGNING_KEYCHAIN" ...`
 - `xcodebuild archive|build ... "OTHER_CODE_SIGN_FLAGS=--keychain $CI_SIGNING_KEYCHAIN"`

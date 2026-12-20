@@ -63,7 +63,7 @@ steps into the runner user's home; nothing is read from the owner's home.
 
 Automatic signing (`-allowProvisioningUpdates`) makes Xcode create an "Apple Development: Created via API" certificate
 whose private key is soon lost: a github-hosted runner is thrown away, and on the owner's Mac the key lands in the run's
-temporary signing keychain (see `docs/apple-signing-keychain.md`; it is not added to the owner's search list), which is deleted afterwards. The next archive then
+temporary signing keychain (see `docs/apple-signing-keychain.md`; it is appended to the owner's search list for the job only), which is deleted afterwards. The next archive then
 fails ("your account already has an Apple Development signing certificate for this machine, but its private key is not
 installed", or the account's certificate limit). The `apple.yml` step "Revoke this run's throwaway Apple development
 certificates" runs `scripts/ci/apple_development_certificate_cleanup.py` after the product lane and before the App Store
@@ -84,4 +84,4 @@ on either way. That certificate must not be a "Created via API" one, which the c
 whose resolved label (`CI_APPLE_RUNNER_LABEL`, set by `apple.yml` from `resolve_host`) is `macos-latest-xl`, the owner's
 Mac (ci-workflows #1274). Any other repository, OS, runner environment or label is refused. A refusal prints
 `PREFLIGHT_FAILED_CHECK=<check>` (`repository`, `runner_os`, `runner_environment`, `runner_label`), never a credential
-value. The runner user (the owner) has a default (login) keychain; the signing step never reads or changes it or the search list; the temporary keychain is addressed only by its path.
+value. The runner user (the owner) has a default (login) keychain; the signing step never changes it; it only appends the temporary keychain to the search list for the job and takes it out again.

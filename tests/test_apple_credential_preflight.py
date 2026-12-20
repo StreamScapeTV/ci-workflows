@@ -385,7 +385,8 @@ class CredentialPreflightTests(unittest.TestCase):
                     self.assertFalse((p.root/name).exists())
                 if failing:
                     raise RuntimeError('synthetic-private-failure')
-                p.keychain.unlink()
+                if args[1]=='delete-keychain':
+                    p.keychain.unlink()
                 return b''
             with patch.object(preflight,'_call',side_effect=command):
                 with self.assertRaisesRegex(RuntimeError,'private keychain cleanup failed'):
@@ -393,7 +394,7 @@ class CredentialPreflightTests(unittest.TestCase):
                 self.assertEqual({path.name for path in p.root.iterdir()},{p.keychain.name})
                 failing=False
                 p.cleanup()
-            self.assertEqual([a[:2] for a in calls],[["security","delete-keychain"]]*2)
+            self.assertEqual([a[:2] for a in calls],[["security","list-keychains"],["security","delete-keychain"]]*2)
             self.assertFalse(p.root.exists())
 
     def test_cleanup_result_never_overwrites_successful_credential_stages(self):
