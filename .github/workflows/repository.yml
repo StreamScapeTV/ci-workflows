@@ -2757,6 +2757,7 @@ jobs:
             "${RUNNER_TEMP}/central-apple-physical-device-context.json" \
             "${RUNNER_TEMP}/central-apple-physical-device-secrets.txt" \
             "${RUNNER_TEMP}/central-apple-physical-device-inventory.json" \
+            "${RUNNER_TEMP}/central-apple-signing-v1" \
             "${RUNNER_TEMP}/central-apple-signing-v1/signing.keychain-db" \
             "${RUNNER_TEMP}/central-apple-development-identity.p12"; do
             if test -e "${private_device_path}" || test -L "${private_device_path}"; then

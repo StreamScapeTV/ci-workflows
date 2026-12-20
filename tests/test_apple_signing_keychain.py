@@ -12,7 +12,10 @@ import apple_signing_keychain as step  # noqa: E402
 
 # Only the runner-level safety net may write the user's lists (it puts them back as it found them).
 SAFETY_NET = "scripts/ci/macos_keychain_guard.py"
-SETS_USER_LIST = re.compile(r"(default-keychain|list-keychains)[^\n]*(['\"\s])-s\b|(['\"])-s\3[^\n]*(default-keychain|list-keychains)")
+_GAP = r"(?:\\\n|[^\n])*?"  # anything up to the end of the command, across `\\` line continuations
+SETS_USER_LIST = re.compile(
+    r"(default-keychain|list-keychains)" + _GAP + r"(['\"\s])-s\b|(['\"])-s\3" + _GAP + r"(default-keychain|list-keychains)"
+    r"|\bsetup_ci\b")  # fastlane setup_ci makes its own default keychain
 
 
 class SigningKeychainTests(unittest.TestCase):
@@ -61,9 +64,9 @@ class NoUserKeychainListChangeTests(unittest.TestCase):
                 relative = path.relative_to(ROOT).as_posix()
                 if not path.is_file() or relative == SAFETY_NET or path.suffix in (".png", ".pyc", ".zip"):
                     continue
-                for number, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-                    if SETS_USER_LIST.search(line):
-                        offenders.append(f"{relative}:{number}")
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for match in SETS_USER_LIST.finditer(text):
+                    offenders.append(f"{relative}:{text.count(chr(10), 0, match.start()) + 1}")
         self.assertEqual(offenders, [])
 
     def test_the_detector_finds_the_forms_it_must_refuse(self) -> None:
@@ -71,6 +74,19 @@ class NoUserKeychainListChangeTests(unittest.TestCase):
                      '_call(["security","default-keychain","-d","user","-s",x])', "security list-keychains -s $K"):
             self.assertTrue(SETS_USER_LIST.search(line), line)
         self.assertFalse(SETS_USER_LIST.search('security default-keychain -d user'))
+
+    def test_the_detector_finds_multi_line_shell_and_fastlane_setup_ci(self) -> None:
+        for text in ('security default-keychain -d user \\\n  -s "$K"', 'security list-keychains \\\n  -d user \\\n  -s "$K"',
+                     'security \'-s\' \\\n  default-keychain "$K"', "lane :x do\n  setup_ci\nend", "setup_ci(force: true)"):
+            self.assertTrue(SETS_USER_LIST.search(text), text)
+        self.assertFalse(SETS_USER_LIST.search('security default-keychain \\\n  -d user\nsecurity find-identity -s'))
+        self.assertFalse(SETS_USER_LIST.search("setup_ci_helper"))
+
+    def test_the_repository_workflow_residue_check_covers_the_signing_directory(self) -> None:
+        text = (ROOT / ".github/workflows/repository.yml").read_text(encoding="utf-8")
+        loop = text[text.index("for private_device_path in"):text.index("repository CI physical-device private residue cleanup failed")]
+        self.assertIn('"${RUNNER_TEMP}/central-apple-signing-v1" \\\n', loop)
+        self.assertIn('"${RUNNER_TEMP}/central-apple-signing-v1/signing.keychain-db"', loop)
 
 
 if __name__ == "__main__":

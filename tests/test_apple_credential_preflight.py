@@ -542,6 +542,17 @@ class CredentialPreflightTests(unittest.TestCase):
             signs=[a for a in seen if a[0]=="codesign" and "--force" in a]
             self.assertEqual(signs[0][signs[0].index("--keychain")+1],exported["CI_SIGNING_KEYCHAIN"])
 
+    def test_export_masks_the_keychain_password_and_not_the_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            env_file=Path(td)/"github-env"
+            out=io.StringIO()
+            values={"CI_SIGNING_KEYCHAIN":"/run/temp/central-apple-signing-v1/signing.keychain-db",
+                    "CI_SIGNING_KEYCHAIN_PASSWORD":"per-run-secret"}
+            with patch.dict(preflight.os.environ,{"GITHUB_ENV":str(env_file)}),redirect_stdout(out):
+                preflight._export_environment(values)
+            self.assertEqual(out.getvalue().splitlines(),["::add-mask::per-run-secret"])
+            self.assertIn("CI_SIGNING_KEYCHAIN_PASSWORD=per-run-secret",env_file.read_text())
+
     def test_main_names_failed_check_for_non_runtime_errors(self):
         out=io.StringIO()
         with patch.object(preflight,"_admission",side_effect=OSError("/secret/path")),redirect_stdout(out):
