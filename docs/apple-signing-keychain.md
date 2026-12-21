@@ -11,7 +11,7 @@ temporary signing keychain. `apple_credential_preflight.py` (preflight and TestF
   `OTHER_CODE_SIGN_FLAGS=--keychain <path>`, fastlane match `keychain_name` and `keychain_password`).
 - Nothing runs `security default-keychain -s` (user domain or any other): the owner's login keychain (Bitwarden, docker
   login, agents) stays the default. The one change to the user search list: `add_to_search_list` appends the signing
-  keychain after the user's own entries during TestFlight `distribution-setup`, and `distribution-cleanup` takes it out
+  keychain after the user's own entries during TestFlight `distribution-setup`, before the codesign probe (the probe finds the identity only through the list), and `distribution-cleanup` takes it out
   again before deleting it. Xcode's automatic signing looks for identities only in that list; `--keychain` in
   `OTHER_CODE_SIGN_FLAGS` reaches codesign but not Xcode's identity lookup (proved on Xcode 27.2, 20 Dec 2026: the archive
   of directus-front 1.0.0_135 failed with "No signing certificate" while the identities were in the signing keychain).

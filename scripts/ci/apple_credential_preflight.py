@@ -238,7 +238,7 @@ class Preflight:
         # The keychain is only ever addressed by its path: no list or default of the user is read or changed.
         self.keychain_password = self._signing().create(password)
 
-    def _p12(self, team: str, bundle: bytes, password: str, *, certificate_prefixes: tuple[str, ...] = ("Apple Development:", "iOS Development:")) -> None:
+    def _p12(self, team: str, bundle: bytes, password: str, *, certificate_prefixes: tuple[str, ...] = ("Apple Development:", "iOS Development:"), search_list: bool = False) -> None:
         if signing.TEAM_RE.fullmatch(team) is None:
             raise PreflightFailure("CERT_TEAM_MATCH", "MISSING")
         try:
@@ -264,6 +264,12 @@ class Preflight:
             self._signing().allow_apple_tools()
         except RuntimeError:
             raise PreflightFailure("P12_IMPORT", "KEYCHAIN_SETUP_FAILED") from None
+        if search_list:
+            # codesign finds the identity by hash only while the keychain is on the user search list.
+            try:
+                self._signing().add_to_search_list()
+            except RuntimeError:
+                raise PreflightFailure("P12_IMPORT", "KEYCHAIN_SETUP_FAILED") from None
         self._stage("P12_IMPORT","PASS")
         try:
             found = signing._identity_records(self._signing().identities(valid_only=False),valid_only=False)
@@ -533,13 +539,9 @@ def distribution_setup(root: Path) -> int:
     team, bundle, password = _distribution_credentials()
     development = _development_credentials()
     try:
-        preflight._p12(team, bundle, password, certificate_prefixes=("Apple Distribution:",))
+        preflight._p12(team, bundle, password, certificate_prefixes=("Apple Distribution:",), search_list=True)
     except PreflightFailure as exc:
         raise RuntimeError(f"Apple Distribution signing setup failed ({exc.stage}={exc.code})") from None
-    try:
-        preflight._signing().add_to_search_list()
-    except RuntimeError:
-        raise RuntimeError("Apple Distribution signing setup failed (SEARCH_LIST=KEYCHAIN_SETUP_FAILED)") from None
     print("APPLE_DISTRIBUTION_SIGNING=PASS")
     _export_environment(preflight._signing().environment())
     # Without it the archive still works: Xcode creates a throwaway certificate, which the job revokes afterwards.

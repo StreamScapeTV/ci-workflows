@@ -542,6 +542,10 @@ class CredentialPreflightTests(unittest.TestCase):
             self.assertTrue(exported["CI_SIGNING_KEYCHAIN_PASSWORD"])
             signs=[a for a in seen if a[0]=="codesign" and "--force" in a]
             self.assertEqual(signs[0][signs[0].index("--keychain")+1],exported["CI_SIGNING_KEYCHAIN"])
+            # The keychain is on the search list before the codesign probe runs.
+            listed=[i for i,a in enumerate(seen) if a[:3]==["security","list-keychains","-d"] and "-s" in a]
+            self.assertTrue(listed)
+            self.assertLess(listed[0],seen.index(signs[0]))
 
     def test_export_masks_the_keychain_password_and_not_the_path(self):
         with tempfile.TemporaryDirectory() as td:
