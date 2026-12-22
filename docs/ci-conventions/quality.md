@@ -1,5 +1,9 @@
 # Convention: generic quality entry (Swift and Kotlin)
 
+> The convention-based `quality` stage of every kind (`<kind>-quality.yml`, one SARIF file per analyzer) is
+> described in [../convention-ci.md](../convention-ci.md#quality-stage). This page is the older `quality_report.py`
+> entry of `repository.yml`.
+
 `scripts/ci/quality_report.py` is the one quality entry per language family (owner, 2 Dec 2026: no per-repository
 quality script). It runs the same way on a developer or agent machine and inside a CI job:
 

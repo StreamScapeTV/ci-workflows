@@ -51,7 +51,7 @@ runs:
         mkdir -p "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out"
         log="${RUNNER_TEMP}/ci-work/stage.log"
         touch "${log}" && chmod 600 "${log}"
-        [[ "${KIND}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ && "${STAGE}" =~ ^(lint|build|test|ui-test|release)$ ]] \
+        [[ "${KIND}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ && "${STAGE}" =~ ^(lint|build|test|ui-test|quality|release)$ ]] \
           || { echo "unknown kind or stage" >&2; exit 2; }
         script="${GITHUB_WORKSPACE}/central-ci/scripts/ci/${KIND}/${STAGE}.sh"
         if git -C source ls-files -s -- ".ci/${STAGE}.sh" | grep -q '^100755 '; then

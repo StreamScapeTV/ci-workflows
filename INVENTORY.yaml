@@ -56,6 +56,12 @@ workflows:
   xcode_release: .github/workflows/xcode-release.yml
   xcode_test: .github/workflows/xcode-test.yml
   xcode_ui_test: .github/workflows/xcode-ui-test.yml
+  flutter_quality: .github/workflows/flutter-quality.yml
+  gradle_quality: .github/workflows/gradle-quality.yml
+  node_quality: .github/workflows/node-quality.yml
+  python_quality: .github/workflows/python-quality.yml
+  swiftpm_quality: .github/workflows/swiftpm-quality.yml
+  xcode_quality: .github/workflows/xcode-quality.yml
 actions:
   ci_setup: actions/ci-setup/action.yml
   ci_cache: actions/ci-cache/action.yml
@@ -140,5 +146,13 @@ scripts:
   xcode_release_sh: scripts/ci/xcode/release.sh
   xcode_test_sh: scripts/ci/xcode/test.sh
   xcode_ui_test_sh: scripts/ci/xcode/ui-test.sh
+  flutter_quality_sh: scripts/ci/flutter/quality.sh
+  gradle_quality_sh: scripts/ci/gradle/quality.sh
+  node_quality_sh: scripts/ci/node/quality.sh
+  python_quality_sh: scripts/ci/python/quality.sh
+  swiftpm_quality_sh: scripts/ci/swiftpm/quality.sh
+  xcode_quality_sh: scripts/ci/xcode/quality.sh
+  quality_common_sh: scripts/ci/quality-common.sh
+  quality_sarif: scripts/ci/quality_sarif.py
 contracts:
   repository_ci_v1: contracts/repository-ci-v1.json

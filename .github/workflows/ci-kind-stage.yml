@@ -1,4 +1,4 @@
-# One stage (lint, build, test, ui-test) of one project kind, called by the thin <kind>-<stage>.yml workflows that
+# One stage (lint, build, test, ui-test, quality) of one project kind, called by the thin <kind>-<stage>.yml workflows that
 # ci-broker dispatches (docs/convention-ci.md). The job runs ONE shell script: the project's own tracked executable
 # .ci/<stage>.sh when it has one, else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
 # this workflow's commit). Everything shared stays here and in the composite actions: source checkout, private network
@@ -16,7 +16,7 @@ name: Central CI kind stage
         type: string
         required: true
       stage:
-        description: lint, build, test or ui-test
+        description: lint, build, test, ui-test or quality
         type: string
         required: true
       request_id:
@@ -80,6 +80,10 @@ jobs:
         if: ${{ inputs.stage == 'ui-test' }}
         shell: bash
         run: echo "ui-test is part of this request"
+      - name: stage quality requested
+        if: ${{ inputs.stage == 'quality' }}
+        shell: bash
+        run: echo "quality is part of this request"
 
       - name: Check out Central CI scripts and actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -215,6 +219,17 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: ${{ inputs.stage }}
 
+      # The quality stage's findings are data (docs/convention-ci.md, "Quality stage"): one SARIF file per analyzer and
+      # summary.json, kept as an artifact for the Agent State import, also when an analyzer crashed.
+      - name: Upload the quality results
+        if: ${{ always() && inputs.stage == 'quality' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: quality-${{ inputs.request_id }}
+          path: source/.quality/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: stage lint passed
         if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result == 'passed' }}
         shell: bash
@@ -263,6 +278,18 @@ jobs:
         if: ${{ always() && inputs.stage == 'ui-test' && steps.run.outputs.result == 'skipped' }}
         shell: bash
         run: echo "ui-test skipped"
+      - name: stage quality passed
+        if: ${{ always() && inputs.stage == 'quality' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "quality passed"
+      - name: stage quality failed
+        if: ${{ always() && inputs.stage == 'quality' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: echo "quality failed"
+      - name: stage quality skipped
+        if: ${{ always() && inputs.stage == 'quality' && steps.run.outputs.result == 'skipped' }}
+        shell: bash
+        run: echo "quality skipped"
 
       - name: Decide the request result
         if: ${{ always() && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
