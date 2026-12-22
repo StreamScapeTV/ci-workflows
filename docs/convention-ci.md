@@ -1,6 +1,6 @@
 # Convention-based CI (design, 22 Dec 2026)
 
-Status: proposal for owner review. Nothing in this document is implemented yet.
+Status: accepted (owner, 22 Dec 2026). Step 2 (`ci_kind.py`, `ci_run.py`) is implemented; workflows do not call it yet.
 
 **Goal (owner, 22 Dec 2026):** a standard project (Flutter, Xcode, SwiftPM, Gradle, Node, Python, .NET) is linted, built,
 tested and released **without a `.ci/` directory**. Each artifact is built **once**: test and release reuse the build and

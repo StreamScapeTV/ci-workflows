@@ -38,6 +38,8 @@ scripts:
   hosted_macos_dns: actions/private-git/macos_dns.py
   ci_validate_inputs: scripts/ci/ci_validate_inputs.py
   ci_stage: scripts/ci/ci_stage.py
+  ci_kind: scripts/ci/ci_kind.py
+  ci_run: scripts/ci/ci_run.py
   ci_run_stage: scripts/ci/ci_run_stage.py
   ci_run_job: scripts/ci/ci_run_job.py
   ci_run_container_job: scripts/ci/ci_run_container_job.py
