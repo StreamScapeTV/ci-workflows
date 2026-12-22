@@ -559,6 +559,8 @@ jobs:
           CI_APPLE_TESTFLIGHT_TEAM_ID: ${{ inputs.test_profile == 'testflight' && secrets.APPLE_TEAM_ID || '' }}
           CI_APPLE_TESTFLIGHT_KEY_ID: ${{ inputs.test_profile == 'testflight' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
           CI_APPLE_TESTFLIGHT_ISSUER_ID: ${{ inputs.test_profile == 'testflight' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          # In-app purchase public SDK key, read by a project's release build.
+          REVENUECAT_IOS_KEY: ${{ inputs.test_profile == 'testflight' && secrets.REVENUECAT_IOS_KEY || '' }}
         run: |
           set -Eeuo pipefail
           printf '\n===== fixed Apple lane admission =====\n' >> "${CI_LOG}"

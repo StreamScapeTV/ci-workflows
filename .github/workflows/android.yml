@@ -788,6 +788,8 @@ jobs:
           CI_ANDROID_PLAY_TRACK: ${{ env.CI_ANDROID_PLAY_TRACK }}
           CI_ANDROID_PLAY_RELEASE_STATUS: ${{ env.CI_ANDROID_PLAY_RELEASE_STATUS }}
           CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH: ${{ env.CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH }}
+          # In-app purchase public SDK key, read by a project's release build.
+          REVENUECAT_ANDROID_KEY: ${{ secrets.REVENUECAT_ANDROID_KEY }}
         run: |
           set -Eeuo pipefail
           run_logged() {
