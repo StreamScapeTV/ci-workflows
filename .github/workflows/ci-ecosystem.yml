@@ -19,10 +19,6 @@ name: Central CI ecosystem
       request_id:
         type: string
         required: true
-      preparation:
-        type: string
-        required: false
-        default: ""
       repository:
         type: string
         required: true
@@ -100,7 +96,7 @@ jobs:
 
   stages:
     needs: plan
-    if: ${{ inputs.ecosystem != 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ inputs.ecosystem != 'dotnet' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-stages.yml
     with:
       ecosystem: ${{ inputs.ecosystem }}
@@ -126,7 +122,7 @@ jobs:
 
   dotnet:
     needs: plan
-    if: ${{ inputs.ecosystem == 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ inputs.ecosystem == 'dotnet' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-dotnet-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -155,7 +151,7 @@ jobs:
   # passed to this job only (never to the ladder stages and never to the release job).
   rehearsal:
     needs: [plan, dotnet]
-    if: ${{ !cancelled() && inputs.ecosystem == 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' }}
+    if: ${{ !cancelled() && inputs.ecosystem == 'dotnet' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' }}
     uses: ./.github/workflows/ci-dotnet-rehearsal-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -178,128 +174,13 @@ jobs:
 
   release:
     needs: [plan, stages, dotnet, rehearsal]
-    if: ${{ !cancelled() && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && (needs.stages.result == 'success' || (needs.dotnet.result == 'success' && needs.rehearsal.result == 'success')) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && (needs.stages.result == 'success' || (needs.dotnet.result == 'success' && needs.rehearsal.result == 'success')) }}
     uses: ./.github/workflows/ci-oci-release-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
-      stage: release
-      runner_label: ${{ needs.plan.outputs.runner_label }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
-      FORGEJO_REGISTRY_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN }}
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
-      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET }}
-
-  prepare:
-    needs: plan
-    if: ${{ inputs.preparation != '' }}
-    uses: ./.github/workflows/prepare-release.yml
-    with:
-      preparation: ${{ inputs.preparation }}
-      repository: ${{ inputs.repository }}
-      ref: ${{ inputs.ref }}
-      is_tag: ${{ inputs.is_tag }}
-      operation: ${{ inputs.operation }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-
-  stages_prepared:
-    needs: [plan, prepare]
-    if: ${{ inputs.ecosystem != 'dotnet' && inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
-    uses: ./.github/workflows/ci-stages.yml
-    with:
-      ecosystem: ${{ inputs.ecosystem }}
-      request_id: ${{ inputs.request_id }}
-      repository: ${{ inputs.repository }}
-      ref: ${{ inputs.ref }}
-      is_tag: ${{ inputs.is_tag }}
-      stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation }}
-      options: ${{ needs.plan.outputs.options }}
-      runner_label: ${{ needs.plan.outputs.runner_label }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
-      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET }}
-
-  dotnet_prepared:
-    needs: [plan, prepare]
-    if: ${{ inputs.ecosystem == 'dotnet' && inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
-    uses: ./.github/workflows/ci-dotnet-stage.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      repository: ${{ inputs.repository }}
-      ref: ${{ inputs.ref }}
-      is_tag: ${{ inputs.is_tag }}
-      stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation == 'release' && 'test' || inputs.operation }}
-      options: ${{ needs.plan.outputs.options }}
-      runner_label: ${{ needs.plan.outputs.runner_label }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
-      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-      S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-      S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-      S3_BUCKET: ${{ secrets.S3_BUCKET }}
-
-  rehearsal_prepared:
-    needs: [plan, prepare, dotnet_prepared]
-    if: ${{ inputs.ecosystem == 'dotnet' && inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') }}
-    uses: ./.github/workflows/ci-dotnet-rehearsal-stage.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      repository: ${{ inputs.repository }}
-      ref: ${{ inputs.ref }}
-      is_tag: ${{ inputs.is_tag }}
-      expected_source_sha: ${{ needs.prepare.outputs.source_sha }}
-      runner_label: ${{ needs.plan.outputs.runner_label }}
-    secrets:
-      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
-      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
-      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-      BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
-      BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
-      BACKUP_S3_REGION: ${{ secrets.BACKUP_S3_REGION }}
-      BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
-      BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
-
-  release_prepared:
-    needs: [plan, prepare, stages_prepared, dotnet_prepared, rehearsal_prepared]
-    if: ${{ !cancelled() && inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.prepare.result == 'success' && (needs.stages_prepared.result == 'success' || (needs.dotnet_prepared.result == 'success' && needs.rehearsal_prepared.result == 'success')) }}
-    uses: ./.github/workflows/ci-oci-release-stage.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      repository: ${{ inputs.repository }}
-      ref: ${{ inputs.ref }}
-      is_tag: ${{ inputs.is_tag }}
-      expected_source_sha: ${{ needs.prepare.outputs.source_sha }}
       stage: release
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:

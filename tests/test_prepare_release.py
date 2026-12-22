@@ -1,370 +1,124 @@
-"""The verification list of feature-specs/release.md, against shallow disposable local repositories.
+"""prepare-release.yml (a plain job ci-broker dispatches) and scripts/ci/set-version.sh."""
+from __future__ import annotations
 
-Each case runs the real version script in one checkout and publishes from a new clone, as the job does, with real Git
-including the atomic push against a local bare remote.
-"""
 import json
 import os
-from pathlib import Path
+import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-import uuid
+from pathlib import Path
 
-from scripts.ci import prepare_release as release
+import yaml
 
-
-def git(directory, *args):
-    return subprocess.check_output(["git", "-C", str(directory), *args], stderr=subprocess.DEVNULL).decode().strip()
-
-
-SCRIPT = "#!/bin/sh\n[ \"$1\" = --version ] && [ \"$3\" = --build-number ]\nprintf '%s\\n' \"$2\" > VERSION\n"
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/prepare-release.yml"
+SET_VERSION = ROOT / "scripts/ci/set-version.sh"
 
 
-class ReleasePreparationTests(unittest.TestCase):
+class PrepareReleaseWorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name).resolve()
-        self.remote = self.root / "remote.git"
-        self.work = self.root / "author"
-        git(self.root, "init", "--bare", "-b", "main", str(self.remote))
-        git(self.root, "init", "-b", "main", str(self.work))
-        git(self.work, "config", "user.name", "Test")
-        git(self.work, "config", "user.email", "test@example.invalid")
-        (self.work / "VERSION").write_text("1.0.0\n")
-        (self.work / ".ci").mkdir()
-        self.script = self.work / ".ci/set-version.sh"
-        self.script.write_text(SCRIPT)
-        self.script.chmod(0o755)
-        self.commit("initial")
-        self.commit("second", empty=True)
-        git(self.work, "remote", "add", "origin", str(self.remote))
-        git(self.work, "push", "origin", "main")
-        self.source = git(self.work, "rev-parse", "HEAD")
+        self.document = yaml.safe_load(WORKFLOW.read_text())
+        (self.job_id, self.job), = self.document["jobs"].items()
+        self.names = [step.get("name", "") for step in self.job["steps"]]
 
-    def commit(self, message, empty=False):
-        git(self.work, "add", ".")
-        git(self.work, "commit", *(["--allow-empty"] if empty else []), "-m", message)
-        return git(self.work, "rev-parse", "HEAD")
+    def test_dispatch_contract(self):
+        on = self.document.get("on") or self.document[True]
+        self.assertEqual(set(on), {"workflow_dispatch"})
+        inputs = on["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "options"})
+        self.assertTrue(all(spec["type"] == "string" for spec in inputs.values()))
+        self.assertEqual(inputs["operation"]["default"], "prepare")
+        self.assertEqual(inputs["options"]["default"], "{}")
+        self.assertEqual(self.document["run-name"], "CI prepare-release ${{ inputs.request_id }}")
+        self.assertEqual(self.document["permissions"], {"contents": "read"})
+        self.assertIn("runner_label || 'ubuntu-latest'", self.job["runs-on"])
 
-    def push_script(self, body, message="script"):
-        self.script.write_text("#!/bin/sh\n" + body + "\n")
-        self.source = self.commit(message)
-        git(self.work, "push", "origin", "main")
+    def test_job_is_not_named_after_an_operation(self):
+        operations = {"lint", "test", "build", "ui-test", "release", "prepare", "quality"}
+        self.assertNotIn(self.job.get("name", self.job_id), operations)
 
-    def concurrent_push(self):
-        sha = self.commit("concurrent", empty=True)
-        git(self.work, "push", "origin", "main")
-        return sha
+    def test_stage_steps_and_the_prepared_step(self):
+        for name in ("stage prepare requested", "stage prepare passed", "stage prepare failed"):
+            self.assertIn(name, self.names)
+        self.assertEqual(self.names[0], "stage prepare requested")
+        self.assertIn("prepared ${{ steps.publish.outputs.tag }} ${{ steps.publish.outputs.commit }}", self.names)
+        failed = self.job["steps"][self.names.index("stage prepare failed")]
+        self.assertIn("failure()", failed["if"])
+        self.assertIn("exit 1", failed["run"])
 
-    def checkout(self, sha=None):
-        """A new depth-one checkout of the authorized commit, as each clone of the job is."""
-        directory = Path(tempfile.mkdtemp(dir=self.root))
-        git(directory, "init", "-b", "scratch")
-        git(directory, "remote", "add", "origin", self.remote.as_uri())
-        git(directory, "fetch", "--depth=1", "--no-tags", "origin", sha or self.source)
-        git(directory, "checkout", "--detach", "FETCH_HEAD")
-        self.assertEqual(git(directory, "rev-list", "--count", "HEAD"), "1")
-        return directory
+    def test_write_token_exists_only_after_the_stamp(self):
+        ids = [step.get("id") for step in self.job["steps"]]
+        write = ids.index("write_token")
+        self.assertLess(ids.index("stamp"), write)
+        self.assertLess(write, ids.index("publish"))
+        writes = [i for i, step in enumerate(self.job["steps"]) if step.get("with", {}).get("permission-contents") == "write"]
+        self.assertEqual(writes, [write])
+        self.assertIn("--atomic", self.job["steps"][ids.index("publish")]["run"])
 
-    def reservation(self, version="1.0.1", **changes):
-        record = dict(id=str(uuid.uuid4()), branch="main", source=self.source, tip=self.source,
-                      version=version, build=0, existing=False)
-        record.update(changes)
-        return release.Reservation.parse(json.dumps(record), "Owner/repo", version)
+    def test_inputs_never_interpolated_into_scripts(self):
+        for step in self.job["steps"]:
+            self.assertNotIn("${{", step.get("run", ""), step.get("name"))
 
-    def publish(self, reservation, patch):
-        return release.publish(self.checkout(reservation.source), "Owner/repo", reservation.version, reservation,
-                               patch, "unused", expected_origin=self.remote.as_uri())
 
-    def prepare(self, reservation):
-        return self.publish(reservation, release.version_patch(self.checkout(reservation.source), reservation))
+class SetVersionTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
 
-    def assert_nothing_pushed(self, tip=None):
-        self.assertEqual(git(self.remote, "rev-parse", "main"), tip or self.source)
-        self.assertEqual(git(self.remote, "tag"), "")
+    def stamp(self, version="1.2.3", build="", kind=""):
+        env = {**os.environ, "CI_VERSION": version, "CI_BUILD_NUMBER": build, "CI_KIND": kind}
+        return subprocess.run(["bash", str(SET_VERSION)], cwd=self.dir, env=env, capture_output=True, text=True)
 
-    def test_the_script_decides_which_files_change_and_one_commit_and_tag_result(self):
-        self.push_script("printf '%s\\n' \"$2\" > VERSION\nmkdir -p app\nprintf 'version=%s\\n' \"$2\" > app/info.txt\n"
-                         "printf 'x\\n' > new-file")
-        reservation = self.reservation()
-        result = self.prepare(reservation)
-        self.assertEqual(git(self.remote, "rev-parse", "main"), result)
-        self.assertEqual(git(self.remote, "rev-parse", "1.0.1^{commit}"), result)
-        self.assertEqual(git(self.remote, "rev-parse", f"{result}^"), self.source)
-        self.assertEqual(git(self.remote, "diff", "--name-only", self.source, result), "VERSION\napp/info.txt\nnew-file")
-        self.assertEqual(git(self.remote, "show", "-s", "--format=%B", result),
-                         f"Prepare release 1.0.1\n\nRelease-Preparation: {reservation.id}")
-        self.assertEqual(git(self.remote, "rev-list", "--count", f"{self.source}..main"), "1")
+    def write(self, name, text):
+        path = self.dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
 
-    def test_tag_carries_the_marker_ci_broker_compares(self):
-        reservation = self.reservation()
-        result = self.prepare(reservation)
-        marker = json.dumps({"commit": result, "id": reservation.id, "repository": "owner/repo", "tag": "1.0.1"},
-                            sort_keys=True, separators=(",", ":"))
-        self.assertTrue(git(self.remote, "cat-file", "tag", "1.0.1")
-                        .endswith(f"\n\nRelease 1.0.1\n\nagent-state-release: {marker}"))
+    def test_pubspec_with_and_without_a_build_number(self):
+        pubspec = self.write("pubspec.yaml", "name: app\nversion: 0.9.0+41\nenvironment:\n  sdk: ^3.0.0\n")
+        self.assertEqual(self.stamp(build="42").returncode, 0)
+        self.assertEqual(pubspec.read_text(), "name: app\nversion: 1.2.3+42\nenvironment:\n  sdk: ^3.0.0\n")
+        self.assertEqual(self.stamp(version="1.2.4").returncode, 0)
+        self.assertIn("version: 1.2.4+42\n", pubspec.read_text())
 
-    def test_no_change_makes_no_commit_but_tags_the_authorized_commit(self):
-        self.assertEqual(self.prepare(self.reservation("1.0.0")), self.source)
-        self.assertEqual(git(self.remote, "rev-parse", "main"), self.source)
-        self.assertEqual(git(self.remote, "rev-parse", "1.0.0^{commit}"), self.source)
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_package_json(self):
+        package = self.write("package.json", json.dumps({"name": "app", "version": "0.0.1", "private": True}))
+        self.assertEqual(self.stamp().returncode, 0)
+        self.assertEqual(json.loads(package.read_text()), {"name": "app", "version": "1.2.3", "private": True})
 
-    def test_missing_not_executable_or_failing_script(self):
-        for how in ("missing", "not executable", "failing"):
-            with self.subTest(how=how):
-                if how == "missing":
-                    self.script.unlink()
-                    self.source = self.commit("remove script")
-                elif how == "not executable":
-                    self.script.write_text(SCRIPT)
-                    self.script.chmod(0o644)
-                    self.source = self.commit("plain file")
-                else:
-                    self.script.write_text("#!/bin/sh\nexit 3\n")
-                    self.script.chmod(0o755)
-                    self.source = self.commit("failing script")
-                git(self.work, "push", "origin", "main")
-                with self.assertRaisesRegex(release.PreparationError, "set-version.sh"):
-                    self.prepare(self.reservation())
-                self.assert_nothing_pushed()
+    def test_pyproject_project_table_only(self):
+        pyproject = self.write("pyproject.toml", '[project]\nname = "app"\nversion = "0.1.0"\n\n[tool.other]\nversion = "9"\n')
+        self.assertEqual(self.stamp().returncode, 0)
+        self.assertEqual(pyproject.read_text(), '[project]\nname = "app"\nversion = "1.2.3"\n\n[tool.other]\nversion = "9"\n')
 
-    def test_results_that_touch_protected_paths_links_modes_or_deletions_are_refused(self):
-        (self.work / "tool.sh").write_text("#!/bin/sh\n")
-        (self.work / "gone.txt").write_text("x\n")
-        (self.work / ".github/workflows").mkdir(parents=True)
-        (self.work / ".github/workflows/ci.yml").write_text("on: push\n")
-        self.commit("more files")
-        for name, body in (("edits .ci", "echo '# x' >> .ci/set-version.sh"),
-                           ("adds to .ci", "echo x > .ci/other.sh"),
-                           ("adds to .github", "echo x > .github/workflows/new.yml"),
-                           ("edits .github", "echo x >> .github/workflows/ci.yml"),
-                           ("link", "ln -s VERSION link"),
-                           ("mode", "chmod +x gone.txt"),
-                           ("deletion", "rm gone.txt"),
-                           ("moves HEAD", "git -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m x")):
-            with self.subTest(name=name):
-                self.push_script(body, name)
-                with self.assertRaises(release.PreparationError):
-                    self.prepare(self.reservation())
-                self.assert_nothing_pushed()
+    def test_version_file(self):
+        version = self.write("VERSION", "0.1.0\n")
+        self.assertEqual(self.stamp(kind="dotnet").returncode, 0)
+        self.assertEqual(version.read_text(), "1.2.3\n")
 
-    def test_publish_refuses_a_patch_that_touches_protected_paths(self):
-        reservation = self.reservation()
-        directory = self.checkout()
-        (directory / ".github").mkdir()
-        (directory / ".github/x.yml").write_text("x\n")
-        git(directory, "add", "--all")
-        patch_text = subprocess.check_output(["git", "-C", str(directory), "diff", "--cached", "--binary", "--full-index"])
-        with self.assertRaises(release.PreparationError):
-            self.publish(reservation, patch_text)
-        self.assert_nothing_pushed()
+    def test_gradle_properties_replaced_and_added(self):
+        props = self.write("gradle.properties", "org.gradle.jvmargs=-Xmx2g\nversionName=0.1.0\n")
+        self.assertEqual(self.stamp(build="7").returncode, 0)
+        self.assertEqual(props.read_text(), "org.gradle.jvmargs=-Xmx2g\nversionName=1.2.3\nversionCode=7\n")
 
-    def run_cli(self, phase, directory, reservation, patch_file, **env):
-        return subprocess.run([sys.executable, "-B", release.__file__, phase, "--source", str(directory), "--patch", str(patch_file),
-                               "--repository", "Owner/repo", "--tag", reservation.version,
-                               "--preparation", json.dumps(reservation.__dict__)], capture_output=True, text=True,
-                              env={**os.environ, **env})
+    def test_the_projects_own_script_wins(self):
+        self.write("pubspec.yaml", "version: 0.1.0\n")
+        self.write(".ci/set-version.sh", 'printf "%s\\n" "$@" > args.txt\n')
+        self.assertEqual(self.stamp(build="5").returncode, 0)
+        self.assertEqual((self.dir / "args.txt").read_text(), "--version\n1.2.3\n--build-number\n5\n")
+        self.assertEqual((self.dir / "pubspec.yaml").read_text(), "version: 0.1.0\n")
 
-    def run_cli_relative(self, phase, workspace, reservation, patch_name):
-        return subprocess.run([sys.executable, "-B", release.__file__, phase, "--source", "source", "--patch", patch_name,
-                               "--repository", "Owner/repo", "--tag", reservation.version,
-                               "--preparation", json.dumps(reservation.__dict__)], capture_output=True, text=True, cwd=workspace)
+    def test_nothing_to_stamp_is_fine(self):
+        self.write("README.md", "hello\n")
+        self.assertEqual(self.stamp().returncode, 0)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["README.md"])
 
-    def test_nothing_from_the_source_is_printed(self):
-        self.push_script("printf 'secret-content %s\\n' \"$2\" > VERSION; echo secret-output; echo secret-error >&2")
-        reservation = self.reservation()
-        patch_file = self.root / "version.patch"
-        done = self.run_cli("version", self.checkout(), reservation, patch_file)
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
-        self.assertIn("secret-content", patch_file.read_text())
-        self.assertEqual(release.publish(self.checkout(), "Owner/repo", "1.0.1", reservation, patch_file.read_bytes(),
-                                         "unused", expected_origin=self.remote.as_uri()),
-                         git(self.remote, "rev-parse", "main"))
-
-    def test_failures_print_one_fixed_line_and_no_source(self):
-        for body in ("echo secret-output; echo secret-error >&2; exit 3", "ln -s secret-target link", "rm VERSION"):
-            with self.subTest(body=body):
-                self.push_script(body)
-                done = self.run_cli("version", self.checkout(), self.reservation(), self.root / "p")
-                self.assertEqual((done.returncode, done.stdout), (1, ""))
-                self.assertRegex(done.stderr, r"\Arelease preparation: [^\n]+\n\Z")
-                self.assertNotIn("secret", done.stderr)
-
-    def test_an_unexpected_exception_names_the_phase_and_function_but_no_source(self):
-        def explode(source, reservation):
-            raise RuntimeError("secret-message secret/path")
-        argv = ["prepare_release.py", "version", "--source", str(self.work), "--patch", str(self.root / "p"),
-                "--repository", "Owner/repo", "--tag", "1.0.1", "--preparation", json.dumps(self.reservation().__dict__)]
-        with patch.object(sys, "argv", argv), patch("sys.stderr") as stderr, patch.object(release, "version_patch", explode):
-            with self.assertRaises(SystemExit):
-                release.main()
-        printed = "".join(call.args[0] for call in stderr.write.call_args_list)
-        self.assertEqual(printed, "release preparation: version failed in main (RuntimeError)\n")
-
-    def test_a_relative_source_path_works_as_the_workflow_step_passes_it(self):
-        # The step runs `prepare_release.py version --source source` from the workspace; the first real release of the
-        # single-job design failed because the script path was resolved against the script's own working directory.
-        reservation = self.reservation()
-        workspace = self.root / "workspace"
-        workspace.mkdir()
-        self.checkout().rename(workspace / "source")
-        done = self.run_cli_relative("version", workspace, reservation, "version.patch")
-        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
-        self.assertIn("+1.0.1", (workspace / "version.patch").read_text())
-        self.checkout().rename(workspace / "publish-source")
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(workspace)
-        result = release.publish(Path("publish-source"), "Owner/repo", "1.0.1", reservation,
-                                 Path("version.patch").read_bytes(), "unused", expected_origin=self.remote.as_uri())
-        self.assertEqual(git(self.remote, "rev-parse", "1.0.1^{commit}"), result)
-        self.assertEqual(git(self.remote, "show", f"{result}:VERSION"), "1.0.1")
-
-    def test_the_failing_line_tells_which_phase_failed(self):
-        for phase, extra, expected in (("version", ["--source", "missing-dir"], "release preparation: Git rev-parse failed"),
-                                       ("publish", ["--source", "missing-dir"], "release preparation: RELEASE_PUSH_TOKEN is required")):
-            with self.subTest(phase=phase):
-                done = subprocess.run([sys.executable, "-B", release.__file__, phase, *extra, "--patch", "p",
-                                       "--repository", "Owner/repo", "--tag", "1.0.1",
-                                       "--preparation", json.dumps(self.reservation().__dict__)],
-                                      capture_output=True, text=True, cwd=self.root, env={**os.environ, "RELEASE_PUSH_TOKEN": ""})
-                self.assertEqual(done.returncode, 1)
-                self.assertIn(expected, done.stderr)
-
-    def test_the_script_cannot_reach_the_next_step_through_the_runner_files(self):
-        files = {name: self.root / name for name in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT")}
-        for file in files.values():
-            file.touch()
-        # The script tries every runner file it could be given, then insists it has no token.
-        self.push_script(
-            "for target in \"$GITHUB_ENV\" \"$GITHUB_PATH\" \"$GITHUB_OUTPUT\"; do\n"
-            "  [ -z \"$target\" ] || { echo PYTHONPATH=/tmp >> \"$target\"; echo /tmp >> \"$target\"; }\n"
-            "done\n"
-            "[ -z \"${ACTIONS_RUNTIME_TOKEN:-}\" ] || exit 9\n"
-            "printf '%s\\n' \"$2\" > VERSION")
-        env = {**{name: str(file) for name, file in files.items()}, "ACTIONS_RUNTIME_TOKEN": "present"}
-        with patch.dict(os.environ, env):
-            patch_bytes = release.version_patch(self.checkout(), self.reservation())
-        self.assertIn(b"+1.0.1", patch_bytes)
-        self.assertEqual([file.read_text() for file in files.values()], ["", "", ""])
-
-    def test_version_phase_refuses_the_write_token(self):
-        done = self.run_cli("version", self.checkout(), self.reservation(), self.root / "p", RELEASE_PUSH_TOKEN="present")
-        self.assertEqual(done.returncode, 1)
-        self.assertFalse((self.root / "p").exists())
-
-    def test_concurrent_push(self):
-        reservation = self.reservation()
-        patch_bytes = release.version_patch(self.checkout(), reservation)
-        newer = self.concurrent_push()
-        with self.assertRaisesRegex(release.PreparationError, "branch tip changed"):
-            self.publish(reservation, patch_bytes)
-        self.assert_nothing_pushed(newer)
-
-    def test_concurrent_push_between_the_last_read_and_the_push(self):
-        original, newer = release.Git.push, []
-        def race(git_instance, *args):
-            newer.append(self.concurrent_push())
-            return original(git_instance, *args)
-        with patch.object(release.Git, "push", race):
-            with self.assertRaisesRegex(release.PreparationError, "atomic release push failed"):
-                self.prepare(self.reservation())
-        self.assert_nothing_pushed(newer[0])
-
-    def test_historical_source_is_never_changed_and_the_branch_never_rewound(self):
-        newer = self.concurrent_push()
-        with self.assertRaisesRegex(release.PreparationError, "owner decision"):
-            self.prepare(self.reservation(tip=newer))
-        self.assert_nothing_pushed(newer)
-        self.assertEqual(self.prepare(self.reservation("1.0.0", tip=newer)), self.source)
-        self.assertEqual(git(self.remote, "rev-parse", "main"), newer)
-
-    def test_existing_matching_manual_tag(self):
-        for options in ((), ("-a", "-m", "by hand")):
-            with self.subTest(annotated=bool(options)):
-                git(self.work, "tag", *options, "1.0.0", self.source)
-                git(self.work, "push", "origin", "1.0.0")
-                before = git(self.remote, "rev-parse", "refs/tags/1.0.0")
-                self.assertEqual(self.prepare(self.reservation("1.0.0", existing=True)), self.source)
-                self.assertEqual(git(self.remote, "rev-parse", "refs/tags/1.0.0"), before)
-                git(self.work, "tag", "-d", "1.0.0")
-                git(self.work, "push", "origin", ":refs/tags/1.0.0")
-
-    def test_existing_tag_whose_source_needs_changes(self):
-        git(self.work, "tag", "1.0.1", self.source)
-        git(self.work, "push", "origin", "1.0.1")
-        with self.assertRaisesRegex(release.PreparationError, "does not match"):
-            self.prepare(self.reservation(existing=True))
-        self.assertEqual(git(self.remote, "rev-parse", "1.0.1"), self.source)
-        self.assertEqual(git(self.remote, "rev-parse", "main"), self.source)
-
-    def test_existing_tag_at_another_commit(self):
-        first = git(self.work, "rev-parse", "HEAD^")
-        git(self.work, "tag", "1.0.0", first)
-        git(self.work, "push", "origin", "1.0.0")
-        with self.assertRaises(release.PreparationError):
-            self.prepare(self.reservation("1.0.0", existing=True))
-        self.assertEqual(git(self.remote, "rev-parse", "1.0.0"), first)
-
-    def test_selected_tag_that_disappeared_is_not_recreated(self):
-        with self.assertRaisesRegex(release.PreparationError, "disappeared"):
-            self.prepare(self.reservation("1.0.0", existing=True))
-        self.assert_nothing_pushed()
-
-    def test_retry_adds_no_commit_or_tag(self):
-        reservation = self.reservation()
-        result = self.prepare(reservation)
-        tag_object = git(self.remote, "rev-parse", "refs/tags/1.0.1")
-        self.assertEqual(self.prepare(reservation), result)
-        self.assertEqual(git(self.remote, "rev-parse", "refs/tags/1.0.1"), tag_object)
-        self.assertEqual(git(self.remote, "rev-list", "--count", "main"), "3")
-
-    def test_retry_after_the_branch_moved_on(self):
-        reservation = self.reservation()
-        result = self.prepare(reservation)
-        git(self.work, "pull", "--ff-only", "origin", "main")
-        newer = self.concurrent_push()
-        self.assertEqual(self.prepare(reservation), result)
-        self.assertEqual(git(self.remote, "rev-parse", "main"), newer)
-
-    def test_lost_push_acknowledgement(self):
-        original = release.Git.push
-        def lose_ack(git_instance, *args):
-            self.assertTrue(original(git_instance, *args))
-            return False
-        reservation = self.reservation()
-        with patch.object(release.Git, "push", lose_ack):
-            result = self.prepare(reservation)
-        self.assertEqual(self.prepare(reservation), result)
-        self.assertEqual(git(self.remote, "rev-list", "--count", "main"), "3")
-
-    def test_overlapping_run_of_the_same_reservation_wins_the_push(self):
-        reservation = self.reservation()
-        original, winner = release.Git.push, []
-        def race(git_instance, *args):
-            with patch.object(release.Git, "push", original):
-                winner.append(self.prepare(reservation))
-            return original(git_instance, *args)
-        with patch.object(release.Git, "push", race):
-            result = self.prepare(reservation)
-        self.assertEqual([result], winner)
-        self.assertEqual(git(self.remote, "rev-list", "--count", "main"), "3")
-
-    def test_tag_of_another_reservation(self):
-        result = self.prepare(self.reservation())
-        with self.assertRaisesRegex(release.PreparationError, "this reservation"):
-            self.prepare(self.reservation())
-        self.assertEqual(git(self.remote, "rev-parse", "main"), result)
-
-    def test_tag_must_match_version_and_build(self):
-        record = json.dumps(dict(id=str(uuid.uuid4()), branch="main", source=self.source, tip=self.source,
-                                 version="1.0.1", build=45, existing=False))
-        self.assertEqual(release.Reservation.parse(record, "Owner/repo", "1.0.1_45").build, 45)
-        with self.assertRaisesRegex(release.PreparationError, "tag does not match"):
-            release.Reservation.parse(record, "Owner/repo", "1.0.1")
+    def test_bad_values_are_refused(self):
+        self.assertNotEqual(self.stamp(version="1.2").returncode, 0)
+        self.assertNotEqual(self.stamp(build="x1").returncode, 0)
 
 
 if __name__ == "__main__":

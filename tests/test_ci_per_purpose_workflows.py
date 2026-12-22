@@ -319,19 +319,19 @@ class WorkflowShapeTests(unittest.TestCase):
             on = document.get("on") or document[True]
             self.assertEqual(set(on), {"workflow_dispatch"})
             inputs = on["workflow_dispatch"]["inputs"]
-            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options", "preparation"})
+            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
             self.assertIn("inputs.request_id", document["run-name"])
             self.assertEqual(document["permissions"], {"contents": "read"})
             # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
             # request on the same branch would cancel the first (the runner serializes and cancels by request id)
             self.assertNotIn("concurrency", document)
             if name in HANDED_OFF:
-                self.assertEqual(list(document["jobs"]), ["dispatch", "prepare", "dispatch_prepared"])
+                self.assertEqual(list(document["jobs"]), ["dispatch"])
             else:  # thin: one call of the shared workflow, named after the ecosystem (never an operation name)
                 self.assertEqual(document["jobs"], {"ci": {
                     "name": name, "uses": "./.github/workflows/ci-ecosystem.yml", "secrets": "inherit",
                     "with": {"ecosystem": name, **{key: f"${{{{ inputs.{key} }}}}" for key in (
-                        "request_id", "preparation", "repository", "ref", "is_tag", "operation", "options")}}}})
+                        "request_id", "repository", "ref", "is_tag", "operation", "options")}}}})
 
     def test_no_automatic_triggers(self):
         for name in ECOSYSTEMS:
