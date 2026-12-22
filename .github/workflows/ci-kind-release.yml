@@ -67,6 +67,10 @@ name: Central CI kind release
         required: false
       APPLE_DISTRIBUTION_P12_PASSWORD:
         required: false
+      APPLE_DEVELOPMENT_P12_BASE64:
+        required: false
+      APPLE_DEVELOPMENT_P12_PASSWORD:
+        required: false
       GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64:
         required: false
       ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
@@ -76,6 +80,14 @@ name: Central CI kind release
       ANDROID_PLAY_UPLOAD_KEY_ALIAS:
         required: false
       ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
+        required: false
+      DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS:
+        required: false
+      DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
         required: false
       FORGEJO_REGISTRY_TOKEN:
         description: The package registry write token (windows and linux targets)
@@ -231,14 +243,16 @@ jobs:
 
       # The upload keystore as android.yml has it: written from the repository secrets under RUNNER_TEMP, and the project's
       # Gradle build reads CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH / _PASSWORD / _KEY_ALIAS / _KEY_PASSWORD. A machine keeps its own.
+      # A repository listed in the variable DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES (comma separated, no spaces) signs
+      # with the DIRECTUS_ANDROID_PLAY_UPLOAD_* upload key.
       - name: Prepare the Android upload keystore
         if: ${{ env.FLUTTER_TARGET == 'android' }}
         shell: bash
         env:
-          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
-          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
-          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
         run: |
           set -Eeuo pipefail
           for name in ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD ANDROID_PLAY_UPLOAD_KEY_ALIAS ANDROID_PLAY_UPLOAD_KEY_PASSWORD; do
@@ -265,7 +279,14 @@ jobs:
           CI_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
           CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
-        run: python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup
+          # The permanent development identity, so automatic signing creates no new certificate.
+          CI_APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets.APPLE_DEVELOPMENT_P12_BASE64 }}
+          CI_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup | tee "${RUNNER_TEMP}/apple-signing.txt"
+          grep -qx 'APPLE_DEVELOPMENT_SIGNING=PASS' "${RUNNER_TEMP}/apple-signing.txt" \
+            || { echo "the Apple development identity is unavailable; stopping, or Xcode would create a new certificate" >&2; exit 2; }
 
       - name: Start live log stream to Loki
         uses: ./central-ci/actions/loki-log-stream
