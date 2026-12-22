@@ -9,7 +9,7 @@
 * normalizes every SARIF file: paths relative to the project, and a stable ``qualityFingerprint/v1`` in
   ``partialFingerprints`` (analyzer, rule, path and message with numbers removed, so a line move or a changed
   metric keeps the same finding);
-* writes ``summary.json`` and exits 1 only when a tool crashed or its output could not be read.
+* writes ``summary.json`` and ``report.json``, the runs Agent State records (``quality_runs.py``), and exits 1 only when a tool crashed or its output could not be read.
 Findings never fail the stage.
 """
 from __future__ import annotations
@@ -24,6 +24,9 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import unquote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import quality_runs  # noqa: E402
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 FINGERPRINT = "qualityFingerprint/v1"
@@ -249,6 +252,7 @@ def finish(out: Path, root: Path) -> int:
                "analyzers": analyzers, "ran": [a["name"] for a in analyzers if a["ran"]],
                "skipped": [a["name"] for a in analyzers if not a["ran"]], "failed": failed}
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    quality_runs.write_report(out, root, analyzers, ok=not failed)
     print(f"quality: ran {', '.join(summary['ran']) or 'none'}; skipped {', '.join(summary['skipped']) or 'none'}"
           f"; failed {', '.join(failed) or 'none'}")
     return 1 if failed else 0

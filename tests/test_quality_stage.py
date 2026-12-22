@@ -196,6 +196,11 @@ class QualityStageScripts(unittest.TestCase):
         self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "ruff", "vulture", "import-linter"])
         self.assertEqual(self.assert_sarif("vulture", 1)[0]["ruleId"], "unused-function")
         self.assertEqual(self.assert_sarif("import-linter", 1)[0]["ruleId"], "broken-contract")
+        # report.json: one run per analyzer that ran, the documents Agent State records (tests/test_quality_runs.py)
+        report = {d["analyzer"]: d["run"] for d in json.loads((self.project / ".quality/report.json").read_text())}
+        self.assertEqual(set(report), {"lizard", "cpd", "osv", "gitleaks", "ruff", "vulture", "import-linter"})
+        self.assertEqual([(f["rule"], f["file"], f["severity"]) for f in report["ruff"]["findings"]], [("F401", "app/main.py", "medium")])
+        self.assertTrue(all(r["scope"] == "repository" and r["observed_at"] <= r["finished_at"] for r in report.values()))
 
     def test_architecture_tools_run_only_with_their_config(self):
         self.common_stubs()

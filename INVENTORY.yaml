@@ -154,5 +154,6 @@ scripts:
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
   quality_sarif: scripts/ci/quality_sarif.py
+  quality_runs: scripts/ci/quality_runs.py
 contracts:
   repository_ci_v1: contracts/repository-ci-v1.json

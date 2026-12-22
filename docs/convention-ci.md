@@ -75,6 +75,22 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 * A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
 * The stage **exits 0 when the tools ran, even when they found problems**. It exits non-zero only when a tool crashed
   (an exit code outside that analyzer's "ran" codes, or output that cannot be read). Findings are data, not a failure.
+* `${CI_QUALITY_OUT:-.quality}/report.json` is what Agent State records: a list of `{analyzer, run}`, one per
+  analyzer that ran, where `run` is exactly the `p_run` document of `report_quality_run` (`id`, `analyzer`, `scope`
+  `repository`, `branch`, `head`, `job`, `outcome`, `complete`, `observed_at`, `finished_at`, `metrics` and at most
+  5000 `findings`, worst first, each `rule`, `file`, `line`, `severity`, `message`). `scripts/ci/quality_runs.py` is
+  the one converter from SARIF to it; agent-client sends the file as written and only sets the job, branch, head,
+  `complete` after the job's exit, and redacts the messages. The `id` is `sha256("quality:<job>:<analyzer>:repository")`
+  as a UUID, so a resend is a repeat. `CI_QUALITY_JOB`, `CI_QUALITY_BRANCH`, `CI_QUALITY_HEAD` and
+  `CI_QUALITY_STARTED_AT` set the job, branch, head and start (default: the folder's branch and head, the start of the
+  script). Severity: a `security-severity` score first, else the SARIF level (error high, warning medium, note low,
+  none info); ruff marks every rule `error`, so a ruff style rule is medium and only its error classes (E9, F63, F7,
+  F82, PLE) stay high.
+* On GitHub the quality stage sends report.json itself (`quality_runs.py send`, after the tools): the runner is on the
+  private network through `ci-setup` (`setup-tailscale`, `tag:github-ci`), reads its Agent State job (the request id)
+  for the project, branch and commit, and posts each run to `${AGENT_STATE_URL}/rpc/report_quality_run` with the
+  repository secret `AGENT_STATE_KEY` (the variable `AGENT_STATE_URL` is the client's API URL, ending in `/rest/v1`).
+  A refused or unreachable call fails the step; a request id that is no Agent State job reports nothing.
 * `ci-kind-stage.yml` uploads `.quality/` (also `raw/`, the tools' own output) as the artifact
   `quality-<request_id>`, also when the stage failed. Add `.quality/` to a project's `.gitignore` for local runs, or set
   `CI_QUALITY_OUT` to a folder outside the project.
