@@ -4,8 +4,13 @@
 #            $RUNNER_TEMP/ci-out/dist (the project's .ci/release.sh, else scripts/ci/<kind>/release.sh), and hands the
 #            file to the publish job with upload-artifact.
 #   publish  downloads that same file (never rebuilds), checks again that the version is unpublished, and uploads it:
-#            scripts/ci/publish/testflight.sh (xcode, flutter ios) or play.sh (gradle, flutter android). Each also
-#            refuses a build the store already has. The store credentials reach this job only.
+#            scripts/ci/publish/testflight.sh (xcode) or play.sh (gradle). Each also refuses a build the store already
+#            has. The store credentials reach this job only.
+# flutter has targets (Agent State NS-50): one dispatch per target, options.product_target on the runner of that target's
+# OS (options.runner_label, windows-latest included). Its release is ONE job: scripts/ci/flutter/release.sh builds the
+# target once and publishes that file itself (Play, App Store Connect, the private package registry or Cloudflare), so the
+# same script does the same on a machine. Only that target's publishing secrets reach it, and the refusal is per target:
+# check-unpublished.sh with PRODUCT_TARGET, then the target's destination refuses a version it already has.
 # The version is options.version; the build number options.build_number (else build_identity).
 name: Central CI kind release
 
@@ -50,13 +55,34 @@ name: Central CI kind release
         required: true
       CIW_MAVEN_PACKAGE_READ_TOKEN:
         required: true
-      APP_STORE_CONNECT_API_KEY_ID:
+      APP_STORE_CONNECT_KEY_ID:
         required: false
-      APP_STORE_CONNECT_API_ISSUER_ID:
+      APP_STORE_CONNECT_ISSUER_ID:
         required: false
-      APP_STORE_CONNECT_API_KEY:
+      APP_STORE_CONNECT_API_KEY_P8_BASE64:
         required: false
-      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:
+      APPLE_TEAM_ID:
+        required: false
+      APPLE_DISTRIBUTION_P12_BASE64:
+        required: false
+      APPLE_DISTRIBUTION_P12_PASSWORD:
+        required: false
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64:
+        required: false
+      ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_PLAY_UPLOAD_KEY_ALIAS:
+        required: false
+      ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
+        required: false
+      FORGEJO_REGISTRY_TOKEN:
+        description: The package registry write token (windows and linux targets)
+        required: false
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
         required: false
 
 permissions:
@@ -67,10 +93,26 @@ jobs:
     name: ${{ inputs.kind }}
     runs-on: ${{ fromJSON(inputs.options).runner_label }}
     timeout-minutes: 180
+    env:
+      # The flutter target this job releases (android when none is given); empty for the other kinds.
+      FLUTTER_TARGET: ${{ inputs.kind == 'flutter' && (fromJSON(inputs.options).product_target || 'android') || '' }}
     steps:
       - name: stage release requested
         shell: bash
         run: echo "release is part of this request"
+
+      # GitHub's Windows runner runs every step in Git Bash; the shared steps call python3, which it names python.
+      - name: Provide python3 on Windows
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            mkdir -p "${RUNNER_TEMP}/python3-shim"
+            printf '#!/usr/bin/env bash\nexec python "$@"\n' > "${RUNNER_TEMP}/python3-shim/python3"
+            chmod +x "${RUNNER_TEMP}/python3-shim/python3"
+            echo "${RUNNER_TEMP}/python3-shim" >> "${GITHUB_PATH}"
+          fi
 
       - name: Check out Central CI scripts and actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -165,6 +207,7 @@ jobs:
           REPOSITORY: ${{ inputs.repository }}
           VERSION: ${{ fromJSON(inputs.options).version || '' }}
           ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+          PRODUCT_TARGET: ${{ env.FLUTTER_TARGET }}
         run: bash central-ci/scripts/ci/publish/check-unpublished.sh
 
       - name: Set up the JDK (options.java_version, else 25)
@@ -177,6 +220,52 @@ jobs:
       - name: Set up Flutter (source .flutter-version, else stable)
         if: ${{ inputs.kind == 'flutter' }}
         uses: ./central-ci/actions/setup-flutter
+
+      - name: Install the Flutter Linux desktop toolchain
+        if: ${{ env.FLUTTER_TARGET == 'linux' && runner.environment == 'github-hosted' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev
+
+      # The upload keystore as android.yml has it: written from the repository secrets under RUNNER_TEMP, and the project's
+      # Gradle build reads CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH / _PASSWORD / _KEY_ALIAS / _KEY_PASSWORD. A machine keeps its own.
+      - name: Prepare the Android upload keystore
+        if: ${{ env.FLUTTER_TARGET == 'android' }}
+        shell: bash
+        env:
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          for name in ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD ANDROID_PLAY_UPLOAD_KEY_ALIAS ANDROID_PLAY_UPLOAD_KEY_PASSWORD; do
+            test -n "${!name}" || { printf 'Android upload signing secret is unavailable: %s\n' "${name}" >&2; exit 2; }
+          done
+          root="${RUNNER_TEMP}/central-android-play"
+          rm -rf -- "${root}" && mkdir -p "${root}" && chmod 700 "${root}"
+          (umask 077 && printf '%s' "${ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64}" | base64 --decode > "${root}/upload-key.jks")
+          test -s "${root}/upload-key.jks"
+          keytool -list -keystore "${root}/upload-key.jks" -storepass "${ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD}" -alias "${ANDROID_PLAY_UPLOAD_KEY_ALIAS}" >/dev/null
+          {
+            printf 'CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH=%s\n' "${root}/upload-key.jks"
+            printf 'CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD=%s\n' "${ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD}"
+            printf 'CI_ANDROID_PLAY_UPLOAD_KEY_ALIAS=%s\n' "${ANDROID_PLAY_UPLOAD_KEY_ALIAS}"
+            printf 'CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD=%s\n' "${ANDROID_PLAY_UPLOAD_KEY_PASSWORD}"
+          } >> "${GITHUB_ENV}"
+
+      # The Apple Distribution identity as apple.yml has it (docs/apple-signing-keychain.md), on GitHub's macOS runners only.
+      - name: Prepare ephemeral Apple Distribution signing identity
+        if: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' }}
+        shell: bash
+        env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(inputs.options).runner_label }}
+          CI_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
+          CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+        run: python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup
 
       - name: Start live log stream to Loki
         uses: ./central-ci/actions/loki-log-stream
@@ -196,6 +285,17 @@ jobs:
           # In-app purchase public SDK keys, read by a project's release build.
           REVENUECAT_IOS_KEY: ${{ secrets.REVENUECAT_IOS_KEY }}
           REVENUECAT_ANDROID_KEY: ${{ secrets.REVENUECAT_ANDROID_KEY }}
+          # A flutter target publishes from this job (scripts/ci/flutter/release.sh): only its own target's names.
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ env.FLUTTER_TARGET == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || '' }}
+          APP_STORE_CONNECT_KEY_ID: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 || '' }}
+          APPLE_TEAM_ID: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets.APPLE_TEAM_ID || '' }}
+          PACKAGE_REGISTRY: ${{ (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && (fromJSON(inputs.options).package_registry || vars.PACKAGE_REGISTRY) || '' }}
+          REGISTRY_USERNAME: ${{ (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets.FORGEJO_REGISTRY_USERNAME || '' }}
+          REGISTRY_WRITE_TOKEN: ${{ (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets.FORGEJO_REGISTRY_TOKEN || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ env.FLUTTER_TARGET == 'web' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.FLUTTER_TARGET == 'web' && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
         with:
           kind: ${{ inputs.kind }}
           stage: release
@@ -212,8 +312,15 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: release
 
+      - name: Restore and delete ephemeral Apple Distribution signing identity
+        if: ${{ always() && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' }}
+        shell: bash
+        env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(inputs.options).runner_label }}
+        run: python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-cleanup
+
       - name: Hand the release file to the publish job
-        if: ${{ steps.run.outputs.result == 'passed' }}
+        if: ${{ steps.run.outputs.result == 'passed' && inputs.kind != 'flutter' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-dist-${{ inputs.request_id }}
@@ -221,6 +328,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # A flutter target was built and published by the one script: its release is done here.
+      - name: stage release passed
+        if: ${{ always() && inputs.kind == 'flutter' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "release passed"
       - name: stage release failed
         if: ${{ always() && steps.run.outputs.result != 'passed' }}
         shell: bash
@@ -233,15 +345,17 @@ jobs:
         shell: bash
         run: |
           rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out" \
-            "${GITHUB_WORKSPACE}/source"
+            "${RUNNER_TEMP}/central-android-play" "${GITHUB_WORKSPACE}/source"
 
   publish:
     name: publish
     needs: build
+    # flutter publishes from its build job (release.sh); the other kinds publish the built file here.
+    if: ${{ inputs.kind != 'flutter' }}
     runs-on: ${{ fromJSON(inputs.options).runner_label }}
     timeout-minutes: 60
     env:
-      TARGET: ${{ (inputs.kind == 'xcode' || (inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'ios')) && 'testflight' || 'play' }}
+      TARGET: ${{ inputs.kind == 'xcode' && 'testflight' || 'play' }}
     steps:
       - name: Check out Central CI scripts and actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -294,10 +408,10 @@ jobs:
         id: publish
         shell: bash
         env:
-          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
-          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 }}
           CI_VERSION: ${{ fromJSON(inputs.options).version || '' }}
           CI_BUILD_NUMBER: ${{ fromJSON(inputs.options).build_number || fromJSON(inputs.options).build_identity || '' }}
           CI_PACKAGE_NAME: ${{ fromJSON(inputs.options).package_name || '' }}
