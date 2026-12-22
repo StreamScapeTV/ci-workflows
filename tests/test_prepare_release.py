@@ -116,6 +116,8 @@ class SetVersionTests(unittest.TestCase):
         self.write(".ci/set-version.sh", 'printf "%s\\n" "$@" > args.txt\n')
         self.assertEqual(self.stamp(build="5").returncode, 0)
         self.assertEqual((self.dir / "args.txt").read_text(), "--version\n1.2.3\n--build-number\n5\n")
+        self.assertEqual(self.stamp().returncode, 0)  # plain SemVer: the project script gets build number 0
+        self.assertEqual((self.dir / "args.txt").read_text(), "--version\n1.2.3\n--build-number\n0\n")
         self.assertEqual((self.dir / "pubspec.yaml").read_text(), "version: 0.1.0\n")
 
     def test_nothing_to_stamp_is_fine(self):
