@@ -2,7 +2,7 @@ name: Private Maven registry (Gradle)
 description: >-
   Gradle/Android libraries from the private Maven registry at git.faruqi.dev: writes the two fixed properties
   centralRegistryUsername and centralRegistryReadToken into <auth_home>/.gradle/gradle.properties (the stage runs with
-  HOME=<auth_home>). Pass REGISTRY_USERNAME and REGISTRY_READ_TOKEN in the env of the step. Never prints them.
+  HOME=<auth_home>). Pass REGISTRY_USERNAME and REGISTRY_READ_TOKEN (or REGISTRY_WRITE_TOKEN) in the env of the step. Never prints them.
 
 inputs:
   auth_home:
@@ -18,6 +18,8 @@ runs:
         AUTH_HOME: ${{ inputs.auth_home }}
       run: |
         set -Eeuo pipefail
+        # One registry account (owner, 22 Dec 2026): its one token reads too, so the write token stands in for a missing read token.
+        REGISTRY_READ_TOKEN="${REGISTRY_READ_TOKEN:-${REGISTRY_WRITE_TOKEN:-}}"
         test -n "${REGISTRY_USERNAME:-}" && test -n "${REGISTRY_READ_TOKEN:-}" || { echo "private Maven read credential is missing" >&2; exit 1; }
         test -d "${AUTH_HOME}" || { echo "auth_home does not exist" >&2; exit 1; }
         umask 077

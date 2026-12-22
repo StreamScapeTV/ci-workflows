@@ -8,7 +8,8 @@ three authentications are created is chosen by the workflow (fixed per purpose),
 product. Prints ``auth_home=`` and ``git_config=`` lines for GITHUB_OUTPUT.
 
 Credentials are taken from the environment (``GITHUB_SOURCE_TOKEN``, ``REGISTRY_USERNAME``,
-``REGISTRY_READ_TOKEN``) and are never printed.
+``REGISTRY_READ_TOKEN``, or ``REGISTRY_WRITE_TOKEN`` when no read token is set: the registry has one
+account whose one token also reads) and are never printed.
 """
 from __future__ import annotations
 
@@ -54,7 +55,7 @@ def _private_write(path: Path, content: str, mode: int = 0o600) -> None:
 def build(root: Path, *, github_git: bool, registry_netrc: bool, gradle_maven: bool, environ) -> dict:
     github_token = environ.get("GITHUB_SOURCE_TOKEN", "")
     username = environ.get("REGISTRY_USERNAME", "")
-    token = environ.get("REGISTRY_READ_TOKEN", "")
+    token = environ.get("REGISTRY_READ_TOKEN", "") or environ.get("REGISTRY_WRITE_TOKEN", "")
     if github_git and not github_token:
         raise SystemExit("GitHub source token is required for github_git authentication")
     if (registry_netrc or gradle_maven) and not (username and token):

@@ -220,6 +220,10 @@ class SecretAndLogTests(unittest.TestCase):
             self.assertFalse((Path(apple["auth_home"]) / ".gradle").exists())
             with self.assertRaises(SystemExit):
                 auth.build(Path(directory) / "c", github_git=False, registry_netrc=True, gradle_maven=False, environ={})
+            # One registry account (owner, 22 Dec 2026): the write token alone also reads.
+            one = auth.build(Path(directory) / "d", github_git=False, registry_netrc=True, gradle_maven=False,
+                             environ={"REGISTRY_USERNAME": "bot", "REGISTRY_WRITE_TOKEN": "write-token-value"})
+            self.assertIn("write-token-value", (Path(one["auth_home"]) / ".netrc").read_text())
 
 class StageLogTests(unittest.TestCase):
     def test_a_log_that_cannot_reach_s3_fails_the_job_and_stage_workflows_pass_the_prefix(self):
