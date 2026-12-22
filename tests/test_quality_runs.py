@@ -71,6 +71,27 @@ class Findings(unittest.TestCase):
         rule = q.finding_of("x", {"ruleId": "r" * 400, "message": {"text": "m"}}, {}, Path("."))["rule"]
         self.assertEqual(len(rule), q.RULE_BYTES)
 
+    def test_messages_are_redacted_as_the_client_redacts_them(self):
+        cases = {
+            "parse has CCN 31 token=abc123": "parse has CCN 31 token=[redacted]",
+            "Authorization: Bearer abcdefghij": "Authorization: [redacted]",
+            "clone https://user:pw@host/x": "clone https://[redacted]@host/x",
+            "uses ghp_ABCDEFGHIJKLMNOP here": "uses [redacted] here",
+            "see Bearer\nabcdefgh123 rest": "see Bearer [redacted] rest",
+            "--password hunter2 ok": "--password [redacted] ok",
+            "https://x.io/p?token=zz&b=1": "https://x.io/p?token=[redacted]",
+            "a" * 59 + "1": "[redacted]",
+            "\x1b[31mred\x1b[0m": "red",
+            "a duplicated block of 40 lines": "a duplicated block of 40 lines",
+        }
+        for raw, want in cases.items():
+            self.assertEqual(q.message_of({"message": {"text": raw}}, None), want, raw)
+        key = "key\n-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nafter"
+        self.assertEqual(q.message_of({"message": {"text": key}}, None), "key [redacted private key] after")
+        named = {"messageStrings": {"m": {"text": "secret: {0}"}}}
+        self.assertEqual(q.message_of({"message": {"id": "m", "arguments": ["hunter2"]}}, named), "secret=[redacted]")
+        self.assertTrue(q.redact_text("x " * 5000).endswith(" [cut]"))
+
 
 class Documents(unittest.TestCase):
     facts = {"job": JOB, "branch": "main", "head": HEAD, "observed_at": "2026-12-22T01:00:00.000Z",
