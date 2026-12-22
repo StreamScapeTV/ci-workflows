@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,7 +30,6 @@ tool="$(basename "$0")"
 printf '%s %s\n' "${tool}" "$*" >> "${STUB_LOG}"
 case "${tool} $*" in
   "flutter build appbundle"*) mkdir -p build/app/outputs/bundle/release && touch build/app/outputs/bundle/release/app-release.aab ;;
-  "flutter build ipa"*) mkdir -p build/ios/ipa && touch build/ios/ipa/Runner.ipa ;;
   "flutter build linux"*) mkdir -p build/linux/x64/release/bundle && touch build/linux/x64/release/bundle/app && chmod +x build/linux/x64/release/bundle/app ;;
   "flutter build web"*) mkdir -p build/web && touch build/web/index.html ;;
   "dart run msix:create"*)
@@ -37,7 +37,7 @@ case "${tool} $*" in
     touch "${out}/${name}.msix" ;;
   "xcodebuild -exportArchive"*)
     while test $# -gt 0; do case "$1" in -exportPath) out="$2" ;; esac; shift; done
-    touch "${out}/Runner.pkg" ;;
+    if test "${CI_ALTOOL_TYPE}" = ios; then touch "${out}/Runner.ipa"; else touch "${out}/Runner.pkg"; fi ;;
   "dpkg-deb"*) for last; do :; done; touch "${last}" ;;
 esac
 exit "${STUB_EXIT:-0}"
@@ -136,14 +136,22 @@ class FlutterTargetScriptTests(unittest.TestCase):
         box = Sandbox()
         version = "--release --build-name 1.4.0 --build-number 42"
         dist = box.out / "dist"
+        key = {"APP_STORE_CONNECT_KEY_ID": "KEY1", "APP_STORE_CONNECT_ISSUER_ID": "issuer1",
+               "APP_STORE_CONNECT_API_KEY_P8_BASE64": "ZmFrZS1rZXk="}
+        auth = ("-allowProvisioningUpdates -authenticationKeyPath AuthKey_KEY1.p8 -authenticationKeyID KEY1 "
+                "-authenticationKeyIssuerID issuer1")
+        archive = f"-archivePath {box.out}/Runner.xcarchive"
+
+        def apple(target: str, destination: str) -> list[str]:
+            return [f"xcodebuild archive -workspace {target}/Runner.xcworkspace -scheme Runner -configuration Release{destination} {archive} {auth}",
+                    f"xcodebuild -exportArchive {archive} -exportOptionsPlist {target}/ExportOptions.plist -exportPath {dist} {auth}"]
+
         expected = {
             "android": [f"flutter build appbundle {version}", "publish/play.sh  || altool=android dist=app-release.aab "],
-            "ios": [f"flutter build ipa {version} --export-options-plist ios/ExportOptions.plist",
-                    "publish/testflight.sh  || altool=ios dist=Runner.ipa "],
-            "macos": [f"flutter build macos {version}",
-                      f"xcodebuild archive -workspace macos/Runner.xcworkspace -scheme Runner -configuration Release -archivePath {box.out}/Runner.xcarchive",
-                      f"xcodebuild -exportArchive -archivePath {box.out}/Runner.xcarchive -exportOptionsPlist macos/ExportOptions.plist -exportPath {dist}",
-                      "publish/testflight.sh  || altool=macos dist=Runner.pkg "],
+            "ios": [f"flutter build ios --config-only {version}", *apple("ios", " -destination generic/platform=iOS"),
+                    "publish/testflight.sh  | APP_STORE_CONNECT_KEY_ID| altool=ios dist=Runner.ipa "],
+            "macos": [f"flutter build macos --config-only {version}", *apple("macos", ""),
+                      "publish/testflight.sh  | APP_STORE_CONNECT_KEY_ID| altool=macos dist=Runner.pkg "],
             "windows": [f"publish/registry.sh generic {dist}/example-app_1.4.0_x64.msix --check || altool=windows dist=",
                         f"flutter build windows {version}",
                         f"dart run msix:create --build-windows false --version 1.4.0.0 --output-path {dist} --output-name example-app_1.4.0_x64",
@@ -157,12 +165,25 @@ class FlutterTargetScriptTests(unittest.TestCase):
         for target in TARGETS:
             with self.subTest(target=target):
                 shutil.rmtree(box.out, ignore_errors=True)
-                result, log = box.run("release", target)
+                result, log = box.run("release", target, **(key if target in ("ios", "macos") else {}))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(log[0], "flutter pub get")
+                # the key file is temporary: its folder differs per run, and it is gone afterwards
+                written = [p for line in log for p in re.findall(r"\S+/AuthKey_KEY1\.p8", line)]
+                self.assertFalse(any(os.path.exists(p) for p in written))
+                log = [re.sub(r"\S+/AuthKey_KEY1\.p8", "AuthKey_KEY1.p8", line) for line in log]
                 log = [line for line in log[1:] if not line.startswith("dpkg-deb")]
                 self.assertEqual(log, expected[target])
                 self.assertEqual(sum(1 for line in log if line.startswith("flutter build")), 1, "each target builds once")
+
+    def test_an_apple_release_needs_the_app_store_connect_key(self):
+        box = Sandbox()
+        for target in ("ios", "macos"):
+            with self.subTest(target=target):
+                result, log = box.run("release", target)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("APP_STORE_CONNECT_KEY_ID is required", result.stderr)
+                self.assertFalse([line for line in log if line.startswith(("xcodebuild", "publish/"))])
 
     def test_the_linux_release_is_an_amd64_debian_package(self):
         if not shutil.which("dpkg-deb"):
@@ -390,6 +411,14 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                 self.assertEqual({t for t in TARGETS if f"'{t}'" in gate}, targets)
         self.assertIn("secrets.FORGEJO_REGISTRY_TOKEN", env["REGISTRY_WRITE_TOKEN"])
         self.assertIn("vars.PACKAGE_REGISTRY", env["PACKAGE_REGISTRY"])
+        keystore = steps[names.index("Prepare the Android upload keystore")]["env"]
+        for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+            expression = keystore[f"ANDROID_PLAY_UPLOAD_{name}"]
+            self.assertIn("vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)", expression)
+            self.assertIn(f"'DIRECTUS_ANDROID_PLAY_UPLOAD_{name}' || 'ANDROID_PLAY_UPLOAD_{name}'", expression)
+        identity = steps[names.index("Prepare ephemeral Apple Distribution signing identity")]["env"]
+        for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
+            self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
         check = steps[names.index("Refuse an already published version")]["env"]
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
         self.assertIn("inputs.kind == 'flutter'", jobs["build"]["env"]["FLUTTER_TARGET"])
