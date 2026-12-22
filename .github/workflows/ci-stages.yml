@@ -1,13 +1,17 @@
-# All requested stages (lint, test, build) of the Node ecosystem in ONE job: dependencies are installed
+# All requested stages (lint, test, build) of the Node or Python ecosystem in ONE job: dependencies are installed
 # once, then the stage commands run as parallel processes (scripts/ci/ci_run_job.py), each with its own Loki log
 # stream. The job carries the stage states as static step names the broker reads (stage <op> requested /
 # passed / failed / skipped). A lint failure is a warning unless lint is the requested top operation.
 # Credentials are fixed for this purpose and passed explicitly (never inherited wholesale).
-name: Central CI Node stages
+name: Central CI stages
 
 "on":
   workflow_call:
     inputs:
+      ecosystem:
+        description: node or python
+        type: string
+        required: true
       request_id:
         type: string
         required: true
@@ -109,6 +113,7 @@ jobs:
           registry_netrc: "true"
 
       - name: Resolve the Node.js version (source .nvmrc, else 22)
+        if: ${{ inputs.ecosystem == 'node' }}
         id: node
         shell: bash
         run: |
@@ -127,6 +132,7 @@ jobs:
           printf 'version=%s\n' "${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Node.js
+        if: ${{ inputs.ecosystem == 'node' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.node.outputs.version }}
@@ -190,6 +196,7 @@ jobs:
           CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
           CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
           CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+          ECOSYSTEM: ${{ inputs.ecosystem }}
           STAGES: ${{ inputs.stages }}
           TOP: ${{ inputs.top }}
           REPOSITORY: ${{ inputs.repository }}
@@ -199,7 +206,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           python3 central-ci/scripts/ci/ci_run_job.py \
-            --ecosystem node \
+            --ecosystem "${ECOSYSTEM}" \
             --stages "${STAGES}" \
             --top "${TOP}" \
             --source source \

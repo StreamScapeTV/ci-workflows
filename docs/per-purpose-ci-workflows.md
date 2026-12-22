@@ -41,12 +41,14 @@ Status, logs and cancel are plain GitHub run operations done by the runner backe
    each runs every requested stage of its ecosystem in one job and writes one scrubbed log file per stage;
    `ci_run_stage.py` is their shared library (log file, status
    lines, child environment); `ci_cache.py`, `ci_registry_auth.py`, `ci_scrub_log.py`.
-2. **Reusable stage workflows**: `ci-node-stage.yml`, `ci-python-stage.yml`, `ci-dotnet-stage.yml` (`workflow_call`,
+2. **Reusable stage workflows**: `ci-stages.yml` (Node and Python, input `ecosystem`), `ci-dotnet-stage.yml` (`workflow_call`,
    explicit secrets only, never `secrets: inherit`); each holds ONE job named `stages`. Release stage:
    `ci-oci-release-stage.yml` (Node, Python, .NET; one job named `stage`).
-3. **Entry workflows**: `ci-node.yml`, `ci-python.yml`, `ci-dotnet.yml` (the repository's `.ci` scripts in the fixed container of `scripts/ci/dotnet-container`, run by `ci_run_container_job.py`; `docs/ci-conventions/dotnet.md`; operation `release` after `test`, tag only) (`workflow_dispatch`; `ci-gradle.yml` and `ci-xcode.yml` hand off to
-   `central-ci-dispatch.yml` instead, see Status): job `plan`
-   (validate), then ONE job named after the ecosystem (`gradle`, `xcode`, `node`, `python`; GitHub shows `<ecosystem> / stages`) that runs every requested stage; every ecosystem adds a `release` job after it (operation `release` only). There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/ui-test/release.
+3. **Entry workflows**: `ci-node.yml`, `ci-python.yml`, `ci-dotnet.yml` (`workflow_dispatch`; the names ci-broker allows) are thin:
+   one job `ci` named after the ecosystem that calls `ci-ecosystem.yml` with its `ecosystem` (`secrets: inherit` into that one
+   in-repository workflow, which passes explicit secrets on). `ci-gradle.yml` and `ci-xcode.yml` hand off to
+   `central-ci-dispatch.yml` instead, see Status. `ci-ecosystem.yml`: job `plan`
+   (validate), then ONE stage job (`ci-stages.yml`, or `ci-dotnet-stage.yml`: the repository's `.ci` scripts in the fixed container of `scripts/ci/dotnet-container`, run by `ci_run_container_job.py`; `docs/ci-conventions/dotnet.md`; GitHub shows `<ecosystem> / stages / stages` or `dotnet / dotnet / stages`) that runs every requested stage; then (operation `release` only, tag only) the .NET rehearsal gate and the `release` job. There is no `lint -> test -> build` job chain; the stage states are static steps of that job (below). Small tests are expected locally by default; the remote workflows are mainly for build/ui-test/release.
    Concurrency: none at workflow level (ci-workflows #1231). The agent runner decides what runs per project and branch and cancels by request id, and no workflow cancels another request (the central-ci-dispatch.yml validation lane is per request); a GitHub concurrency group would keep only one pending run, so a second queued request on the same branch would cancel the first before any job starts. All ecosystems: all requested stages run in ONE job (`<ecosystem> / stages`): Gradle in one Gradle invocation (compilation, daemon and build cache shared), Xcode with `build-for-testing` once, `test-without-building` and SwiftLint alongside on one macOS runner, Node and Python with one install and then parallel processes (Node starts lint after the build when both are requested); each stage has its own Loki log stream and the job carries the stage states as static steps (`stage <op> requested`, `stage <op> passed|failed`, plus `skipped` for Xcode, Node and Python) that ci-broker reads. A failed lint is a warning and never fails a build/test request; it fails the request only when lint is the requested top operation.
    There is **no global macOS or device cap**.
 
@@ -108,14 +110,15 @@ No entry workflow calls Agent State; ci-broker reports the run's end. Nothing ca
 ## Convention over per-project scripts
 
 A project that follows the ecosystem standard needs no `.ci` directory. See
-[`ci-conventions/gradle.md`](ci-conventions/gradle.md), [`ci-conventions/xcode.md`](ci-conventions/xcode.md), [`ci-conventions/node.md`](ci-conventions/node.md) and [`ci-conventions/python.md`](ci-conventions/python.md).
+[`ci-conventions/node.md`](ci-conventions/node.md) and [`ci-conventions/python.md`](ci-conventions/python.md) (Gradle and Xcode run
+the repository's own scripts through `central-ci-dispatch.yml`).
 Transition: a tracked executable `.ci/<stage>.sh` is used instead of the convention until the
-project conforms (iptv-android, iptv-apple), then deleted. The workflows fail with a message that
+project conforms, then deleted. The workflows fail with a message that
 names what the project must provide.
 
 ## Logs (Loki)
 
-`ci_run_stage.py` appends the scrubbed output of a stage to one growing file. The shared
+`ci_run_stage.LogFile` appends the scrubbed output of a stage to one growing file. The shared
 `actions/loki-log-stream` action is started before the stage and stopped with `if: always()` after it:
 it pushes the file line by line every 2 s to Loki on the private network (`loki_url`, default
 `https://loki.faruqi.dev`) with the labels `project` (repository name), `request_id`, `stage`, `source=github`,
@@ -240,9 +243,8 @@ request whose top operation is `lint` fails when lint fails.
 
 Stage identifier: the stage id is `lint`, `test` or `build`. It is the `<stage>` segment of the S3 path
 `logs/<project>/<request_id>/<stage>/<seq>.log` (and `final.log`). The GitHub API names the jobs of a
-reusable workflow `<caller job> / <called job>`: one job per ecosystem, here `gradle / stages`, `xcode / stages`,
-`node / stages`, `python / stages` (the `release / ...` job of Node and Python). The per-stage state is carried by static steps of that
-job (`stage <op> requested`, `stage <op> passed|failed|skipped`, conclusion `success` when that step ran), which ci-broker
+reusable workflow `<caller job> / <called job>`; the entry job of Node, Python and .NET is named after the ecosystem (no
+operation name), so the broker reads every stage, release included, from static steps of the stage and release jobs (`stage <op> requested`, `stage <op> passed|failed|skipped`, conclusion `success` when that step ran), which ci-broker
 reads (stage conclusion `warning` = lint failed in a request that does not depend on lint). Older shapes with one job
 per stage (`lint / lint`) are still read by the broker.
 

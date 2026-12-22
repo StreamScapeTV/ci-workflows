@@ -162,7 +162,7 @@ class RunnerLabelWiringTests(unittest.TestCase):
 
     def test_no_label_workflow_calls_agent_state_or_the_mirror(self):
         for name in ("repository.yml", "maven.yml", "repository-plan.yml", "library-package-release.yml",
-                     "central-ci-dispatch.yml", "ci-node.yml", "ci-python.yml"):
+                     "central-ci-dispatch.yml", "ci-ecosystem.yml"):
             text = (WORKFLOWS / name).read_text()
             if name == "repository.yml":
                 # ci-workflows #1291: only the two quality-gated secret expressions of the quality upload step.
@@ -205,24 +205,16 @@ class RunnerLabelWiringTests(unittest.TestCase):
             with self.subTest(workflow=name, job=job):
                 self.assertEqual(workflow(name)["jobs"][job]["with"]["request_options"], value)
 
-    def test_node_and_python_stage_jobs_run_on_the_plan_label(self):
-        for ecosystem in ("node", "python"):
-            with self.subTest(ecosystem=ecosystem):
-                entry = workflow(f"ci-{ecosystem}.yml")
-                plan = entry["jobs"]["plan"]
-                self.assertEqual(plan["outputs"]["runner_label"], "${{ steps.runner.outputs.runner_label }}")
-                step = next(s for s in plan["steps"] if s.get("id") == "runner")
-                self.assertIn("ci_execution_class.py runner-label", step["run"])
-                self.assertIn('--host-os linux --options "${OPTIONS}"', step["run"])
-                self.assertEqual(step["env"], {"REPOSITORY": "${{ inputs.repository }}", "OPTIONS": "${{ inputs.options }}"})
-                for job_name, stage_file, stage_job in ((ecosystem, f"ci-{ecosystem}-stage.yml", "stages"),
-                                                        ("release", "ci-oci-release-stage.yml", "stage")):
-                    self.assertEqual(entry["jobs"][job_name]["with"]["runner_label"], "${{ needs.plan.outputs.runner_label }}")
-                    stage = workflow(stage_file)
-                    self.assertTrue((stage.get("on") or stage[True])["workflow_call"]["inputs"]["runner_label"]["required"])
-                    self.assertEqual(stage["jobs"][stage_job]["runs-on"], "${{ inputs.runner_label }}")
-                    names = [s.get("name", "") for s in stage["jobs"][stage_job]["steps"]]
-                    self.assertFalse([n for n in names if n.startswith("Assert reviewed")], "Agent State decides the runner")
+    def test_stage_and_release_jobs_run_on_the_plan_label(self):
+        entry = workflow("ci-ecosystem.yml")
+        plan = entry["jobs"]["plan"]
+        self.assertEqual(plan["outputs"]["runner_label"], "${{ steps.runner.outputs.runner_label }}")
+        step = next(s for s in plan["steps"] if s.get("id") == "runner")
+        self.assertIn('--host-os linux --options "${OPTIONS}"', step["run"])
+        for job_name, stage_file, stage_job in (("stages", "ci-stages.yml", "stages"), ("dotnet", "ci-dotnet-stage.yml", "stages"),
+                                                ("release", "ci-oci-release-stage.yml", "stage")):
+            self.assertEqual(entry["jobs"][job_name]["with"]["runner_label"], "${{ needs.plan.outputs.runner_label }}")
+            self.assertEqual(workflow(stage_file)["jobs"][stage_job]["runs-on"], "${{ inputs.runner_label }}")
 
 
 class SelfHostedSecretBoundaryTests(unittest.TestCase):

@@ -135,19 +135,19 @@ class CredentialTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_the_gate_sits_between_the_ladder_and_the_release_stage(self):
-        entry = workflow("ci-dotnet.yml")
+        entry = workflow("ci-ecosystem.yml")
         job = entry["jobs"]["rehearsal"]
         self.assertEqual(job["uses"], "./.github/workflows/ci-dotnet-rehearsal-stage.yml")
         self.assertEqual(job["needs"], ["plan", "dotnet"])
         self.assertIn("contains(fromJSON(needs.plan.outputs.stages), 'release')", job["if"])  # release operation only
         self.assertIn("needs.dotnet.result == 'success'", job["if"])  # after the full ladder
-        self.assertEqual(set(entry["jobs"]["release"]["needs"]), {"plan", "dotnet", "rehearsal"})
+        self.assertEqual(set(entry["jobs"]["release"]["needs"]), {"plan", "stages", "dotnet", "rehearsal"})
         self.assertIn("needs.rehearsal.result == 'success'", entry["jobs"]["release"]["if"])  # skipped job is not success
 
     def test_the_backup_credential_reaches_only_the_gate(self):
-        entry = workflow("ci-dotnet.yml")
+        entry = workflow("ci-ecosystem.yml")
         self.assertEqual({k for k in entry["jobs"]["rehearsal"]["secrets"] if k.startswith("BACKUP_S3_")}, set(BACKUP))
-        for name in ("plan", "dotnet", "release"):
+        for name in ("plan", "stages", "dotnet", "release"):
             self.assertNotIn("BACKUP_S3", yaml.safe_dump(entry["jobs"][name]), name)
         self.assertNotIn("BACKUP_S3", (WORKFLOWS / "ci-dotnet-stage.yml").read_text())
         self.assertNotIn("BACKUP_S3", (WORKFLOWS / "ci-oci-release-stage.yml").read_text())
