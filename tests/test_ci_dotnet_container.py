@@ -191,34 +191,13 @@ class DockerRunTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_entry_inputs_match_the_other_ecosystems_and_expose_no_command_surface(self):
-        entry = workflow("ci-dotnet.yml")
-        node = workflow("ci-node.yml")
-        on = entry.get("on") or entry[True]
-        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), set((node.get("on") or node[True])["workflow_dispatch"]["inputs"]))
-        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release", "prepare", "dotnet_prepared", "rehearsal_prepared", "release_prepared"})
-        self.assertEqual(entry["jobs"]["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
-        self.assertIn("--ecosystem dotnet", (WORKFLOWS / "ci-dotnet.yml").read_text())
-        self.assertEqual(entry["jobs"]["dotnet"]["secrets"], {k: v for k, v in node["jobs"]["node"]["secrets"].items()})
-
-    def test_release_is_the_central_oci_stage_exactly_as_python_and_node_call_it(self):
-        entry, python = workflow("ci-dotnet.yml"), workflow("ci-python.yml")
-        release = entry["jobs"]["release"]
-        self.assertEqual(release["uses"], "./.github/workflows/ci-oci-release-stage.yml")
-        self.assertEqual(release["uses"], python["jobs"]["release"]["uses"])
-        self.assertEqual(release["with"], python["jobs"]["release"]["with"])
-        self.assertEqual(release["secrets"], python["jobs"]["release"]["secrets"])
-        self.assertEqual(release["needs"], ["plan", "dotnet", "rehearsal"])
-        self.assertIn("needs.dotnet.result == 'success'", release["if"])
-        self.assertIn("needs.rehearsal.result == 'success'", release["if"])
-        self.assertIn("'release'", release["if"])
-        self.assertIn("!cancelled()", release["if"])
-        # the stages job never receives the release stage, and a release decides on the test ladder
-        text = (WORKFLOWS / "ci-dotnet.yml").read_text()
-        self.assertIn('map(select(. != "release"))', text)
-        self.assertIn("inputs.operation == 'release' && 'test' || inputs.operation", text)
-        # the registry write credential exists only in the release job
-        self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(entry["jobs"]["dotnet"]))
+    def test_the_dotnet_jobs_of_the_shared_workflow(self):
+        jobs = workflow("ci-ecosystem.yml")["jobs"]
+        self.assertEqual(jobs["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
+        self.assertEqual(jobs["dotnet"]["secrets"], jobs["stages"]["secrets"])
+        # a release decides on the test ladder; the registry write credential exists only in the release job
+        self.assertEqual(jobs["dotnet"]["with"]["top"], "${{ inputs.operation == 'release' && 'test' || inputs.operation }}")
+        self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(jobs["dotnet"]))
         self.assertNotIn("FORGEJO_REGISTRY_TOKEN", (WORKFLOWS / "ci-dotnet-stage.yml").read_text())
 
     def test_the_stage_workflow_installs_no_language_toolchain_and_never_inherits_secrets(self):
@@ -235,7 +214,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn(name, names)
         self.assertIn("always()", next(s for s in steps if s["name"].startswith("Stop live log"))["if"])
         stage_secrets = workflow("ci-dotnet-stage.yml")["on" if "on" in workflow("ci-dotnet-stage.yml") else True]["workflow_call"]["secrets"]
-        node_secrets = workflow("ci-node-stage.yml")["on" if "on" in workflow("ci-node-stage.yml") else True]["workflow_call"]["secrets"]
+        node_secrets = workflow("ci-stages.yml")["on" if "on" in workflow("ci-stages.yml") else True]["workflow_call"]["secrets"]
         self.assertEqual(stage_secrets, node_secrets)
 
     def test_the_toolchain_profile_is_pinned(self):
@@ -412,8 +391,6 @@ class ImageAndCacheMountTests(unittest.TestCase):
 
 class UiTestWorkflowTests(unittest.TestCase):
     def test_release_job_never_receives_ui_test_and_the_stage_job_keeps_its_credentials_rules(self):
-        text = (WORKFLOWS / "ci-dotnet.yml").read_text()
-        self.assertIn('map(select(. != "release"))', text)
         stage = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
         run = next(step for step in stage if step.get("id") == "run")
         self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(run))

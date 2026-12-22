@@ -77,51 +77,21 @@ class PrepareJobTests(unittest.TestCase):
 
 class EntryWiringTests(unittest.TestCase):
     def test_prepared_jobs_run_only_with_preparation_and_ordinary_jobs_only_without(self):
-        for ecosystem in ENTRIES:
-            jobs = workflow(f"ci-{ecosystem}")["jobs"]
-            prepared = {name for name in jobs if name == "prepare" or name.endswith("_prepared")}
+        for name in ("ci-ecosystem", "ci-gradle", "ci-xcode"):
+            jobs = workflow(name)["jobs"]
             self.assertEqual(jobs["prepare"]["uses"], "./.github/workflows/prepare-release.yml")
-            for name, job in jobs.items():
-                if name in prepared:
-                    self.assertIn("inputs.preparation != ''", job["if"], (ecosystem, name))
-                elif name not in ("plan", "report"):
-                    self.assertIn("inputs.preparation == ''", job["if"], (ecosystem, name))
-
-    def test_no_ordinary_job_depends_on_a_prepared_job(self):
-        for ecosystem in ENTRIES:
-            for name, job in workflow(f"ci-{ecosystem}")["jobs"].items():
-                if name == "report" or name == "prepare" or name.endswith("_prepared"):
-                    continue
-                needs = job.get("needs", [])
-                for need in [needs] if isinstance(needs, str) else needs:
-                    self.assertFalse(need == "prepare" or need.endswith("_prepared"), (ecosystem, name))
-
-    def test_prepared_jobs_call_what_the_ordinary_jobs_call_with_the_same_secrets(self):
-        for ecosystem in ENTRIES:
-            jobs = workflow(f"ci-{ecosystem}")["jobs"]
-            for name, job in jobs.items():
-                if name.endswith("_prepared"):
-                    ordinary = jobs[name.removesuffix("_prepared")]
-                    self.assertEqual(job["uses"], ordinary["uses"], (ecosystem, name))
-                    self.assertEqual(job["secrets"], ordinary["secrets"], (ecosystem, name))
-                    added = {"expected_source_sha", "preparation"}
-                    self.assertEqual({k: v for k, v in job["with"].items() if k not in added}, ordinary["with"], (ecosystem, name))
-
-    def test_publishing_waits_for_the_tag_and_checks_its_commit(self):
-        for ecosystem in ("python", "node", "dotnet"):
-            job = workflow(f"ci-{ecosystem}")["jobs"]["release_prepared"]
-            self.assertIn("prepare", job["needs"])
-            self.assertIn(f"{ecosystem}_prepared", job["needs"])
-            self.assertEqual(job["with"]["expected_source_sha"], "${{ needs.prepare.outputs.source_sha }}")
-        self.assertIn("rehearsal_prepared", workflow("ci-dotnet")["jobs"]["release_prepared"]["needs"])
-        for ecosystem in ("xcode", "gradle"):
-            self.assertEqual(workflow(f"ci-{ecosystem}")["jobs"]["dispatch_prepared"]["needs"], "prepare")
-
-    def test_ci_broker_sees_a_release_stage_only_when_the_job_runs(self):
-        for ecosystem in ENTRIES:
-            jobs = workflow(f"ci-{ecosystem}")["jobs"]
-            job = jobs["release_prepared" if "release_prepared" in jobs else "dispatch_prepared"]
-            self.assertEqual(job["name"], "${{ inputs.preparation != '' && 'release' || 'prepared' }}")
+            for job_name, job in jobs.items():
+                if job_name == "prepare" or job_name.endswith("_prepared"):
+                    self.assertIn("inputs.preparation != ''", job["if"], (name, job_name))
+                    if job_name != "prepare" and "release" in job_name:
+                        self.assertIn("prepare", job["needs"])
+                elif job_name != "plan":
+                    self.assertIn("inputs.preparation == ''", job["if"], (name, job_name))
+                    needs = job.get("needs", [])
+                    self.assertFalse([n for n in ([needs] if isinstance(needs, str) else needs)
+                                      if n == "prepare" or n.endswith("_prepared")], (name, job_name))
+        release = workflow("ci-ecosystem")["jobs"]["release_prepared"]
+        self.assertEqual(release["with"]["expected_source_sha"], "${{ needs.prepare.outputs.source_sha }}")
 
     def test_prepared_mobile_releases_skip_the_post_publication_bump(self):
         dispatch = workflow("central-ci-dispatch")["jobs"]

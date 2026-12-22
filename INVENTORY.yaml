@@ -13,9 +13,9 @@ workflows:
   library_package_release: .github/workflows/library-package-release.yml
   gradle_develop_warmup: .github/workflows/gradle-develop-warmup.yml
   ci_node: .github/workflows/ci-node.yml
-  ci_node_stage: .github/workflows/ci-node-stage.yml
+  ci_ecosystem: .github/workflows/ci-ecosystem.yml
+  ci_stages: .github/workflows/ci-stages.yml
   ci_python: .github/workflows/ci-python.yml
-  ci_python_stage: .github/workflows/ci-python-stage.yml
   ci_dotnet: .github/workflows/ci-dotnet.yml
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
