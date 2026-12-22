@@ -233,8 +233,10 @@ and `system-images` the repository's `.ci` installs.
   every older entry with the same kind, repository and target-branch prefix and key shape on the same cache
   ref, and the repository's pre-#1219 full Gradle entries
   (`repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-<fingerprint>-<commit>`, restored by no key now).
-  The native Apple binary artifacts are not pruned: their key names no target branch and `apple.yml`'s release
-  saves the same kind; they are keyed by the SwiftPM fingerprint and rarely change.
+  The native Apple binary artifacts keep one entry per repository and machine (owner 22 Dec 2026): a new SwiftPM
+  fingerprint replaces the older entry, whichever workflow saved it, and a run that does not save restores the
+  repository's newest entry as a fallback. Workflow `ci-cache-budget.yml` sweeps the whole pool daily the same way;
+  see the cache budget in `docs/convention-ci.md`.
   It keeps the key just saved and any newer entry of a concurrent run, never touches another repository's,
   kind's or target's entry, and prunes nothing for a kind whose saved key it cannot list. It logs each deleted
   key and size and `GET /actions/cache/usage` before and after. The execute job passes the saved keys as job
@@ -253,7 +255,7 @@ Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-a
 | Gradle dependencies (`...-deps-<fingerprint>`) | 1 per repository and target | 1,288 MB |
 | Gradle build outputs (`...-outputs-<fingerprint>-<commit>`) | 1 per repository and target | 257 MB |
 | Swift compilation (`apple-compilation-v1-...`) | 1 per repository and target | 424 MB |
-| Apple binary artifacts (`apple-binary-artifacts-v1-...`, not pruned) | 1 per SwiftPM fingerprint and machine | 188 MB |
+| Apple binary artifacts (`apple-binary-artifacts-v1-...`) | 1 per repository and machine | 188 MB (kubepilot about 1 GB) |
 | Flutter SDK (`flutter-sdk-v1-...`, not pruned) | 1 per version and OS | about 350 MB |
 | Tailscale (not pruned here) | 1 | 68 MB |
 | Pre-#1219 Gradle full caches | 0 (deleted) | 0 |

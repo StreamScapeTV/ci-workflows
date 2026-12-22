@@ -12,6 +12,7 @@ workflows:
   maven: .github/workflows/maven.yml
   library_package_release: .github/workflows/library-package-release.yml
   gradle_develop_warmup: .github/workflows/gradle-develop-warmup.yml
+  ci_cache_budget: .github/workflows/ci-cache-budget.yml
   ci_node: .github/workflows/ci-node.yml
   ci_ecosystem: .github/workflows/ci-ecosystem.yml
   ci_stages: .github/workflows/ci-stages.yml
@@ -21,6 +22,7 @@ workflows:
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
   github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
+  vault_sync: .github/workflows/vault-sync.yml
   self_check: .github/workflows/self-check.yml
   prepare_release: .github/workflows/prepare-release.yml
   ci_kind_release: .github/workflows/ci-kind-release.yml
@@ -159,5 +161,6 @@ scripts:
   quality_common_sh: scripts/ci/quality-common.sh
   quality_sarif: scripts/ci/quality_sarif.py
   quality_runs: scripts/ci/quality_runs.py
+  vault_sync: scripts/ci/vault_sync.py
 contracts:
   repository_ci_v1: contracts/repository-ci-v1.json

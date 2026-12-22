@@ -1,0 +1,54 @@
+# CI cache budget sweep (owner 22 Dec 2026: "configured correctly so 10GB limit is never reached and do not have to be
+# warmed up again and again"). Every project's CI runs here, so all projects share ci-workflows' one 10 GB cache pool;
+# once it is full GitHub evicts the least recently used entries and the stable caches go cold.
+# repository.yml's prune_cache job already deletes the superseded entry of each kind it saves; this sweep applies the
+# same rule to the whole pool, also to entries saved by other workflows or left by a failed prune: per cache family,
+# cache ref and group it keeps the newest entry (scripts/ci/ci_cache_prune.py sweep). It reports each family's size
+# against its budget (docs/convention-ci.md) and warns when the pool passes 8 GB. Tool caches (Alloy, Tailscale,
+# setup-*), the Flutter SDK and keys that match no family are never deleted.
+# It checks out only scripts/ci, never a source repository, and runs no caller-supplied input but dry_run.
+name: CI cache budget sweep
+
+"on":
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List the superseded entries without deleting them
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: ci-cache-budget
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    name: Delete superseded CI cache entries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out Central CI helpers
+        uses: actions/checkout@v4
+        with:
+          repository: StreamScapeTV/ci-workflows
+          ref: ${{ github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+
+      - name: Sweep superseded entries and report the budget
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CACHE_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+        run: python3 central-ci/scripts/ci/ci_cache_prune.py sweep
