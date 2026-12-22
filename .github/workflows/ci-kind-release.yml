@@ -32,6 +32,11 @@ name: Central CI kind release
         type: string
         required: false
         default: "{}"
+      registries:
+        description: "Private registries to read: maven, oci, helm, swift (comma separated) or none; empty = options.registries, else the kind's default"
+        type: string
+        required: false
+        default: ""
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -94,7 +99,64 @@ jobs:
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           registry_netrc: "true"
           github_git: ${{ contains(fromJSON('["xcode","flutter"]'), inputs.kind) && 'true' || 'false' }}
-          gradle_maven: ${{ contains(fromJSON('["gradle","flutter"]'), inputs.kind) && 'true' || 'false' }}
+          gradle_maven: "false"  # Maven credentials: actions/registry-maven below
+
+      # Private registries (git.faruqi.dev) this stage reads, each one small action: inputs.registries, else
+      # options.registries, else the kind's default. Values: maven, oci, helm, swift (comma separated, or none).
+      - name: Resolve private registries
+        id: registries
+        shell: bash
+        env:
+          KIND: ${{ inputs.kind }}
+          WANTED: ${{ inputs.registries || fromJSON(inputs.options).registries || '' }}
+        run: |
+          set -Eeuo pipefail
+          case "${KIND}" in
+            flutter) default=maven,swift ;; gradle) default=maven ;; xcode|swiftpm) default=swift ;; *) default=oci,helm ;;
+          esac
+          list="${WANTED:-${default}}"
+          test "${list}" = none && list=""
+          for name in ${list//,/ }; do
+            [[ "${name}" =~ ^(maven|oci|helm|swift)$ ]] || { echo "unknown private registry: ${name}" >&2; exit 2; }
+          done
+          echo "list=,${list}," >> "${GITHUB_OUTPUT}"
+          echo "private registries: ${list:-none}"
+
+      - name: Private Maven registry (Gradle)
+        if: ${{ contains(steps.registries.outputs.list, ',maven,') }}
+        uses: ./central-ci/actions/registry-maven
+        env:
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          auth_home: ${{ steps.setup.outputs.auth_home }}
+
+      - name: Private Docker/OCI registry
+        if: ${{ contains(steps.registries.outputs.list, ',oci,') }}
+        uses: ./central-ci/actions/registry-oci
+        env:
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          auth_home: ${{ steps.setup.outputs.auth_home }}
+
+      - name: Private Helm OCI chart registry
+        if: ${{ contains(steps.registries.outputs.list, ',helm,') }}
+        uses: ./central-ci/actions/registry-helm
+        env:
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          auth_home: ${{ steps.setup.outputs.auth_home }}
+
+      - name: Private Swift packages
+        if: ${{ contains(steps.registries.outputs.list, ',swift,') }}
+        uses: ./central-ci/actions/registry-swift
+        env:
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          auth_home: ${{ steps.setup.outputs.auth_home }}
 
       - name: Refuse an already published version
         shell: bash

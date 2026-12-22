@@ -30,6 +30,29 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
 - **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
 
+## Shared infrastructure steps (composite actions)
+
+Each action does one thing; `ci-kind-stage.yml` and `ci-kind-release.yml` call them. Credentials are the existing org
+secrets (`TS_OAUTH_CLIENT_ID`/`TS_OAUTH_SECRET`, `FORGEJO_REGISTRY_USERNAME` + `CIW_MAVEN_PACKAGE_READ_TOKEN` for reads,
+`FORGEJO_REGISTRY_TOKEN` for OCI publishing) and are written only into the ephemeral auth home (`HOME` of the stage).
+
+| action | what it does | kinds |
+| --- | --- | --- |
+| `ci-setup` | source token + exact checkout, Tailscale (`setup-tailscale` → `private-git`), Git netrc/credential helper | all |
+| `loki-log-stream` | `start`: live stream of the stage log to Loki (labels project, `request_id`, stage); `stop` (`always()`): flush | all (both release jobs too) |
+| `registry-maven` | `~/.gradle/gradle.properties` for the private Maven registry (Gradle/Android libraries) | gradle, flutter |
+| `registry-swift` | SwiftPM registry config + netrc for git.faruqi.dev; private Git packages via `ci-setup` | xcode, swiftpm, flutter |
+| `registry-oci` | `~/.docker/config.json` (docker/buildah/podman pull) | node, python, dotnet |
+| `registry-helm` | Helm OCI registry config (`helm dependency build`, `helm pull oci://…`) | node, python, dotnet |
+| `setup-flutter` / setup-java / setup-node | toolchains | flutter / gradle, flutter / node |
+| `ci-run-script` | runs the one stage script, output to the Loki-streamed log | all |
+| `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release (`ci-oci-release-stage.yml`) |
+| `s3-upload` | transport bucket uploads (screenshots, release files) | per-purpose workflows only for now |
+
+Which registries a stage reads: the workflow input `registries`, else `options.registries`, else the kind default in
+the table (`maven,oci,helm,swift` comma separated, or `none`). No npm or pip private index exists yet (none is configured
+in the current setup); add `registry-npm` / `registry-pip` the same way when one does.
+
 ## The project carries its configuration (owner, 22 Dec 2026)
 
 A stage script is only the standard tool commands (`flutter pub get`, `flutter test`, `flutter build appbundle`, `xcodebuild ...`,
