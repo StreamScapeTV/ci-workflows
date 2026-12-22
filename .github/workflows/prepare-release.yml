@@ -1,51 +1,84 @@
-# Prepares and tags the source of a release requested through Agent State (feature-specs/release.md, "Preparing an Agent State
-# release"). Called by the five entry workflows only when the dispatch has `preparation`. The project's own
-# `.ci/set-version.sh` decides which files carry the version. It runs in the checkout before the write token exists; the push
-# then uses a new copy of the helper and a new clone. Logs here are public: nothing read from the target repository is printed.
+# Release preparation as a plain job (feature-specs/release.md, "Preparing an Agent State release"): Agent State queues it,
+# ci-broker dispatches it by name and finds the run by the request id in run-name. It stamps options.version (and
+# options.build_number) into the integration branch with scripts/ci/set-version.sh (the project's own .ci/set-version.sh
+# wins), commits that if anything changed, and pushes the branch and the new tag options.tag together. The stamping runs
+# before any write token exists. ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
+# State records the tag (the release version it asked for) and the release job checks it out. The job name is never an operation name.
 name: Central CI release preparation
 
+run-name: CI prepare-release ${{ inputs.request_id }}
+
 "on":
-  workflow_call:
+  workflow_dispatch:
     inputs:
-      preparation:
-        description: Release reservation JSON from ci-broker
+      request_id:
+        description: Request id chosen by ci-broker or agent-client (appears in run-name and the log labels)
         type: string
         required: true
       repository:
+        description: StreamScapeTV/<name>
         type: string
         required: true
       ref:
-        description: The reserved tag
+        description: The integration branch to stamp and tag
         type: string
         required: true
       is_tag:
+        description: Always "false" (a branch is prepared)
         type: string
         required: true
       operation:
+        description: Always prepare (accepted for the broker's contract)
         type: string
-        required: true
-    secrets:
-      SOURCE_APP_ID:
-        required: true
-      SOURCE_APP_PRIVATE_KEY:
-        required: true
-    outputs:
-      source_sha:
-        description: The commit of the release tag
-        value: ${{ jobs.prepare.outputs.source_sha }}
+        required: false
+        default: prepare
+      options:
+        description: 'JSON object: version (X.Y.Z), tag, and optionally build_number, kind, runner_label'
+        type: string
+        required: false
+        default: "{}"
 
 permissions:
   contents: read
 
 jobs:
-  prepare:
-    name: prepare
-    runs-on: ubuntu-latest
+  preparation:
+    name: release-preparation
+    runs-on: ${{ fromJSON(inputs.options).runner_label || 'ubuntu-latest' }}
     timeout-minutes: 30
-    outputs:
-      source_sha: ${{ steps.publish.outputs.source_sha }}
     steps:
-      - name: Check out Central CI helpers
+      - name: stage prepare requested
+        shell: bash
+        run: echo "prepare is part of this request"
+
+      - name: Validate the request
+        id: request
+        shell: bash
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          BRANCH: ${{ inputs.ref }}
+          IS_TAG: ${{ inputs.is_tag }}
+          OPERATION: ${{ inputs.operation }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          BUILD_NUMBER: ${{ fromJSON(inputs.options).build_number || '' }}
+          TAG: ${{ fromJSON(inputs.options).tag || '' }}
+          KIND: ${{ fromJSON(inputs.options).kind || '' }}
+        run: |
+          set -Eeuo pipefail
+          fail() { echo "prepare refused: $1" >&2; exit 1; }
+          [[ "${REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]] || fail "repository must be StreamScapeTV/<name>"
+          [[ "${IS_TAG}" == false ]] || fail "is_tag must be false (a branch is prepared)"
+          [[ "${OPERATION}" == prepare ]] || fail "operation must be prepare"
+          [[ "${BRANCH}" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ ]] && git check-ref-format --branch "${BRANCH}" > /dev/null \
+            || fail "ref must be a branch name"
+          [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "options.version must be X.Y.Z"
+          [[ -z "${BUILD_NUMBER}" || "${BUILD_NUMBER}" =~ ^[0-9]{1,18}$ ]] || fail "options.build_number must be digits"
+          [[ "${TAG}" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$ ]] && git check-ref-format "refs/tags/${TAG}" \
+            || fail "options.tag is not a valid tag name"
+          case "${KIND}" in ''|flutter|xcode|swiftpm|gradle|node|python|dotnet) ;; *) fail "options.kind is unknown" ;; esac
+          echo "repository_name=${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Central CI scripts and actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
@@ -53,32 +86,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: |
+            actions
             scripts/ci
-
-      - name: Validate the release reservation and its sender
-        id: admission
-        shell: bash
-        env:
-          BROKER_ACTOR_ID: ${{ vars.RELEASE_BROKER_ACTOR_ID }}
-          ACTOR_ID: ${{ github.actor_id }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          REPOSITORY: ${{ inputs.repository }}
-          TAG: ${{ inputs.ref }}
-          OPERATION: ${{ inputs.operation }}
-          IS_TAG: ${{ inputs.is_tag }}
-          PREPARATION: ${{ inputs.preparation }}
-        run: |
-          set -Eeuo pipefail
-          test -n "${BROKER_ACTOR_ID}"
-          test "${ACTOR_ID}" = "${BROKER_ACTOR_ID}"
-          test -n "${DEFAULT_BRANCH}"
-          test "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}"
-          test "${GITHUB_REPOSITORY}" = StreamScapeTV/ci-workflows
-          test "${OPERATION}" = release
-          test "${IS_TAG}" = true
-          [[ "${REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]]
-          python3 central-ci/scripts/ci/prepare_release.py validate --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
-          printf 'repository_name=%s\n' "${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
 
       - name: Prepare a read-only token for the one repository
         id: read_token
@@ -87,47 +96,69 @@ jobs:
           app-id: ${{ secrets.SOURCE_APP_ID }}
           private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           owner: StreamScapeTV
-          repositories: ${{ steps.admission.outputs.repository_name }}
+          repositories: ${{ steps.request.outputs.repository_name }}
           permission-contents: read
           permission-metadata: read
 
-      - name: Check out the authorized commit
+      - name: Check out the integration branch
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ fromJSON(inputs.preparation).source }}
+          ref: refs/heads/${{ inputs.ref }}
           token: ${{ steps.read_token.outputs.token }}
           path: source
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Run the project's version script
+      - name: Refuse a tag that already exists
         shell: bash
+        working-directory: source
         env:
-          REPOSITORY: ${{ inputs.repository }}
-          TAG: ${{ inputs.ref }}
-          PREPARATION: ${{ inputs.preparation }}
-        run: python3 central-ci/scripts/ci/prepare_release.py version --source source --patch "${RUNNER_TEMP}/version.patch" --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}"
+          TOKEN: ${{ steps.read_token.outputs.token }}
+          TAG: ${{ fromJSON(inputs.options).tag }}
+        run: |
+          set -Eeuo pipefail
+          header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${header#AUTHORIZATION: basic }"
+          found="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="${header}" \
+            git ls-remote --tags origin "refs/tags/${TAG}")"
+          if [[ -n "${found}" ]]; then
+            echo "prepare refused: tag ${TAG} already exists" >&2
+            exit 1
+          fi
 
-      - name: Check out a new copy of the Central CI helpers
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Start live log stream to Loki
+        uses: ./central-ci/actions/loki-log-stream
         with:
-          ref: ${{ github.sha }}
-          path: central-ci-publish
-          fetch-depth: 1
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci
-
-      - name: Check out a new clone of the authorized commit
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
+          phase: start
           repository: ${{ inputs.repository }}
-          ref: ${{ fromJSON(inputs.preparation).source }}
-          token: ${{ steps.read_token.outputs.token }}
-          path: publish-source
-          fetch-depth: 1
-          persist-credentials: false
+          request_id: ${{ inputs.request_id }}
+          stage: prepare
+          log_path: ${{ runner.temp }}/ci-work/prepare.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      # No token exists in this step: the project's own .ci/set-version.sh may run here.
+      - name: Stamp the version
+        id: stamp
+        shell: bash
+        working-directory: source
+        env:
+          CI_VERSION: ${{ fromJSON(inputs.options).version }}
+          CI_BUILD_NUMBER: ${{ fromJSON(inputs.options).build_number || '' }}
+          CI_KIND: ${{ fromJSON(inputs.options).kind || '' }}
+        run: |
+          set -uo pipefail
+          log="${RUNNER_TEMP}/ci-work/prepare.log"
+          mkdir -p "${RUNNER_TEMP}/ci-work" && touch "${log}" && chmod 600 "${log}"
+          if ! bash "${GITHUB_WORKSPACE}/central-ci/scripts/ci/set-version.sh" < /dev/null >> "${log}" 2>&1; then
+            echo "prepare failed: set-version failed (see its log in Grafana)" >&2
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain --untracked-files=all -- .github .ci)" ]]; then
+            echo "prepare refused: set-version may not change .github or .ci" >&2
+            exit 1
+          fi
 
       - name: Prepare the write token for the one repository
         id: write_token
@@ -136,20 +167,64 @@ jobs:
           app-id: ${{ secrets.SOURCE_APP_ID }}
           private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           owner: StreamScapeTV
-          repositories: ${{ steps.admission.outputs.repository_name }}
+          repositories: ${{ steps.request.outputs.repository_name }}
           permission-contents: write
           permission-metadata: read
 
-      - name: Commit the version change if there is one and push the branch and the tag together
+      - name: Commit the version, tag it and push branch and tag together
         id: publish
         shell: bash
+        working-directory: source
         env:
-          REPOSITORY: ${{ inputs.repository }}
-          TAG: ${{ inputs.ref }}
-          PREPARATION: ${{ inputs.preparation }}
-          RELEASE_PUSH_TOKEN: ${{ steps.write_token.outputs.token }}
+          TOKEN: ${{ steps.write_token.outputs.token }}
+          BRANCH: ${{ inputs.ref }}
+          TAG: ${{ fromJSON(inputs.options).tag }}
         run: |
           set -Eeuo pipefail
-          sha="$(python3 central-ci-publish/scripts/ci/prepare_release.py publish --source publish-source --patch "${RUNNER_TEMP}/version.patch" --repository "${REPOSITORY}" --tag "${TAG}" --preparation "${PREPARATION}")"
-          [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]
-          printf 'source_sha=%s\n' "${sha}" >> "${GITHUB_OUTPUT}"
+          log="${RUNNER_TEMP}/ci-work/prepare.log"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "nothing to stamp: tagging the branch head as it is" | tee -a "${log}"
+          else
+            git -c core.hooksPath=/dev/null commit --quiet --no-verify -m "Prepare release ${TAG}"
+          fi
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          commit="$(git rev-parse HEAD)"
+          [[ "${commit}" =~ ^[0-9a-f]{40}$ ]]
+          header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${header#AUTHORIZATION: basic }"
+          # Not forced: a branch that moved or a tag that appeared meanwhile rejects both refs.
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="${header}" \
+            git -c core.hooksPath=/dev/null push --atomic --no-verify origin \
+            "HEAD:refs/heads/${BRANCH}" "refs/tags/${TAG}:refs/tags/${TAG}" >> "${log}" 2>&1
+          echo "pushed ${BRANCH} and ${TAG} at ${commit}" | tee -a "${log}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+
+      - name: Stop live log stream and flush the rest
+        if: ${{ always() }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: prepare
+
+      - name: stage prepare passed
+        if: ${{ success() }}
+        shell: bash
+        run: echo "prepare passed"
+
+      - name: stage prepare failed
+        if: ${{ failure() }}
+        shell: bash
+        run: |
+          echo "prepare failed: see the step above and the prepare log in Grafana (Loki)" >&2
+          exit 1
+
+      - name: Remove source, credentials and the log
+        if: ${{ always() }}
+        shell: bash
+        run: rm -rf -- source central-ci "${RUNNER_TEMP}/ci-work"

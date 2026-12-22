@@ -11,11 +11,6 @@ run-name: CI python ${{ inputs.request_id }}
         description: Request id chosen by the agent runner (appears in run-name and the log prefix)
         type: string
         required: true
-      preparation:
-        description: Release reservation from ci-broker for a release requested through Agent State; empty for every other request
-        type: string
-        required: false
-        default: ""
       repository:
         description: StreamScapeTV/<name>
         type: string
@@ -57,7 +52,6 @@ jobs:
     with:
       ecosystem: python
       request_id: ${{ inputs.request_id }}
-      preparation: ${{ inputs.preparation }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}

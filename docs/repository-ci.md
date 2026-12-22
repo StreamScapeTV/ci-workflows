@@ -455,14 +455,15 @@ The reset descriptor is lifecycle-only: it cannot change conformance expectation
 
 ## Release authorization boundary
 
-A release that Agent State requested reaches the entry workflows with the `preparation` input, which ci-broker
-sends and no other request has ([Preparing an Agent State release](../feature-specs/release.md#preparing-an-agent-state-release)).
-It is accepted only from the actor whose numeric id is the repository variable `RELEASE_BROKER_ACTOR_ID`, on the
-default branch. `prepare-release.yml` then tags the source before the ordinary release jobs run. In one job it runs
-the project's own `.ci/set-version.sh` in a depth-one checkout, before the write token exists, and takes whatever the
-script changed (the project decides which files carry the version; nothing here lists them). It refuses a result that
-touches `.git`, `.github` or `.ci`, or that adds a link, changes a mode or deletes a file. A new helper copy and a new
-clone then commit the change if there is one and push the branch and the new tag in one atomic push.
+Release preparation is a plain job ([Preparing an Agent State release](../feature-specs/release.md#preparing-an-agent-state-release)).
+Agent State queues it and ci-broker dispatches `prepare-release.yml` with `operation=prepare`, the integration branch
+as `ref` and `options` `{version, tag, build_number?, kind?, runner_label?}`. In one job it checks out the branch with
+a read-only token, refuses an existing tag, runs `scripts/ci/set-version.sh` (the project's own `.ci/set-version.sh
+--version X.Y.Z [--build-number N]` wins; otherwise the standard version field of the kind) before the write token
+exists, commits `Prepare release <tag>` if anything changed and pushes the branch and the new tag in one non-forced
+atomic push. When the job passes, Agent State records the tag (the release version it asked for); the release job then
+checks out that tag. The entry workflows no longer
+take a `preparation` input.
 
 `.ci/release.sh` is still the only generic product release entrypoint, but execution is separately
 authorized by Central and requires an admitted immutable tag. The repository owns release commands,
