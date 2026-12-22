@@ -2,8 +2,8 @@
 # ci-broker dispatches it by name and finds the run by the request id in run-name. It stamps options.version (and
 # options.build_number) into the integration branch with scripts/ci/set-version.sh (the project's own .ci/set-version.sh
 # wins), commits that if anything changed, and pushes the branch and the new tag options.tag together. The stamping runs
-# before any write token exists. ci-broker reads the stage from the "stage prepare ..." steps and the tag and commit from
-# the name of the "prepared <tag> <commit>" step. The job name is never an operation name.
+# before any write token exists. ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
+# State records the tag (the release version it asked for) and the release job checks it out. The job name is never an operation name.
 name: Central CI release preparation
 
 run-name: CI prepare-release ${{ inputs.request_id }}
@@ -211,12 +211,6 @@ jobs:
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: prepare
-
-      # ci-broker reads the tag and the commit from this step's name: ^prepared (\S+) ([0-9a-f]{40})$
-      - name: prepared ${{ steps.publish.outputs.tag }} ${{ steps.publish.outputs.commit }}
-        if: ${{ success() }}
-        shell: bash
-        run: echo "prepared the tag and the commit in this step's name"
 
       - name: stage prepare passed
         if: ${{ success() }}

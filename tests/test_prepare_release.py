@@ -38,11 +38,10 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
         operations = {"lint", "test", "build", "ui-test", "release", "prepare", "quality"}
         self.assertNotIn(self.job.get("name", self.job_id), operations)
 
-    def test_stage_steps_and_the_prepared_step(self):
+    def test_stage_steps(self):
         for name in ("stage prepare requested", "stage prepare passed", "stage prepare failed"):
             self.assertIn(name, self.names)
         self.assertEqual(self.names[0], "stage prepare requested")
-        self.assertIn("prepared ${{ steps.publish.outputs.tag }} ${{ steps.publish.outputs.commit }}", self.names)
         failed = self.job["steps"][self.names.index("stage prepare failed")]
         self.assertIn("failure()", failed["if"])
         self.assertIn("exit 1", failed["run"])

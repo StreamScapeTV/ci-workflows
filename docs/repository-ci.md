@@ -461,7 +461,8 @@ as `ref` and `options` `{version, tag, build_number?, kind?, runner_label?}`. In
 a read-only token, refuses an existing tag, runs `scripts/ci/set-version.sh` (the project's own `.ci/set-version.sh
 --version X.Y.Z [--build-number N]` wins; otherwise the standard version field of the kind) before the write token
 exists, commits `Prepare release <tag>` if anything changed and pushes the branch and the new tag in one non-forced
-atomic push. ci-broker reads the result from the step named `prepared <tag> <commit>`. The entry workflows no longer
+atomic push. When the job passes, Agent State records the tag (the release version it asked for); the release job then
+checks out that tag. The entry workflows no longer
 take a `preparation` input.
 
 `.ci/release.sh` is still the only generic product release entrypoint, but execution is separately
