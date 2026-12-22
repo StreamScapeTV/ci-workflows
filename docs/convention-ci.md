@@ -9,13 +9,14 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 
 - **One workflow per kind and stage:** `.github/workflows/<kind>-<stage>.yml`, dispatchable and reusable:
 
-  | kind | lint | build | test | ui-test | release |
-  | --- | --- | --- | --- | --- | --- |
-  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ store build + TestFlight/Play |
-  | xcode | ✓ | ✓ | ✓ | ✓ | ✓ archive + TestFlight |
-  | swiftpm | ✓ | ✓ | ✓ | – | – (stays on `library-package-release.yml`) |
-  | gradle | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
-  | node, python, dotnet | ✓ | ✓ | ✓ | – | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
+  | kind | lint | build | test | ui-test | quality | release |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ store build + TestFlight/Play |
+  | xcode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ archive + TestFlight |
+  | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (stays on `library-package-release.yml`) |
+  | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
+  | node, python | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
+  | dotnet | ✓ | ✓ | ✓ | – | – | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
 
   Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
   `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
@@ -26,9 +27,58 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   `CI_BUILD_NUMBER`, `CI_OUT`). Exit 78 reports a stage skipped. Everything shared stays in YAML and the composite
   actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node), the Loki log
   stream, and running the script with its log (`ci-run-script`). The two reusable workflows are `ci-kind-stage.yml`
-  (lint/build/test/ui-test) and `ci-kind-release.yml`.
+  (lint/build/test/ui-test/quality) and `ci-kind-release.yml`.
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
 - **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
+
+## Quality stage
+
+`quality` reports findings; it never gates a merge or a release. It runs **nightly or on demand** (Agent State or
+agent-client dispatches `<kind>-quality`), never on a push. No SonarQube or other server: the results are files, and
+Agent State imports them and deduplicates findings by fingerprint. The same script runs on a developer or agent
+machine: in the project folder, `<ci-workflows copy>/scripts/ci/<kind>/quality.sh`.
+
+Every `scripts/ci/<kind>/quality.sh` sources `scripts/ci/quality-common.sh`, which runs over the tracked files
+(`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages),
+**osv-scanner** (known vulnerabilities of the dependencies) and **gitleaks** (secrets in the Git history, redacted).
+The kind adds its own analyzers, each with the project's own configuration file; an architecture tool runs only when
+the project has its configuration:
+
+| kind | analyzers added (analyzer name) | runs only with |
+| --- | --- | --- |
+| flutter | `dart analyze --format=machine` with `analysis_options.yaml` (`flutter-analyze`), custom_lint (`custom-lint`) | custom_lint: `custom_lint:` in `pubspec.yaml` |
+| xcode, swiftpm | SwiftLint `--reporter sarif` (`swiftlint`), Periphery (`periphery`) | Periphery: `.periphery.yml` |
+| gradle | detekt `--report sarif:` (`detekt`), with `detekt.yml` or `config/detekt/detekt.yml` when present | – |
+| node | the project's ESLint (`eslint`), knip (`knip`), dependency-cruiser (`dependency-cruiser`) | dependency-cruiser: `.dependency-cruiser.{js,cjs,mjs,json}` |
+| python | ruff `--output-format sarif` (`ruff`), vulture (`vulture`), import-linter (`import-linter`) | import-linter: `.importlinter`, or `[tool.importlinter]` / `[importlinter]` in `pyproject.toml` / `setup.cfg` |
+
+Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
+as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.
+
+### Output contract
+
+* Every analyzer that ran writes **one SARIF 2.1.0 file** to `${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif` in the
+  project folder. `<analyzer>` is a short stable name: `lizard`, `cpd`, `osv`, `gitleaks`, `flutter-analyze`,
+  `custom-lint`, `swiftlint`, `periphery`, `detekt`, `eslint`, `knip`, `dependency-cruiser`, `ruff`, `vulture`,
+  `import-linter`. Tools without SARIF output (lizard, `dart analyze`, custom_lint, CPD XML, the Code Climate JSON of
+  knip and Periphery, ESLint JSON, dependency-cruiser JSON, import-linter, vulture) are converted by
+  `scripts/ci/quality_sarif.py`; CPD runs once per language and the parts are merged into `cpd.sarif`.
+* Every result's paths are relative to the project folder, and every result carries
+  `partialFingerprints["qualityFingerprint/v1"]`: a hash of the analyzer, rule, paths and message with numbers
+  removed (a repeated equal finding gets an index). It survives a line move and a changed metric, so a nightly run
+  does not create duplicates.
+* `${CI_QUALITY_OUT:-.quality}/summary.json` (`schemaVersion` 1) lists every analyzer in `analyzers[]`:
+  `name`, `ran` (`true|false`), `version` (the tool's own version line, `null` when unknown), `complete` (`true` when
+  it covered the whole project without reporting files it could not analyze), `results`, `sarif` (file name, `null`
+  when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
+  names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
+* A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
+* The stage **exits 0 when the tools ran, even when they found problems**. It exits non-zero only when a tool crashed
+  (an exit code outside that analyzer's "ran" codes, or output that cannot be read). Findings are data, not a failure.
+* `ci-kind-stage.yml` uploads `.quality/` (also `raw/`, the tools' own output) as the artifact
+  `quality-<request_id>`, also when the stage failed. Add `.quality/` to a project's `.gitignore` for local runs, or set
+  `CI_QUALITY_OUT` to a folder outside the project.
+
 
 ## Shared infrastructure steps (composite actions)
 
@@ -84,6 +134,7 @@ and always for iptv-apple, iptv-android and streamscape-media.
 
 - **Agent State:** the workflow name is `ci_kind + '-' + operation` (for example `flutter-test`). `remote_run` sends
   `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and `build_number`.
-- **ci-broker:** add the `<kind>-<stage>` names to its workflow allow-list.
+- **ci-broker:** add the `<kind>-<stage>` names to its workflow allow-list (for the quality stage:
+  `flutter-quality`, `xcode-quality`, `swiftpm-quality`, `gradle-quality`, `node-quality`, `python-quality`).
 - **agent-client:** when a project has no `.ci/<stage>.sh`, it runs `scripts/ci/<kind>/<stage>.sh` from its
   ci-workflows cache at `ci_scripts_ref`, with the same environment variables.

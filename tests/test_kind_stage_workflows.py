@@ -12,9 +12,10 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-KINDS = {"flutter": ("lint", "build", "test", "ui-test", "release"), "xcode": ("lint", "build", "test", "ui-test", "release"),
-         "swiftpm": ("lint", "build", "test"), "gradle": ("lint", "build", "test", "ui-test", "release"),
-         "node": ("lint", "build", "test", "release"), "python": ("lint", "build", "test", "release"),
+KINDS = {"flutter": ("lint", "build", "test", "ui-test", "quality", "release"),
+         "xcode": ("lint", "build", "test", "ui-test", "quality", "release"),
+         "swiftpm": ("lint", "build", "test", "quality"), "gradle": ("lint", "build", "test", "ui-test", "quality", "release"),
+         "node": ("lint", "build", "test", "quality", "release"), "python": ("lint", "build", "test", "quality", "release"),
          "dotnet": ("lint", "build", "test", "release")}
 OCI = ("node", "python", "dotnet")
 
@@ -48,12 +49,23 @@ class KindStageWorkflowTests(unittest.TestCase):
 
     def test_the_stage_job_carries_every_marker_the_broker_reads(self):
         names = [s.get("name", "") for s in load(WORKFLOWS / "ci-kind-stage.yml")["jobs"]["stage"]["steps"]]
-        for stage in ("lint", "build", "test", "ui-test"):
+        for stage in ("lint", "build", "test", "ui-test", "quality"):
             for state in ("requested", "passed", "failed", "skipped"):
                 self.assertIn(f"stage {stage} {state}", names)
         release = load(WORKFLOWS / "ci-kind-release.yml")["jobs"]
         self.assertIn("stage release requested", [s.get("name") for s in release["build"]["steps"]])
         self.assertEqual({"stage release passed", "stage release failed"} - {s.get("name") for s in release["publish"]["steps"]}, set())
+
+    def test_the_quality_stage_uploads_its_results_before_the_source_is_removed(self):
+        steps = load(WORKFLOWS / "ci-kind-stage.yml")["jobs"]["stage"]["steps"]
+        names = [s.get("name", "") for s in steps]
+        upload = steps[names.index("Upload the quality results")]
+        self.assertIn("upload-artifact@", upload["uses"])
+        self.assertEqual(upload["with"]["path"], "source/.quality/")
+        self.assertIn("always()", upload["if"])
+        self.assertLess(names.index("Upload the quality results"), names.index("Remove credentials, source and the stage log"))
+        action = (ROOT / "actions/ci-run-script/action.yml").read_text()
+        self.assertIn("ui-test|quality|release", action)
 
     def test_release_builds_once_and_publishes_that_file(self):
         jobs = load(WORKFLOWS / "ci-kind-release.yml")["jobs"]
