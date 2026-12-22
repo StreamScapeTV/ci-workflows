@@ -39,6 +39,7 @@ case "${tool} $*" in
     while test $# -gt 0; do case "$1" in -exportPath) out="$2" ;; esac; shift; done
     if test "${CI_ALTOOL_TYPE}" = ios; then touch "${out}/Runner.ipa"; else touch "${out}/Runner.pkg"; fi ;;
   "dpkg-deb"*) for last; do :; done; touch "${last}" ;;
+  "security find-identity"*) printf '%s\n' "${STUB_IDENTITIES:-}" ;;
 esac
 exit "${STUB_EXIT:-0}"
 """
@@ -75,12 +76,13 @@ class Sandbox:
         self.scripts = self.root / "scripts/ci"
         shutil.copytree(ROOT / "scripts/ci/flutter", self.scripts / "flutter")
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
+        shutil.copy(ROOT / "scripts/ci/apple_signing_keychain.py", self.scripts)
         if stub_publish:
             for name in ("play.sh", "testflight.sh", "registry.sh", "cloudflare.sh"):
                 (self.scripts / "publish" / name).write_text(PUBLISH_STUB)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for tool in ("flutter", "dart", "xcodebuild", "xcrun", "chromedriver", "xvfb-run", "dpkg-deb"):
+        for tool in ("flutter", "dart", "xcodebuild", "xcrun", "chromedriver", "xvfb-run", "dpkg-deb", "security"):
             (self.bin / tool).write_text(STUB)
             (self.bin / tool).chmod(0o755)
         self.log = self.root / "log"
@@ -184,6 +186,31 @@ class FlutterTargetScriptTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("APP_STORE_CONNECT_KEY_ID is required", result.stderr)
                 self.assertFalse([line for line in log if line.startswith(("xcodebuild", "publish/"))])
+
+    def test_xcode_runs_only_when_it_can_see_both_identities_of_the_signing_keychain(self):
+        box = Sandbox()
+        keychain = str(box.root / "signing.keychain-db")
+        identities = {kind: f'  1) 0A "{kind}: Example (ABCDE12345)"' for kind in ("Apple Development", "Apple Distribution")}
+        env = {"APP_STORE_CONNECT_KEY_ID": "KEY1", "APP_STORE_CONNECT_ISSUER_ID": "issuer1",
+               "APP_STORE_CONNECT_API_KEY_P8_BASE64": "ZmFrZS1rZXk=", "CI_SIGNING_KEYCHAIN": keychain}
+        for target in ("ios", "macos"):
+            with self.subTest(target=target):
+                home = box.root / f"home-{target}"
+                result, log = box.run("release", target, HOME=str(home), STUB_IDENTITIES="\n".join(identities.values()), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((home / "Library/Preferences").is_dir())
+                tools = [line for line in log if line.startswith(("security ", "xcodebuild "))]
+                self.assertEqual(tools[:3], ["security list-keychains -d user",
+                                             f"security list-keychains -d user -s {keychain}",
+                                             "security find-identity -v -p codesigning"])
+                self.assertTrue(tools[3].startswith("xcodebuild archive"))
+            for missing in identities:
+                with self.subTest(target=target, missing=missing):
+                    others = "\n".join(line for kind, line in identities.items() if kind != missing)
+                    result, log = box.run("release", target, HOME=str(box.root / "home"), STUB_IDENTITIES=others, **env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"no {missing} identity is visible to Xcode", result.stderr)
+                    self.assertFalse([line for line in log if line.startswith(("xcodebuild", "publish/"))])
 
     def test_the_linux_release_is_an_amd64_debian_package(self):
         if not shutil.which("dpkg-deb"):

@@ -16,6 +16,11 @@ temporary signing keychain. `apple_credential_preflight.py` (preflight and TestF
   `OTHER_CODE_SIGN_FLAGS` reaches codesign but not Xcode's identity lookup (proved on Xcode 27.2, 20 Dec 2026: the archive
   of directus-front 1.0.0_135 failed with "No signing certificate" while the identities were in the signing keychain).
   `tests/test_apple_signing_keychain.py` fails if any other script or workflow writes the default or the search list.
+- The search list is a preference of `HOME`, and a stage script runs under a private `HOME` (`actions/ci-run-script`), so
+  Xcode there does not see the list above. Before `xcodebuild`, `scripts/ci/flutter/archive-apple.sh` runs
+  `apple_signing_keychain.py for-xcode`: it puts the signing keychain on the list of that `HOME` and stops unless
+  `security find-identity -v -p codesigning` lists both an Apple Development and an Apple Distribution identity, because
+  Xcode creates a new certificate for one it does not find. No default keychain is set there.
 
 ## For repository scripts (`.ci/release.sh` and the like)
 

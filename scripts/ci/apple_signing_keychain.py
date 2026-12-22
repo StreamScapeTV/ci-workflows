@@ -12,11 +12,17 @@ Mac stays the default (Bitwarden, docker login and agents keep using it). The on
 ``add_to_search_list``: Xcode's automatic signing looks for identities only in that list (``--keychain`` reaches codesign,
 not Xcode's lookup), so the keychain is appended after the user's own entries for the job and taken out again before it
 is deleted. A repository test fails if any other script or workflow sets the user default keychain or search list.
+
+As a program, ``apple_signing_keychain.py for-xcode`` prepares the current ``HOME`` for Xcode's automatic signing: see
+``for_xcode``.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import secrets
+import subprocess
+import sys
 from typing import Callable
 
 DIRECTORY_NAME = "central-apple-signing-v1"
@@ -24,6 +30,7 @@ KEYCHAIN_NAME = "signing.keychain-db"
 ENV_PATH = "CI_SIGNING_KEYCHAIN"
 ENV_PASSWORD = "CI_SIGNING_KEYCHAIN_PASSWORD"
 IDENTITY_TRUST = ("-T", "/usr/bin/codesign", "-T", "/usr/bin/security")
+XCODE_IDENTITIES = ("Apple Development", "Apple Distribution")
 
 Command = Callable[[list[str]], bytes]
 
@@ -109,3 +116,34 @@ class SigningKeychain:
         if self.password is None:
             raise RuntimeError("signing keychain is not created")
         return self.password
+
+
+def _security(argv: list[str]) -> bytes:
+    return subprocess.run(argv, check=True, stdout=subprocess.PIPE).stdout
+
+
+def for_xcode(keychain: Path, home: Path, command: Command = _security) -> list[str]:
+    """Put the job's keychain on the search list of ``home`` and return the identity kinds Xcode would not find.
+
+    A stage script runs under a private HOME, and the search list is a preference of HOME, so the list the signing step
+    wrote for the runner's own HOME is not the one Xcode reads there. Xcode creates a new certificate in the Apple account
+    for an identity it does not find, so the caller must not run it unless this returns nothing.
+    """
+    (home / "Library" / "Preferences").mkdir(parents=True, exist_ok=True)  # without it the list is silently not saved
+    SigningKeychain(keychain, command).add_to_search_list()
+    # No keychain is named: this is the lookup over the search list, as Xcode does it.
+    found = command(["security", "find-identity", "-v", "-p", "codesigning"]).decode("utf-8", errors="replace")
+    return [kind for kind in XCODE_IDENTITIES if f'"{kind}: ' not in found]
+
+
+def main(argv: list[str]) -> int:
+    if argv != ["for-xcode"]:
+        return 2
+    missing = for_xcode(Path(os.environ[ENV_PATH]), Path(os.environ["HOME"]))
+    for kind in missing:
+        print(f"no {kind} identity is visible to Xcode: not building, so that it creates no certificate", file=sys.stderr)
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
