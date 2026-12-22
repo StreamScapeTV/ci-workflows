@@ -722,8 +722,11 @@ def ladder(args, options: dict) -> int:
         results[stage] = {"result": result, "reason": reason, "seconds": round(time.monotonic() - started, 1),
                           "log": str(log_dir / f"stage-{stage}.log")}
         ci_run_stage.status(f"stage {stage} finished result={result}{': ' + reason if reason else ''}")
-    if kind == "gradle" and _tracked_names(source).count("gradlew"):
-        subprocess.run(["./gradlew", "--stop"], cwd=source, capture_output=True, env=env_for("build"))
+    if kind == "gradle" and "gradlew" in ctx.names:  # the daemon the stages shared ends with the request
+        try:
+            subprocess.run(["./gradlew", "--stop"], cwd=source, capture_output=True, env=env_for("build"))
+        except OSError:
+            pass
     ok = write_result(out, args.operation, kind, results)
     ci_run_stage.status(f"request {'ok' if ok else 'failed'}")
     return 0 if ok else 1
