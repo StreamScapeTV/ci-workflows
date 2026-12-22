@@ -899,6 +899,8 @@ jobs:
         shell: bash
         env:
           SOURCE_REPOSITORY: ${{ inputs.repository }}
+          # the saving run restores the exact key only; every other run falls back to the newest entry
+          SAVES_CACHE: ${{ steps.cache_target.outputs.save_ref }}
         working-directory: source
         run: python3 ../central-ci/scripts/ci/apple_dependency_cache.py
 
@@ -909,6 +911,7 @@ jobs:
         with:
           path: ${{ steps.apple_default_cache.outputs.path }}
           key: ${{ steps.apple_default_cache.outputs.key }}
+          restore-keys: ${{ steps.apple_default_cache.outputs.restore_keys }}
 
       - name: Record native Apple dependency cache
         if: ${{ steps.apple_default_cache.outputs.enabled == 'true' }}
@@ -2029,8 +2032,8 @@ jobs:
 
       # The keys this target-branch run saved (ci-workflows #1235), for the prune_cache job: a save step that
       # ran and succeeded contributes its key. A feature branch, a tag or a pull request saves nothing, so the
-      # list stays empty and prune_cache does not run. The native Apple binary artifacts are not pruned: their
-      # key names no target branch and apple.yml's release saves the same kind (one entry per SwiftPM fingerprint). The Flutter SDK
+      # list stays empty and prune_cache does not run. The native Apple binary artifacts keep one entry per
+      # repository and machine (the newest SwiftPM fingerprint; owner 22 Dec 2026). The Flutter SDK
       # cache is not pruned either: its key names a version, not a repository or target branch, and a version another
       # repository still pins must stay (GitHub evicts unused versions by least recent use).
       - name: Collect saved CI cache keys
@@ -2042,10 +2045,11 @@ jobs:
           GRADLE_DEPS_KEY: ${{ steps.gradle_deps_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.deps_key || '' }}
           GRADLE_OUTPUTS_KEY: ${{ steps.gradle_outputs_cache_save.outcome == 'success' && steps.gradle_cache_identity.outputs.outputs_key || '' }}
           ANDROID_SDK_KEY: ${{ steps.android_sdk_cache_save.outcome == 'success' && steps.android_sdk_cache_identity.outputs.cache_key || '' }}
+          APPLE_BINARY_KEY: ${{ steps.apple_binary_cache_save.outcome == 'success' && steps.apple_default_cache.outputs.key || '' }}
         run: |
           set -Eeuo pipefail
           keys=""
-          for key in "${APPLE_COMPILATION_KEY}" "${GRADLE_DEPS_KEY}" "${GRADLE_OUTPUTS_KEY}" "${ANDROID_SDK_KEY}"; do
+          for key in "${APPLE_COMPILATION_KEY}" "${GRADLE_DEPS_KEY}" "${GRADLE_OUTPUTS_KEY}" "${ANDROID_SDK_KEY}" "${APPLE_BINARY_KEY}"; do
             if [[ "${key}" =~ ^[A-Za-z0-9._-]+$ ]]; then
               keys="${keys:+${keys} }${key}"
             fi

@@ -1,4 +1,14 @@
-"""Identity and paths for native SwiftPM binary artifact caching on macOS."""
+"""Identity and paths for native SwiftPM binary artifact caching on macOS.
+
+Key: apple-binary-artifacts-v1-<sha256(repository)[:16]>-<machine>-<SwiftPM fingerprint>. The fingerprint changes
+only with the package declarations (Package.resolved, Package.swift, the project's package references), never with
+a commit. One entry per repository and machine is kept (scripts/ci/ci_cache_prune.py deletes the superseded one).
+
+A run that may save (SAVES_CACHE=true: the source's cache target branch) restores the exact key only, so a new
+entry holds exactly the artifacts of its fingerprint and never accumulates earlier versions. Every other run also
+falls back to the repository's newest entry (restore_keys), so a branch that changes a dependency starts warm and
+downloads only the difference.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -40,7 +50,9 @@ def main() -> None:
     values = {'enabled': str(identity is not None).lower(), 'path': str(artifact_path)}
     if identity is not None:
         repository_key = hashlib.sha256(repository.encode()).hexdigest()[:16]
-        values['key'] = f'apple-binary-artifacts-v1-{repository_key}-{platform.machine()}-{identity}'
+        prefix = f'apple-binary-artifacts-v1-{repository_key}-{platform.machine()}-'
+        values['key'] = f'{prefix}{identity}'
+        values['restore_keys'] = '' if os.environ.get('SAVES_CACHE') == 'true' else prefix
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         for key, value in values.items():
             output.write(f'{key}={value}\n')
