@@ -1,61 +1,18 @@
 #!/usr/bin/env python3
-"""Central execution class of a macOS CI request, resolved from the repository being built.
+"""Runner label of a CI job: the label Agent State decided, as the agent runner sent it.
 
-The class is chosen by Central only: a reviewed repository allow-list maps a repository to a
-semantic class, and the class maps to fixed runner labels. No workflow input (request options,
-target, ref) can select a class or a label; the caller only names the repository.
-
-* ``macos-high-capacity``: the owner's persistent high-performance self-hosted Mac
-  (``[self-hosted, macOS, ARM64, macos-latest-xl]``), for the complete Streamscape Media library
-  workload (owner rule, codex-skills ``cards/media/product.md``).
-* ``macos-hosted``: GitHub-hosted ``macos-latest``, every other repository.
-
-``plan`` writes ``execution_class=<class>`` to ``$GITHUB_OUTPUT``; ``check`` fails when a stage
-job was handed a class that is not the one Central resolves for its repository.
-
-``runner-label`` (ci-workflows #1226) is what the live workflows use: it takes the runner label the agent runner read
-from Agent State (``get_ci_runner_label``) and sent as ``options.runner_label``, requires it, checks it against the reviewed labels
-and prints ``runner_label=<label>`` and ``host_class=<class>``. No workflow calls Agent State or the CI mirror for it.
+The agent runner (and ci-broker for tag pushes) reads ``get_ci_runner_label(repository, os)`` from Agent State and
+sends it as ``options.runner_label``. ``runner-label`` prints ``runner_label=<label>`` and ``host_class=<class>``;
+the job runs on that label. Agent State owns placement: any label it sends is used as sent. Known labels only add
+their OS and host class (exposed as ``CI_HOST_CLASS``); a known label of the other OS (one request reaches every leg
+of a multi-OS matrix) makes that leg use its OS default label. No workflow calls Agent State for it.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 
-HOSTED = "macos-hosted"
-HIGH_CAPACITY = "macos-high-capacity"
-
-# Reviewed class -> exact runs-on labels. The stage workflows hold the same mapping in one fixed
-# expression (a test keeps both equal); raw labels never come from a caller.
-RUNS_ON = {
-    HOSTED: ["macos-latest"],
-    HIGH_CAPACITY: ["self-hosted", "macOS", "ARM64", "macos-latest-xl"],
-}
-
-ORGANIZATION = "StreamScapeTV"
-# Reviewed allow-list of repository names in ORGANIZATION (exact, case-sensitive). Every repository not
-# listed keeps the hosted class.
-REPOSITORY_CLASS = {
-    "streamscape-media": HIGH_CAPACITY,
-}
-
-
-def resolve(repository: str) -> str:
-    owner, _, name = repository.partition("/")
-    if owner != ORGANIZATION:
-        return HOSTED
-    return REPOSITORY_CLASS.get(name, HOSTED)
-
-
-# Runner label of a request job (ci-workflows #1226/#1238, owner decision: GitHub workflows never call Agent State or the
-# CI mirror for it). The agent runner (and ci-broker for tag pushes) reads get_ci_runner_label(repository, os) from Agent State
-# and sends the label in the existing options dispatch input as options.runner_label (a string); it is required. The
-# label is the runs-on label (the owner's self-hosted runners carry the same labels). Each reviewed label maps to its OS
-# and the host class the restored workflows expose as CI_HOST_CLASS; an absent or unknown value is rejected. A known
-# label of the other OS (one request reaches every leg of a multi-OS matrix, e.g. the library-package readiness on macOS
-# and Linux) makes that leg use its OS default label; no repository decides a runner.
 LABEL_HOST = {
     "ubuntu-latest": ("linux", "linux-hosted"),
     "ubuntu-latest-xl": ("linux", "linux-high-capacity"),
@@ -79,16 +36,10 @@ def runner_label(host_os: str, options_raw: str) -> tuple[str, str, str]:
         options = json.loads(options_raw or "{}")
     except json.JSONDecodeError:
         raise RunnerLabelError("options must be one JSON object") from None
-    if not isinstance(options, dict):
-        raise RunnerLabelError("options must be one JSON object")
-    if RUNNER_LABEL_OPTION not in options:
-        raise RunnerLabelError("options.runner_label is required: the dispatcher must send the runner label from Agent State "
-                               f"(known: {', '.join(LABEL_HOST)})")
-    label = options[RUNNER_LABEL_OPTION]
-    if not isinstance(label, str) or label not in LABEL_HOST:
-        raise RunnerLabelError(f"options.runner_label {label!r} is not a known runner label "
-                               f"(known: {', '.join(LABEL_HOST)})")
-    label_os, host_class = LABEL_HOST[label]
+    label = options.get(RUNNER_LABEL_OPTION) if isinstance(options, dict) else None
+    if not isinstance(label, str) or not label:
+        raise RunnerLabelError("options.runner_label is required: the dispatcher sends the runner label from Agent State")
+    label_os, host_class = LABEL_HOST.get(label, (host_os, f"{host_os}-hosted"))
     if label_os != host_os:
         default = OS_DEFAULT_LABEL[host_os]
         return default, LABEL_HOST[default][1], "other-os"
@@ -98,47 +49,21 @@ def runner_label(host_os: str, options_raw: str) -> tuple[str, str, str]:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
-    plan = sub.add_parser("plan", help="write execution_class for the repository to $GITHUB_OUTPUT")
-    plan.add_argument("--repository", required=True)
-    check = sub.add_parser("check", help="fail unless the class is the one Central resolves for the repository")
-    check.add_argument("--repository", required=True)
-    check.add_argument("--execution-class", required=True)
     label = sub.add_parser("runner-label", help="print runner_label and host_class from options.runner_label")
     label.add_argument("--repository", required=True)
     label.add_argument("--host-os", required=True)
     label.add_argument("--options", default="{}", help="the request's options JSON object")
     args = parser.parse_args(argv)
-
-    if args.command == "runner-label":
-        try:
-            found, host_class, source = runner_label(args.host_os, args.options)
-        except RunnerLabelError as error:
-            print(f"::error title=CI runner label::{error} ({args.repository} {args.host_os})", file=sys.stderr)
-            return 1
-        if source == "other-os":
-            print(f"options.runner_label is not a {args.host_os} label: this {args.host_os} job uses the default label "
-                  f"{found} (ci-workflows #1238)", file=sys.stderr)
-        print(f"runner_label={found}")
-        print(f"host_class={host_class}")
-        return 0
-
-    expected = resolve(args.repository)
-    if args.command == "plan":
-        line = f"execution_class={expected}\n"
-        output = os.environ.get("GITHUB_OUTPUT")
-        if output:
-            with open(output, "a", encoding="utf-8") as handle:
-                handle.write(line)
-        print(f"execution class {expected} runs-on {json.dumps(RUNS_ON[expected])}")
-        return 0
-    if args.execution_class not in RUNS_ON:
-        print(f"unknown execution class {args.execution_class!r}", file=sys.stderr)
-        return 2
-    if args.execution_class != expected:
-        print(f"execution class {args.execution_class} is not the class Central resolves for this repository ({expected})",
-              file=sys.stderr)
+    try:
+        found, host_class, source = runner_label(args.host_os, args.options)
+    except RunnerLabelError as error:
+        print(f"::error title=CI runner label::{error} ({args.repository} {args.host_os})", file=sys.stderr)
         return 1
-    print(f"execution class {expected} matches the Central allow-list")
+    if source == "other-os":
+        print(f"options.runner_label is not a {args.host_os} label: this {args.host_os} job uses the default label "
+              f"{found} (ci-workflows #1238)", file=sys.stderr)
+    print(f"runner_label={found}")
+    print(f"host_class={host_class}")
     return 0
 
 

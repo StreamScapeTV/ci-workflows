@@ -28,7 +28,7 @@ input is rejected by GitHub):
 Options are validated against the semantic fields of `contracts/repository-ci-v1.json`
 (`product_target`, `build_configuration`, `test_selectors`, `ui_mode`, `release_kind`, ...) plus `scheme` for Xcode.
 `build_identity` is never an option: a Gradle or Xcode release derives it from the tag (section Native release).
-No commands, environment maps or secret names are representable; the one runner selector is `runner_label`, checked against the reviewed labels (ci-workflows #1226).
+No commands, environment maps or secret names are representable; the one runner selector is `runner_label`, used as Agent State sent it (ci-workflows #1226).
 Status, logs and cancel are plain GitHub run operations done by the runner backend.
 
 ## Layers
@@ -57,9 +57,9 @@ jobs take the runner label from the request (ci-workflows #1226; owner decision:
 or the CI mirror for it). The agent runner reads `get_ci_runner_label(repository, os)` from Agent State and sends the label in
 the existing `options` input as `options.runner_label` (a string); `central-ci-dispatch.yml` passes the options on as
 `request_options`. `ci_execution_class.py runner-label --repository <owner/name> --host-os linux|macos --options
-<json>` checks it against the reviewed labels (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->
-`linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` -> `macos-high-capacity`, exposed as
-`CI_HOST_CLASS`) and the job runs on it; an unknown label fails the run. The label is required (ci-workflows #1238): an absent label fails the run with `options.runner_label is required`.
+<json>` prints it and its host class (`ubuntu-latest` -> `linux-hosted`, `ubuntu-latest-xl` ->
+`linux-high-capacity`, `macos-latest` -> `macos-hosted`, `macos-latest-xl` -> `macos-high-capacity`, any other label
+`<os>-hosted`; exposed as `CI_HOST_CLASS`) and the job runs on it. Agent State decides placement, so any label is used as sent. The label is required (ci-workflows #1238): an absent label fails the run with `options.runner_label is required`.
 A known label of the other OS (the same options reach every leg of a multi-OS matrix, such as the library-package
 readiness on macOS and Linux) makes that leg use its OS default label (`ubuntu-latest` or `macos-latest`), with one log
 line; no repository decides a runner. `ci_validate_inputs.py` drops `runner_label` from the
@@ -71,7 +71,7 @@ TestFlight `execute` job, macOS), and `apple-swiftpm.yml` (macOS) each declare `
 have a hosted `resolve_host` job that runs `ci_execution_class.py runner-label` for the route's OS, as `repository.yml`
 does; the release job runs on its `runs_on` output. `central-ci-dispatch.yml` passes `inputs.options` to `apple.yml` and
 `android.yml`, and `library-package-release.yml` passes its `request_options` to `apple-swiftpm.yml`. The rules are the
-same: an absent or unknown label fails, a known label of the other OS uses this OS's default, and a label Agent State sends
+same: an absent label fails, a known label of the other OS uses this OS's default, and a label Agent State sends
 is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
 attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
 

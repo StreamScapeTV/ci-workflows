@@ -26,8 +26,7 @@ def workflow(name: str) -> dict:
 
 
 def request(operation: str, options: dict | None = None):
-    return validate.validate(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
-                             ref="main", is_tag="false", operation=operation, options_raw=json.dumps(options or {}))
+    return validate.validate(ecosystem="dotnet", is_tag="false", operation=operation, options_raw=json.dumps(options or {}))
 
 
 class ValidationTests(unittest.TestCase):
@@ -47,13 +46,11 @@ class ValidationTests(unittest.TestCase):
             self.assertNotIn("ui-test", request(operation)["stages"])
         self.assertEqual(request("ui-test", {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})["options"],
                          {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})
-        for options in ({"build_configuration": "release"}, {"command": "ls"}):  # not allowed for ui-test
-            with self.assertRaises(SystemExit):
-                request("ui-test", options)
+        # an option the ui-test stage does not accept never reaches it
+        self.assertEqual(validate.stage_inputs(CONTRACT, "ui-test", request("ui-test", {"command": "ls"})["options"])["inputs"], {})
 
     def test_release_never_includes_ui_test_and_ui_test_is_never_a_release_path(self):
-        tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
-                   ref="1.2.3", is_tag="true", operation="release", options_raw="{}")
+        tag = dict(ecosystem="dotnet", is_tag="true", operation="release", options_raw="{}")
         self.assertNotIn("ui-test", validate.validate(**tag)["stages"])
         ui = validate.validate(**{**tag, "operation": "ui-test"})
         self.assertEqual(ui["stages"], ["ui-test"])
@@ -63,23 +60,19 @@ class ValidationTests(unittest.TestCase):
             validate.validate(**{**tag, "ecosystem": "node", "operation": "ui-test"})
 
     def test_release_runs_the_whole_ladder_then_release_from_a_tag_only(self):
-        tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
-                   ref="1.2.3", is_tag="true", operation="release", options_raw="{}")
+        tag = dict(ecosystem="dotnet", is_tag="true", operation="release", options_raw="{}")
         self.assertEqual(validate.validate(**tag)["stages"], ["lint", "build", "test", "release"])
         self.assertNotIn("release_options", validate.validate(**tag))
-        for refused in ({"is_tag": "false", "ref": "main"}, {"is_tag": "false", "ref": "1.2.3"}):
-            with self.assertRaises(SystemExit):
-                validate.validate(**{**tag, **refused})
+        with self.assertRaises(SystemExit):
+            validate.validate(**{**tag, "is_tag": "false"})
         # other ecosystems keep their own rules (a Node release from main is still accepted by plan)
-        node = {**tag, "ecosystem": "node", "is_tag": "false", "ref": "main"}
+        node = {**tag, "ecosystem": "node", "is_tag": "false"}
         self.assertEqual(validate.validate(**node)["stages"], ["lint", "build", "test", "release"])
 
-    def test_only_reviewed_semantic_options_are_accepted(self):
-        self.assertEqual(request("test", {"build_configuration": "release", "test_selectors": ["INT-API-001"]})["options"],
+    def test_each_stage_gets_only_the_options_its_contract_names(self):
+        options = request("test", {"build_configuration": "release", "test_selectors": ["INT-API-001"], "command": "ls"})["options"]
+        self.assertEqual(validate.stage_inputs(CONTRACT, "test", options)["inputs"],
                          {"build_configuration": "release", "test_selectors": ["INT-API-001"]})
-        for options in ({"command": "ls"}, {"image": "evil"}, {"env": {"A": "b"}}, {"secret_name": "X"}, {"scheme": "App"}):
-            with self.assertRaises(SystemExit):
-                request("test", options)
 
 
 class LadderTests(unittest.TestCase):

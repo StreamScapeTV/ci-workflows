@@ -55,11 +55,11 @@ def git_repo(files: dict, executable=()) -> Path:
     return directory
 
 
-class RequestValidationTests(unittest.TestCase):
-    def check(self, ecosystem="gradle", **overrides):
-        arguments = dict(contract=CONTRACT, ecosystem=ecosystem, request_id="req-0123456789",
-                         repository="StreamScapeTV/example-app", ref="develop", is_tag="false",
-                         operation="build", options_raw="{}")
+class RequestParsingTests(unittest.TestCase):
+    """Agent State decides the request; the plan job only parses the stages and options later steps need."""
+
+    def check(self, ecosystem="node", **overrides):
+        arguments = dict(ecosystem=ecosystem, is_tag="false", operation="build", options_raw="{}")
         arguments.update(overrides)
         return validate.validate(**arguments)
 
@@ -67,29 +67,23 @@ class RequestValidationTests(unittest.TestCase):
         self.assertEqual(self.check(operation="build")["stages"], ["lint", "build"])
         self.assertEqual(self.check(operation="test")["stages"], ["lint", "build", "test"])
         self.assertEqual(self.check(operation="lint")["stages"], ["lint"])
+        for ecosystem in ("node", "python"):
+            self.assertEqual(self.check(ecosystem, operation="release", is_tag="true")["stages"],
+                             ["lint", "build", "test", "release"])
 
-    def test_requests_outside_the_reviewed_bound_fail_closed(self):
-        bad = [
-            dict(repository="evil/repo"), dict(repository="StreamScapeTV/" + "x y"), dict(request_id="x"),
-            dict(ref=""), dict(ref="a\nb"), dict(is_tag="maybe"), dict(operation="release"), dict(operation="check"),
-            dict(options_raw='{"command":"rm -rf /"}'), dict(options_raw='["x"]'),
-            dict(options_raw='{"test_selectors":["--evil"]}', operation="test"),
-            dict(options_raw='{"build_configuration":"debug","build_configuration":"release"}'),
-            dict(options_raw='{"test_selectors":["a.B"]}', operation="lint"),
-            dict(options_raw="x" * 5000),
-        ]
-        for overrides in bad:
+    def test_only_unparseable_requests_fail(self):
+        for overrides in (dict(operation="check"), dict(options_raw='["x"]'), dict(options_raw="{"),
+                          dict(ecosystem="gradle")):
             with self.subTest(overrides=overrides), self.assertRaises(SystemExit):
                 self.check(**overrides)
+        self.assertEqual(self.check(options_raw='{"anything":"x","runner_label":"y"}')["options"], {"anything": "x"})
 
     def test_options_project_onto_the_fields_each_stage_accepts(self):
-        result = self.check("xcode", operation="test", options_raw=json.dumps(
+        result = self.check(operation="test", options_raw=json.dumps(
             {"scheme": "App", "product_target": "macos", "build_configuration": "debug", "test_selectors": ["A.B"]}))
         build = validate.stage_inputs(CONTRACT, "build", result["options"])
         self.assertEqual(build, {"schemaVersion": 1, "inputs": {"product_target": "macos", "build_configuration": "debug"}})
         self.assertNotIn("scheme", json.dumps(validate.stage_inputs(CONTRACT, "test", result["options"])))
-        with self.assertRaises(SystemExit):
-            self.check("gradle", options_raw='{"scheme":"App"}')
 
 
 class StageResolutionTests(unittest.TestCase):
@@ -122,82 +116,6 @@ class StageResolutionTests(unittest.TestCase):
             stage.resolve("node", "test", git_repo({"package.json": "{", "package-lock.json": "{}"}), {})
         scripted = git_repo({"package.json": pkg, "package-lock.json": "{}", ".ci/test.sh": "#!/bin/sh\n"}, executable=(".ci/test.sh",))
         self.assertEqual(stage.resolve("node", "test", scripted, {})["mode"], "script")
-
-    def release(self, ecosystem, ref="1.2.3", is_tag="true", options_raw="{}"):
-        return validate.validate(contract=CONTRACT, ecosystem=ecosystem, request_id="req-0123456789",
-                                 repository="StreamScapeTV/example-app", ref=ref, is_tag=is_tag,
-                                 operation="release", options_raw=options_raw)
-
-    def test_release_is_an_operation_of_every_ecosystem(self):
-        for ecosystem in ("node", "python"):
-            ok = self.release(ecosystem)
-            self.assertEqual(ok["stages"], ["lint", "build", "test", "release"])
-            self.assertNotIn("release_options", ok)
-        for ecosystem, identity in (("xcode", "1.2.3_45"), ("gradle", "45")):
-            ok = self.release(ecosystem, ref="1.2.3_45", options_raw='{"release_kind":"prepare"}')
-            self.assertEqual(ok["stages"], ["lint", "build", "test", "release"])
-            self.assertEqual(ok["release_options"], {"release_kind": "prepare", "build_identity": identity})
-
-    def test_a_native_release_takes_its_identity_from_the_tag_only(self):
-        # Apple: the whole <marketing-version>_<build> tag (its .ci/release.sh splits it)
-        self.assertEqual(self.release("xcode", ref="1.0.0_281", options_raw='{"release_kind":"publish"}')["release_options"],
-                         {"release_kind": "publish", "build_identity": "1.0.0_281"})
-        # Android: the build number (versionCode) of the same tag form; any other tag (a VERSION) as it is
-        self.assertEqual(self.release("gradle", ref="1.0.0_281", options_raw='{"release_kind":"prepare"}')["release_options"],
-                         {"release_kind": "prepare", "build_identity": "281"})
-        self.assertEqual(self.release("gradle", ref="1.0.0_281", options_raw='{"release_kind":"prepare"}')["release_version"], "1.0.0")
-        self.assertNotIn("release_version", self.release("xcode", ref="1.0.0_281", options_raw='{"release_kind":"publish"}'))
-        # the release stage projection is exactly what .ci/release.sh reads as CI_INPUTS_JSON
-        options = self.release("xcode", ref="2.2.7", options_raw='{"release_kind":"prepare"}')["release_options"]
-        self.assertEqual(validate.stage_inputs(CONTRACT, "release", options),
-                         {"schemaVersion": 1, "inputs": {"release_kind": "prepare", "build_identity": "2.2.7"}})
-        self.assertEqual(validate.stage_inputs(CONTRACT, "build", options), {"schemaVersion": 1, "inputs": {}})
-        bad = [
-            dict(options_raw="{}"),  # release_kind comes from the CI profile and is required
-            dict(is_tag="false", ref="develop", options_raw='{"release_kind":"prepare"}'),  # never from a branch
-            dict(options_raw='{"release_kind":"prepare","build_identity":"9"}'),  # never chosen by the caller
-            dict(options_raw='{"release_kind":"ship"}'),
-            dict(ref="-1.0", options_raw='{"release_kind":"prepare"}'),  # outside the build_identity grammar
-        ]
-        for ecosystem in NATIVE_RELEASE:
-            for overrides in bad:
-                with self.subTest(ecosystem=ecosystem, overrides=overrides), self.assertRaises(SystemExit):
-                    self.release(ecosystem, **overrides)
-
-    def test_release_options_split_lower_stage_inputs_from_the_release_inputs(self):
-        # Run 45896599760 (iptv-apple 1.0.0_281): test/build need product_target, .ci/release.sh accepts exactly
-        # release_kind and build_identity. The lower stages get the request options per stage; the release only two.
-        cases = (
-            ("xcode", "1.0.0_281", {"release_kind": "publish", "product_target": "ios", "build_configuration": "release",
-                                    "scheme": "App"}, "1.0.0_281"),
-            ("gradle", "1.0.0_281", {"release_kind": "prepare", "product_target": "app", "build_configuration": "release"}, "281"),
-        )
-        for ecosystem, ref, options, identity in cases:
-            with self.subTest(ecosystem=ecosystem):
-                result = self.release(ecosystem, ref=ref, options_raw=json.dumps(options))
-                self.assertEqual(result["release_options"], {"release_kind": options["release_kind"], "build_identity": identity})
-                self.assertEqual(validate.stage_inputs(CONTRACT, "release", result["release_options"]),
-                                 {"schemaVersion": 1, "inputs": {"release_kind": options["release_kind"], "build_identity": identity}})
-                self.assertEqual(result["options"], options)
-                lower = {stage: validate.stage_inputs(CONTRACT, stage, result["options"])["inputs"] for stage in ("lint", "test", "build")}
-                self.assertEqual(lower["lint"], {"product_target": options["product_target"]})
-                self.assertEqual(lower["test"], {"product_target": options["product_target"], "build_configuration": "release"})
-                self.assertEqual(lower["build"], {"product_target": options["product_target"], "build_configuration": "release"})
-                for inputs in lower.values():
-                    self.assertNotIn("release_kind", inputs)
-                    self.assertNotIn("build_identity", inputs)
-        # a profile without lower-stage options (streamscape-media: test/build default to all, release to distribution)
-        media = self.release("xcode", ref="2.2.7", options_raw='{"release_kind":"prepare"}')
-        self.assertEqual(media["release_options"], {"release_kind": "prepare", "build_identity": "2.2.7"})
-        self.assertEqual(validate.stage_inputs(CONTRACT, "build", media["options"]), {"schemaVersion": 1, "inputs": {}})
-
-    def test_a_gradle_release_tag_that_is_not_version_underscore_build_is_refused_in_the_plan(self):
-        for ref in ("1.2.3", "v1.2.3_45", "1.2.3_0", "1_45", "1.2.3_45-rc"):
-            with self.subTest(ref=ref), self.assertRaises(SystemExit) as raised:
-                self.release("gradle", ref=ref, options_raw='{"release_kind":"prepare"}')
-            self.assertIn("<marketing-version>_<build>", str(raised.exception))
-        # Xcode keeps the tag as it is (a library VERSION tag stays valid there)
-        self.assertEqual(self.release("xcode", ref="2.2.7", options_raw='{"release_kind":"prepare"}')["release_options"]["build_identity"], "2.2.7")
 
     def test_the_native_release_stage_runs_only_the_repository_release_script(self):
         scripted = git_repo({"gradlew": "x", ".ci/release.sh": "#!/bin/sh\n"}, executable=(".ci/release.sh",))

@@ -1,8 +1,4 @@
-"""Central execution class macos-high-capacity (AS ci-workflows#1220): resolved from the repository only.
-
-The allow-list lives in Central (scripts/ci/ci_execution_class.py); these tests read it from there and use only
-the shared non-identifying repository fixtures (example-*, other) for every other repository.
-"""
+"""Runner label (scripts/ci/ci_execution_class.py runner-label): the label Agent State sends, used as sent."""
 from __future__ import annotations
 
 import argparse
@@ -10,21 +6,16 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
-import re
-import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 WORKFLOWS = ROOT / ".github/workflows"
-SELF_HOSTED = ["self-hosted", "macOS", "ARM64", "macos-latest-xl"]
 STORE_SECRETS = ("APPLE_TEAM_ID", "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_API_KEY_P8_BASE64")
 
 
@@ -39,49 +30,11 @@ execution = load("ci_execution_class")
 validate = load("ci_validate_inputs")
 run_stage = load("ci_run_stage")
 CONTRACT = json.loads((ROOT / "contracts/repository-ci-v1.json").read_text())
-ORG = execution.ORGANIZATION
-LISTED_NAME = sorted(name for name, cls in execution.REPOSITORY_CLASS.items() if cls == "macos-high-capacity")[0]
-LISTED_REPOSITORY = f"{ORG}/{LISTED_NAME}"
-HOSTED_REPOSITORY = f"{ORG}/example-app"
+REPOSITORY = "StreamScapeTV/example-app"
 
 
 def workflow(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / name).read_text())
-
-
-class MappingTests(unittest.TestCase):
-    def test_the_allow_list_maps_only_to_the_self_hosted_high_capacity_mac_and_everything_else_stays_hosted(self):
-        self.assertEqual(len(execution.REPOSITORY_CLASS), 1, "a new high-capacity repository is an owner decision")
-        self.assertEqual(set(execution.REPOSITORY_CLASS.values()), {"macos-high-capacity"})
-        self.assertEqual(execution.resolve(LISTED_REPOSITORY), "macos-high-capacity")
-        self.assertEqual(execution.RUNS_ON["macos-high-capacity"], SELF_HOSTED)
-        self.assertEqual(execution.RUNS_ON["macos-hosted"], ["macos-latest"])
-        for repository in (HOSTED_REPOSITORY, f"{ORG}/other", f"{ORG}/{LISTED_NAME}-fork", f"{ORG}/{LISTED_NAME.upper()}",
-                           f"{ORG.lower()}/{LISTED_NAME}", f"example/{LISTED_NAME}", f"{LISTED_REPOSITORY}/x", LISTED_NAME, ""):
-            with self.subTest(repository=repository):
-                self.assertEqual(execution.resolve(repository), "macos-hosted")
-
-    def test_plan_writes_only_the_class_and_check_fails_closed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            out = Path(directory) / "out"
-            env = {**os.environ, "GITHUB_OUTPUT": str(out)}
-            script = str(ROOT / "scripts/ci/ci_execution_class.py")
-            subprocess.run([sys.executable, script, "plan", "--repository", LISTED_REPOSITORY],
-                           check=True, capture_output=True, env=env)
-            subprocess.run([sys.executable, script, "plan", "--repository", HOSTED_REPOSITORY],
-                           check=True, capture_output=True, env=env)
-            self.assertEqual(out.read_text(), "execution_class=macos-high-capacity\nexecution_class=macos-hosted\n")
-
-            def check(repository, value):
-                return subprocess.run([sys.executable, script, "check", "--repository", repository, "--execution-class", value],
-                                      capture_output=True, text=True).returncode
-
-            self.assertEqual(check(LISTED_REPOSITORY, "macos-high-capacity"), 0)
-            self.assertEqual(check(HOSTED_REPOSITORY, "macos-hosted"), 0)
-            self.assertNotEqual(check(HOSTED_REPOSITORY, "macos-high-capacity"), 0)
-            self.assertNotEqual(check(LISTED_REPOSITORY, "macos-hosted"), 0)
-            self.assertNotEqual(check(LISTED_REPOSITORY, "macos-latest-xl"), 0)
-            self.assertNotEqual(check(LISTED_REPOSITORY, '["self-hosted"]'), 0)
 
 
 class NoCallerSelectionTests(unittest.TestCase):
@@ -99,19 +52,11 @@ class NoCallerSelectionTests(unittest.TestCase):
         for name in ("repository.yml", "maven.yml"):
             self.assertIn("central-ci/scripts/ci/ci_execution_class.py runner-label", (WORKFLOWS / name).read_text(), name)
 
-    def test_request_options_cannot_carry_a_class_or_runner_label(self):
-        for key in ("execution_class", "runs_on", "runs-on", "runner", "host_class", "labels"):
-            for value in ("macos-high-capacity", ["self-hosted", "macos-latest-xl"]):
-                with self.subTest(key=key, value=value), self.assertRaises(SystemExit):
-                    validate.validate(contract=CONTRACT, ecosystem="xcode", request_id="req-0123456789",
-                                      repository=HOSTED_REPOSITORY, ref="develop", is_tag="false",
-                                      operation="build", options_raw=json.dumps({key: value}))
-
 
 class RunnerLabelTests(unittest.TestCase):
     """ci-workflows #1226: runs-on is options.runner_label, sent by the agent runner (it reads Agent State itself)."""
 
-    def label(self, options, host_os="macos", repository=HOSTED_REPOSITORY):
+    def label(self, options, host_os="macos", repository=REPOSITORY):
         return execution.runner_label(host_os, json.dumps(options))
 
     def rejected(self, options, host_os="macos"):
@@ -128,15 +73,15 @@ class RunnerLabelTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertEqual(self.label({"runner_label": label, "product_target": "x"}, host_os),
                                  (label, host_class, "options"))
-        # the label decides, not the repository allow-list
-        self.assertEqual(self.label({"runner_label": "macos-latest"}, "macos", LISTED_REPOSITORY),
-                         ("macos-latest", "macos-hosted", "options"))
 
-    def test_an_unknown_label_is_rejected(self):
-        for value in ("self-hosted", "macos-latest-xxl", "", " ubuntu-latest", "MACOS-LATEST", None, 1,
-                      ["macos-latest"], {"label": "macos-latest"}):
+    def test_any_other_label_is_used_as_sent(self):
+        # Agent State decides placement: a label this repository does not know is the runs-on label as sent.
+        for value, host_os in (("self-hosted", "macos"), ("macos-latest-xxl", "macos"), ("big-linux", "linux")):
             with self.subTest(value=value):
-                self.assertIn("is not a known runner label", self.rejected({"runner_label": value}))
+                self.assertEqual(self.label({"runner_label": value}, host_os), (value, f"{host_os}-hosted", "options"))
+        for value in ("", None, 1, ["macos-latest"], {"label": "macos-latest"}):
+            with self.subTest(value=value):
+                self.assertIn("options.runner_label is required", self.rejected({"runner_label": value}))
         with self.assertRaises(execution.RunnerLabelError):
             execution.runner_label("macos", "[]")
         with self.assertRaises(execution.RunnerLabelError):
@@ -153,9 +98,8 @@ class RunnerLabelTests(unittest.TestCase):
             ("ubuntu-latest", "macos"): ("macos-latest", "macos-hosted"),
         }
         for (label, host_os), (default, host_class) in cases.items():
-            for repository in (HOSTED_REPOSITORY, LISTED_REPOSITORY):
-                with self.subTest(label=label, host_os=host_os, repository=repository):
-                    self.assertEqual(self.label({"runner_label": label}, host_os, repository), (default, host_class, "other-os"))
+            with self.subTest(label=label, host_os=host_os):
+                self.assertEqual(self.label({"runner_label": label}, host_os), (default, host_class, "other-os"))
 
     def test_multi_os_release_readiness_uses_the_label_on_its_os_and_the_default_on_the_other(self):
         # library-package-release.yml readiness runs a fixed macOS and Linux matrix with the same request options.
@@ -168,19 +112,18 @@ class RunnerLabelTests(unittest.TestCase):
         self.assertEqual(legs["linux"], ("ubuntu-latest", "linux-hosted", "other-os"))
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = execution.main(["runner-label", "--repository", LISTED_REPOSITORY, "--host-os", "linux", "--options", options])
+            code = execution.main(["runner-label", "--repository", REPOSITORY, "--host-os", "linux", "--options", options])
         self.assertEqual((code, out.getvalue()), (0, "runner_label=ubuntu-latest\nhost_class=linux-hosted\n"))
         self.assertEqual(err.getvalue().count("\n"), 1)
         self.assertIn("is not a linux label", err.getvalue())
 
     def test_an_absent_label_is_rejected_with_a_clear_message(self):
-        for repository in (LISTED_REPOSITORY, HOSTED_REPOSITORY):
-            for host_os in ("macos", "linux"):
-                for options in ("{}", "", '{"product_target": "x"}'):
-                    with self.subTest(repository=repository, host_os=host_os, options=options):
-                        with self.assertRaises(execution.RunnerLabelError) as caught:
-                            execution.runner_label(host_os, options)
-                        self.assertIn("options.runner_label is required", str(caught.exception))
+        for host_os in ("macos", "linux"):
+            for options in ("{}", "", '{"product_target": "x"}'):
+                with self.subTest(host_os=host_os, options=options):
+                    with self.assertRaises(execution.RunnerLabelError) as caught:
+                        execution.runner_label(host_os, options)
+                    self.assertIn("options.runner_label is required", str(caught.exception))
 
     def test_no_repository_runner_mapping_remains(self):
         for name in ("repository_host_class", "REPOSITORY_HOST_CLASS", "CLASS_LABEL"):
@@ -191,7 +134,7 @@ class RunnerLabelTests(unittest.TestCase):
         def run(*extra):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
-                code = execution.main(["runner-label", "--repository", LISTED_REPOSITORY, *extra])
+                code = execution.main(["runner-label", "--repository", REPOSITORY, *extra])
             return code, out.getvalue(), err.getvalue()
 
         self.assertEqual(run("--host-os", "linux", "--options", '{"runner_label": "ubuntu-latest-xl"}')[:2],
@@ -199,10 +142,8 @@ class RunnerLabelTests(unittest.TestCase):
         code, out, err = run("--host-os", "macos")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("options.runner_label is required", err)
-        code, out, err = run("--host-os", "macos", "--options", '{"runner_label": "big-mac"}')
-        self.assertEqual((code, out), (1, ""))
-        self.assertIn("::error", err)
-        self.assertIn("'big-mac' is not a known runner label", err)
+        self.assertEqual(run("--host-os", "macos", "--options", '{"runner_label": "big-mac"}')[:2],
+                         (0, "runner_label=big-mac\nhost_class=macos-hosted\n"))
 
     def test_the_helper_makes_no_network_call(self):
         source = (ROOT / "scripts/ci/ci_execution_class.py").read_text()
@@ -211,8 +152,7 @@ class RunnerLabelTests(unittest.TestCase):
 
     def test_stage_options_never_carry_the_runner_label(self):
         for ecosystem in ("node", "python"):
-            result = validate.validate(contract=CONTRACT, ecosystem=ecosystem, request_id="req-0123456789",
-                                       repository=HOSTED_REPOSITORY, ref="main", is_tag="false", operation="build",
+            result = validate.validate(ecosystem=ecosystem, is_tag="false", operation="build",
                                        options_raw=json.dumps({"runner_label": "ubuntu-latest-xl"}))
             self.assertNotIn("runner_label", result["options"], ecosystem)
 
@@ -281,13 +221,8 @@ class RunnerLabelWiringTests(unittest.TestCase):
                     stage = workflow(stage_file)
                     self.assertTrue((stage.get("on") or stage[True])["workflow_call"]["inputs"]["runner_label"]["required"])
                     self.assertEqual(stage["jobs"][stage_job]["runs-on"], "${{ inputs.runner_label }}")
-                    steps = stage["jobs"][stage_job]["steps"]
-                    check = next(s for s in steps if s.get("name") == "Assert reviewed Linux high-capacity runner")
-                    names = [s.get("name", "") for s in steps]
-                    self.assertLess(names.index(check["name"]), names.index("Check out Central CI contract and helpers"))
-                    self.assertEqual(check["if"], "${{ inputs.runner_label == 'ubuntu-latest-xl' }}")
-                    self.assertIn('test "${RUNNER_ENVIRONMENT}" = self-hosted', check["run"])
-                    self.assertIn('test "${RUNNER_OS}" = Linux', check["run"])
+                    names = [s.get("name", "") for s in stage["jobs"][stage_job]["steps"]]
+                    self.assertFalse([n for n in names if n.startswith("Assert reviewed")], "Agent State decides the runner")
 
 
 class SelfHostedSecretBoundaryTests(unittest.TestCase):
@@ -324,19 +259,12 @@ class PersistentHostHygieneTests(unittest.TestCase):
             args = argparse.Namespace(stage="test", home="", gradle_user_home="", git_config="", host_os="macos", work_dir=directory)
             self.assertEqual(run_stage.child_environment(args, {})["NSUnbufferedIO"], "YES")
 
-    def test_stage_processes_see_the_central_class_only_when_it_is_a_reviewed_macos_class(self):
+    def test_stage_processes_see_the_hosted_class_of_their_os(self):
         with tempfile.TemporaryDirectory() as directory:
-            def host_class(host_os, value):
+            for host_os in ("macos", "linux"):
                 args = argparse.Namespace(stage="build", home="", gradle_user_home="", git_config="",
                                           host_os=host_os, work_dir=directory)
-                with patch.dict(os.environ, {"CENTRAL_EXECUTION_CLASS": value}):
-                    return run_stage.child_environment(args, {})["CI_HOST_CLASS"]
-
-            self.assertEqual(host_class("macos", "macos-high-capacity"), "macos-high-capacity")
-            self.assertEqual(host_class("macos", "macos-hosted"), "macos-hosted")
-            self.assertEqual(host_class("macos", "macos-latest-xl"), "macos-hosted")
-            self.assertEqual(host_class("linux", "macos-high-capacity"), "linux-hosted")
-
+                self.assertEqual(run_stage.child_environment(args, {})["CI_HOST_CLASS"], f"{host_os}-hosted")
 
 if __name__ == "__main__":
     unittest.main()
