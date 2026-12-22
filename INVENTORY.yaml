@@ -70,6 +70,7 @@ actions:
   ci_failure_summary_action: actions/ci-failure-summary/action.yml
   private_git: actions/private-git/action.yml
   setup_tailscale: actions/setup-tailscale/action.yml
+  quality_tools: actions/quality-tools/action.yml
   s3_upload: actions/s3-upload/action.yml
   loki_log_stream: actions/loki-log-stream/action.yml
   dockerhub_read: actions/dockerhub-read/action.yml
