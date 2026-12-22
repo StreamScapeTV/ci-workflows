@@ -226,13 +226,18 @@ def _run(argv, cwd: Path, ok_codes=(0,), out_file: Path | None = None) -> tuple[
     return done.returncode in ok_codes, done.stdout, done.stderr.strip()[-500:] or f"exit {done.returncode}"
 
 
-def _version(argv, cwd: Path) -> str:
+def _version(argv, cwd: Path, marker: str | None = None) -> str:
+    """The tool's version line: the last line it prints, or, with ``marker``, the first line that contains it (PMD prints
+    a banner and the Java version around its own line)."""
     ok, out, _ = _run(argv, cwd)
-    return out.strip().splitlines()[-1].strip() if ok and out.strip() else "unknown"
+    lines = [line.strip() for line in out.splitlines() if line.strip()] if ok else []
+    if marker is not None:
+        lines = [line for line in lines if marker in line][:1]
+    return lines[-1] if lines else "unknown"
 
 
 def run_cpd(source: Path, out: Path, language: str) -> dict:
-    version = _version(["pmd", "--version"], source)
+    version = _version(["pmd", "--version"], source, marker="PMD")
     if shutil.which("pmd") is None:
         return result("cpd", version, "error", [], "pmd is not installed")
     raw = out / "cpd.xml"

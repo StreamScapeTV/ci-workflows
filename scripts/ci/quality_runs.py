@@ -4,8 +4,8 @@
 ``quality_sarif.py finish`` calls :func:`write_report` after it wrote the SARIF files: ``report.json`` is a list of
 ``{"analyzer", "run"}``, one per analyzer that ran, where ``run`` is exactly the ``p_run`` document of Agent State's
 ``report_quality_run``. This is the one converter from SARIF to that document: agent-client sends the file as written
-(it only sets what it decides itself: the job, branch, head, complete after the job's exit, and redaction), and the
-quality stage on GitHub sends it with ``send``.
+(it only sets what it decides itself: the job, branch, head, complete after the job's exit), and the quality stage on
+GitHub sends it with ``send``. Every message is redacted here (:func:`redact_text`), so both report it redacted.
 
 The run id is ``sha256("quality:<job>:<analyzer>:repository")`` as a UUID, so a resend is a repeat Agent State ignores.
 Branch, head and job come from ``CI_QUALITY_BRANCH``, ``CI_QUALITY_HEAD`` and ``CI_QUALITY_JOB`` (else the branch and
@@ -50,6 +50,71 @@ def head_bytes(text: str, limit: int) -> str:
     return text.encode()[:limit].decode("utf-8", errors="ignore")
 
 
+# ===== redaction: a finding's message may quote a secret from the code it read. The rules are agent-client's
+# (lib/jobs/redact.mjs of agent-state-supabase), the same patterns, so a message reported from GitHub is redacted as one sent by the client.
+_TOKEN = r"[A-Za-z0-9._~+\/=-]"
+_NOT_HEADER = rf"(?!(?:{_TOKEN}*[.~+\/=-])?Authorization:)"  # the name `Authorization:` is no token: the rule after Bearer needs it
+_NAME = r"(?:secret|token|password|passwd|passphrase|api[_-]?key|apikey|credential|private[_-]?key)"
+_KEYS = r"[A-Za-z0-9_.-]"
+_KNOWN = "|".join([
+    r"(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{10,}", r"AKIA[0-9A-Z]{16}\b", r"AIza[0-9A-Za-z_-]{35}\b", r"sk-[A-Za-z0-9_-]{20,}",
+    r"npm_[A-Za-z0-9]{30,}", r"xox[abprs]-[A-Za-z0-9-]{10,}", r"eyJ[\w-]+\.[\w-]+\.[\w-]*"])
+_A, _AI = re.ASCII, re.ASCII | re.IGNORECASE  # \b, \w and \d as JavaScript reads them
+SECRET_SHAPES = [
+    (re.compile(rf"\b(?:{_KNOWN})", _A), "[redacted]"),
+    # Bearer and Basic before Authorization: that rule takes the rest of its line, the word with it.
+    (re.compile(rf"\b(?:Bearer|Basic)\s+{_NOT_HEADER}{_TOKEN}{{6,}}", _AI), "[redacted]"),
+    (re.compile(r"\bAuthorization:\s*.*", _AI), "Authorization: [redacted]"),
+    (re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s:@]+:[^/\s]*@", _A), r"\1[redacted]@"),
+    (re.compile(r"(://)[^/\s:@]{20,}@", _A), r"\1[redacted]@"),
+    (re.compile(r"([?&](?:token|access_token|sig|signature|key|X-Amz-Signature|X-Amz-Credential)=)[^&\s]+", _AI), r"\1[redacted]"),
+    (re.compile(r"""(--?(?:password|passwd|passphrase|token|secret|api[_-]?key)(?:\s+|=))(?:"[^"]*"|'[^']*'|\S+)""", _AI), r"\1[redacted]"),
+    (re.compile(rf"""\b({_KEYS}{{0,64}}{_NAME}{_KEYS}{{0,64}}["']?)\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)""", _AI), r"\1=[redacted]"),
+    # a blob: a letter and a digit, at least 60 characters, its padding with it; the `NAME=` before a value is not part of it
+    (re.compile(r"\b(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{60,}={0,2}", _A), "[redacted]"),
+]
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # NUL cannot be stored, and the others are no text
+_KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+_TOKEN_NEXT = re.compile(r"\b(?:Bearer|Basic)\s*\Z", _AI)
+_FIRST_TOKEN = re.compile(rf"^(\s*){_NOT_HEADER}{_TOKEN}{{6,}}", _AI)
+LINE_CHARS, SCRUB_CHARS = 2000, 8000  # a longer line is cut; the window that is scrubbed
+
+
+def _cut_at(text: str, length: int) -> str:
+    """A cut never leaves the start of an unbroken run behind (it may be half a secret no pattern knows)."""
+    return re.sub(r"\S+\Z", "", text[:length]) + " [cut]"
+
+
+def _clean(raw: str) -> str:
+    text = _CONTROL.sub("", _ANSI.sub("", _cut_at(raw, SCRUB_CHARS) if len(raw) > SCRUB_CHARS else raw))
+    for pattern, replacement in SECRET_SHAPES:
+        text = pattern.sub(replacement, text)
+    return _cut_at(text, LINE_CHARS - 100) if len(text) > LINE_CHARS else text
+
+
+def redact_text(text: str) -> str:
+    """A text of several lines with its secrets redacted: a private key block is dropped whole, and a line that ends in
+    Bearer or Basic takes the token the next line starts with (agent-client's redactText)."""
+    lines, in_key, token_next = [], False, False
+    for raw in text.split("\n"):
+        plain = _ANSI.sub("", raw)
+        if token_next and plain.strip():
+            raw, token_next = _FIRST_TOKEN.sub(r"\1[redacted]", plain, count=1), False
+        if _TOKEN_NEXT.search(plain[-200:]):
+            token_next = True
+        if in_key:
+            in_key = not _KEY_END.search(plain)
+            continue
+        if _KEY_BEGIN.search(plain) and not _KEY_END.search(plain):
+            in_key = True
+            lines.append("[redacted private key]")
+            continue
+        lines.append(_clean(raw))
+    return "\n".join(lines)
+
+
 def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -76,7 +141,7 @@ def _text(message) -> str | None:
 
 
 def message_of(result: dict, rule: dict | None) -> str:
-    """The result's text, or the rule's message string with its arguments, or the rule's description; flattened, cut."""
+    """The result's text, or the rule's message string with its arguments, or the rule's description; redacted, flattened, cut."""
     rule, message = rule or {}, result.get("message") or {}
     raw = _text(message)
     if raw is None:
@@ -85,7 +150,7 @@ def message_of(result: dict, rule: dict | None) -> str:
         if named is not None:
             raw = re.sub(r"\{(\d+)\}", lambda m: str(args[int(m[1])]) if int(m[1]) < len(args) else "", named)
     raw = raw if raw is not None else _text(rule.get("shortDescription")) or result.get("ruleId") or "finding"
-    return head_bytes(re.sub(r"\s+", " ", str(raw)).strip(), MESSAGE_BYTES) or "finding"
+    return head_bytes(re.sub(r"\s+", " ", redact_text(str(raw))).strip(), MESSAGE_BYTES) or "finding"
 
 
 def _local(uri: str, base: str | None) -> str | None:

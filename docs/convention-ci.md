@@ -79,8 +79,9 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
   analyzer that ran, where `run` is exactly the `p_run` document of `report_quality_run` (`id`, `analyzer`, `scope`
   `repository`, `branch`, `head`, `job`, `outcome`, `complete`, `observed_at`, `finished_at`, `metrics` and at most
   5000 `findings`, worst first, each `rule`, `file`, `line`, `severity`, `message`). `scripts/ci/quality_runs.py` is
-  the one converter from SARIF to it; agent-client sends the file as written and only sets the job, branch, head,
-  `complete` after the job's exit, and redacts the messages. The `id` is `sha256("quality:<job>:<analyzer>:repository")`
+  the one converter from SARIF to it, and it redacts every message with agent-client's rules (the same patterns), so a run
+  sent from GitHub is redacted as one sent from a machine; agent-client sends the file as written and only sets the
+  job, branch, head and `complete` after the job's exit. The `id` is `sha256("quality:<job>:<analyzer>:repository")`
   as a UUID, so a resend is a repeat. `CI_QUALITY_JOB`, `CI_QUALITY_BRANCH`, `CI_QUALITY_HEAD` and
   `CI_QUALITY_STARTED_AT` set the job, branch, head and start (default: the folder's branch and head, the start of the
   script). Severity: a `security-severity` score first, else the SARIF level (error high, warning medium, note low,
