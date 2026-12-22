@@ -16,7 +16,6 @@ temporary signing keychain. `apple_credential_preflight.py` (preflight and TestF
   `OTHER_CODE_SIGN_FLAGS` reaches codesign but not Xcode's identity lookup (proved on Xcode 27.2, 20 Dec 2026: the archive
   of directus-front 1.0.0_135 failed with "No signing certificate" while the identities were in the signing keychain).
   `tests/test_apple_signing_keychain.py` fails if any other script or workflow writes the default or the search list.
-  `macos_keychain_guard.py` stays as the safety net for what a repository script does on its own.
 
 ## For repository scripts (`.ci/release.sh` and the like)
 

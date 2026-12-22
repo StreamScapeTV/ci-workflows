@@ -9,8 +9,7 @@ person who uses the machine. Setup is done by hand by the owner; no repository s
 A self-hosted runner runs each job as the user it is installed for, with that user's files and credentials; GitHub
 isolates only its hosted runners. A macOS job's credentials must therefore never land in the owner's native files: since
 ci-workflows #1241 `scripts/ci/repository_macos_netrc.py` writes no `~/.netrc` and gives git the credential per job
-through environment variables, and `scripts/ci/macos_keychain_guard.py` puts the user keychain context back after each
-job (and after a job that was killed). Caches (Xcode DerivedData, SwiftPM, Gradle, Docker layers, simulator devices) live
+through environment variables, and no Central script changes the user keychain search list or default keychain. Caches (Xcode DerivedData, SwiftPM, Gradle, Docker layers, simulator devices) live
 in the runner user's home: they stay on the machine and persist between jobs, so jobs stay fast without the GitHub cache.
 One runner per machine runs one job at a time, so jobs never share a keychain or device concurrently.
 

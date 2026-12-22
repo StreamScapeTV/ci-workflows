@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 RESTORED = (
     "central-ci-dispatch.yml", "repository-plan.yml", "repository.yml", "android.yml", "apple.yml",
-    "apple-binary.yml", "apple-swiftpm.yml", "maven.yml", "library-package-release.yml",
+    "apple-swiftpm.yml", "maven.yml", "library-package-release.yml",
 )
 SCRIPT = ROOT / "scripts/ci/central_ci_request.py"
 QUALITY_UPLOAD_SECRETS = {"AGENT_STATE_SUPABASE_URL": "AGENT_STATE_SUPABASE_URL",
@@ -224,7 +224,7 @@ class HandOffWiringTests(unittest.TestCase):
     def test_entry_workflows_call_the_restored_dispatch_with_the_broker_inputs(self):
         for ecosystem in ("gradle", "xcode"):
             entry = workflow(f"ci-{ecosystem}.yml")
-            self.assertEqual(list(entry["jobs"]), ["dispatch", "prepare", "dispatch_prepared", "report"])
+            self.assertEqual(list(entry["jobs"]), ["dispatch", "prepare", "dispatch_prepared"])
             job = entry["jobs"]["dispatch"]
             self.assertEqual(job["uses"], "./.github/workflows/central-ci-dispatch.yml")
             self.assertEqual(job["with"]["ecosystem"], ecosystem)

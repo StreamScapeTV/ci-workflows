@@ -12,7 +12,6 @@ import apple_signing_keychain as step  # noqa: E402
 
 # Only the runner-level safety net may write the user's lists (it puts them back as it found them), and the signing step
 # may append its own keychain to the search list for the job (Xcode's automatic signing looks nowhere else).
-SAFETY_NET = "scripts/ci/macos_keychain_guard.py"
 SIGNING_STEP = "scripts/ci/apple_signing_keychain.py"
 _GAP = r"(?:\\\n|[^\n])*?"  # anything up to the end of the command, across `\\` line continuations
 SETS_USER_LIST = re.compile(
@@ -103,7 +102,7 @@ class NoUserKeychainListChangeTests(unittest.TestCase):
         for base in ("scripts", ".github", "actions"):
             for path in sorted((ROOT / base).rglob("*")) if (ROOT / base).is_dir() else []:
                 relative = path.relative_to(ROOT).as_posix()
-                if not path.is_file() or relative == SAFETY_NET or path.suffix in (".png", ".pyc", ".zip"):
+                if not path.is_file() or path.suffix in (".png", ".pyc", ".zip"):
                     continue
                 text = path.read_text(encoding="utf-8", errors="ignore")
                 for match in (SETS_DEFAULT if relative == SIGNING_STEP else SETS_USER_LIST).finditer(text):

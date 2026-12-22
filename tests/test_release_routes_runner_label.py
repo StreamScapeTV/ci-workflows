@@ -1,6 +1,6 @@
 """Release routes take their runner from options.runner_label (ci-workflows #1240), like repository.yml and maven.yml.
 
-android.yml (Play), apple.yml (TestFlight), apple-swiftpm.yml and apple-binary.yml each have a hosted `resolve_host`
+android.yml (Play), apple.yml (TestFlight), and apple-swiftpm.yml each have a hosted `resolve_host`
 job that runs ci_execution_class.py runner-label for the route's OS; the release job runs on its result. The label
 comes from the agent runner; no workflow calls Agent State for it.
 """
@@ -32,9 +32,8 @@ ROUTES = {
     "apple.yml": ("execute", "macos", "macos-latest"),
     "android.yml": ("ci", "linux", "ubuntu-latest"),
     "apple-swiftpm.yml": ("publish", "macos", "macos-latest"),
-    "apple-binary.yml": ("publish", "macos", "macos-latest"),
 }
-APPLE_RELEASE = ("apple.yml", "apple-swiftpm.yml", "apple-binary.yml")
+APPLE_RELEASE = ("apple.yml", "apple-swiftpm.yml")
 
 
 def workflow(name: str) -> dict:
