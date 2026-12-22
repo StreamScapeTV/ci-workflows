@@ -11,7 +11,7 @@ name: Vault sync
   workflow_dispatch:
     inputs:
       names:
-        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64"
+        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64, REGISTRY_USERNAME, REGISTRY_WRITE_TOKEN"
         required: true
         type: string
 
@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64
+  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64,REGISTRY_USERNAME,REGISTRY_WRITE_TOKEN
 
 jobs:
   sync:
@@ -97,3 +97,22 @@ jobs:
           AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
           AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
         run: python3 central-ci/scripts/ci/vault_sync.py set GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64
+
+      # The registry names of a windows or linux release (NS-50.9) are the Forgejo registry credentials this repository
+      # already holds (FORGEJO_REGISTRY_*), stored in the vault under the release names, as the per-target release maps them.
+      - name: Copy REGISTRY_USERNAME
+        if: ${{ contains(steps.names.outputs.names, ',REGISTRY_USERNAME,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set REGISTRY_USERNAME
+      - name: Copy REGISTRY_WRITE_TOKEN
+        if: ${{ contains(steps.names.outputs.names, ',REGISTRY_WRITE_TOKEN,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.FORGEJO_REGISTRY_TOKEN }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set REGISTRY_WRITE_TOKEN
