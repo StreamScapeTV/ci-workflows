@@ -141,6 +141,48 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or
   Play already has. For OCI releases, the registry refuses an existing image or chart version.
 
+## GitHub Actions cache budget (owner, 22 Dec 2026)
+
+Every project's CI runs in ci-workflows, so all projects share **one 10 GB cache pool**. Once it is full GitHub evicts
+the least recently used entries and the stable caches go cold. The rules that keep it under the limit and warm:
+
+- **Bounded keys.** A key names the project (repository), the cache kind, the platform and a content fingerprint
+  (lockfile, toolchain, SwiftPM package declarations) or, for build outputs, the target-branch commit. It never names a
+  workflow run. Each family keeps **one entry per project, kind, platform and target branch** (the `ci-gradle` and
+  `ci-swiftpm` kinds of `actions/ci-cache`: one per slot).
+- **Restore falls back.** Every restore that is not the saving run also lists the family prefix as `restore-keys`, so a
+  dependency change on a branch starts from the project's newest entry and downloads only the difference. The saving
+  run of a content-hash cache (Apple binary artifacts, .NET packages) restores the exact key only, so its new entry
+  never accumulates earlier versions.
+- **Save only when it changed, only on the target branch.** A cache is saved only when its exact key was not restored
+  (`cache-hit` is not `true`, or `actions/ci-cache`'s lookup finds no entry), only by the project's cache target branch
+  (develop, or main without develop), never by a pull request, feature branch or tag, and only after a successful run.
+- **Superseded entries are deleted.** After a save, job `prune_cache` of `repository.yml` deletes the older entries of the
+  kinds it saved (`scripts/ci/ci_cache_prune.py`). Workflow `ci-cache-budget.yml` (daily at 03:41 UTC and on
+  dispatch, with a `dry_run` option) sweeps the whole pool the same way: per family, cache ref and group it keeps the
+  newest entry. Tool caches, the Flutter SDK and keys that match no family are never deleted. It logs each family's size
+  against the budget below and warns when a family or the pool passes it.
+- **Retired projects:** their entries are deleted by hand (`gh api -X DELETE repos/StreamScapeTV/ci-workflows/actions/caches/<id>`);
+  the iptv projects' caches were deleted on 22 Dec 2026.
+
+| Family | Key (prefix + varying part) | Kept | Budget |
+| --- | --- | --- | --- |
+| `apple-binary-artifacts` | `apple-binary-artifacts-v1-<sha256(repo)[:16]>-<machine>-` + SwiftPM fingerprint | 1 per project and machine | 2 GB |
+| `apple-compilation` | `apple-compilation-v1-<OS>-<arch>-<repo>-<target>-` + commit | 1 per project and target | 1 GB |
+| `gradle-deps` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-deps-` + fingerprint | 1 per project and target | 1.25 GB |
+| `gradle-outputs` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-outputs-` + fingerprint and commit | 1 per project and target | 0.5 GB |
+| `android-sdk` | `repository-android-sdk-v1-<OS>-<arch>-<repo>-<target>-` + fingerprint | 1 per project and target | 1 GB |
+| `ci-gradle` | `ci-gradle-v3-<OS>-<arch>-<repo hash>-` + Gradle version, fingerprint, day, slot | 1 per project and slot | 0.5 GB |
+| `ci-swiftpm` | `ci-swiftpm-v1-<OS>-<arch>-<repo hash>-` + fingerprint, day, slot | 1 per project and slot | 0.5 GB |
+| `ci-dotnet` | `ci-dotnet-{image,nuget,pnpm}-v1-...` + content hash | 1 per project and kind | 0.5 GB |
+| `flutter-sdk` | `flutter-sdk-v1-<OS>-<arch>-<version>` (never deleted) | 1 per version in use | 0.3 GB |
+| `tools` | `loki-alloy-...`, `action-setup-tailscale/...`, `setup-*-...` (never deleted) | 1 per version and platform | 0.45 GB |
+| **Pool** | | | **8 GB of 10 GB** |
+
+The budgets are compressed sizes as GitHub reports them, and the numbers in `BUDGETS` of `scripts/ci/ci_cache_prune.py`.
+Expected steady state on 22 Dec 2026 (kubepilot and directus-front Apple binary artifacts, about 1 GB each, plus the
+tool caches): about 2.4 GB.
+
 ## Opt-in and what stays
 
 Projects opt in through the Agent State setting `ci_kind`. The existing entries (`ci-gradle`, `ci-xcode`, `ci-node`,

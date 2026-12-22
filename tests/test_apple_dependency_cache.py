@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -67,7 +68,9 @@ class AppleDependencyCacheTests(unittest.TestCase):
                 self.assertEqual('\n'.join(l for l in identity['run'].splitlines() if 'CI_STEP_LOG_SH' not in l), ('python3 ../central-ci/scripts/ci/apple_dependency_cache.py' if name == 'repository.yml' else 'python3 "${CENTRAL_APPLE_HELPERS}/scripts/ci/apple_dependency_cache.py"'))
                 if name == 'repository.yml':
                     self.assertEqual(identity['working-directory'], 'source')
-                self.assertEqual(restore['with'], save['with'])
+                self.assertEqual({k: v for k, v in restore['with'].items() if k != 'restore-keys'}, save['with'])
+                self.assertEqual(restore['with']['restore-keys'], '${{ steps.apple_default_cache.outputs.restore_keys }}')
+                self.assertIn('SAVES_CACHE', identity['env'])
                 self.assertIn(f'steps.{command_step}.outcome', save['if'])
                 if name == 'repository.yml':
                     # ci-workflows #1219: the source's cache target branch (its default branch) saves; every
@@ -101,6 +104,30 @@ class AppleDependencyCacheTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('enabled=true', output.read_text())
             self.assertIn('key=apple-binary-artifacts-v1-', output.read_text())
+
+    def test_only_the_saving_run_restores_the_exact_key_alone(self):
+        # Owner 22 Dec 2026: a dependency change on a branch starts warm from the repository's newest entry; the
+        # target-branch run that saves starts from the exact key only, so its new entry never accumulates old versions.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            subprocess.run(['git', 'init', '-q', d], check=True)
+            (root / 'Package.resolved').write_text('{"pins":["one"]}')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+            results = {}
+            for saves in ('true', 'false', ''):
+                output = root.parent / f'{root.name}-out-{saves or "unset"}'
+                env = {**os.environ, 'SOURCE_REPOSITORY': 'fixture/app', 'GITHUB_OUTPUT': str(output),
+                       'SAVES_CACHE': saves}
+                subprocess.run(['python3', str(ROOT / 'scripts/ci/apple_dependency_cache.py')], cwd=root, env=env, check=True)
+                results[saves] = dict(line.split('=', 1) for line in output.read_text().splitlines())
+                output.unlink()
+            key = results['true']['key']
+            self.assertRegex(key, r'^apple-binary-artifacts-v1-' + hashlib.sha256(b'fixture/app').hexdigest()[:16] + r'-[A-Za-z0-9_]+-[0-9a-f]{64}$')
+            self.assertEqual(results['true']['restore_keys'], '')
+            prefix = key[:-64]
+            self.assertEqual(results['false']['restore_keys'], prefix)
+            self.assertEqual(results['']['restore_keys'], prefix)
+            self.assertEqual(results['false']['key'], key)
 
     def test_key_has_no_source_sha_and_paths_exclude_authentication_and_build_products(self):
         text = (ROOT / 'scripts/ci/apple_dependency_cache.py').read_text()
