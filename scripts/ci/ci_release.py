@@ -348,7 +348,13 @@ def main(argv=None) -> int:
             item.add_argument("--artifact", default="")
             item.add_argument("--version", default="", help="options.version: the release version (else VERSION)")
     args = parser.parse_args(argv)
-    return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)
+    try:
+        return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)
+    except SystemExit as stop:
+        if isinstance(stop.code, str) and args.log_path:  # the reason also goes to the stage log that Loki receives
+            with open(args.log_path, "a", encoding="utf-8") as log:
+                log.write(f"error: release {args.command} failed: {stop.code}\n")
+        raise
 
 
 if __name__ == "__main__":
