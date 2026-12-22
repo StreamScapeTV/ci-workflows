@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stamp release version X.Y.Z (and build number N, if given) into the project in the current directory
 # (prepare-release.yml; agent-client can run it locally the same way). Env: CI_VERSION, CI_BUILD_NUMBER, CI_KIND.
-# A project's own .ci/set-version.sh wins (called as: .ci/set-version.sh --version X.Y.Z [--build-number N]).
+# A project's own .ci/set-version.sh wins (called as: .ci/set-version.sh --version X.Y.Z --build-number N, N 0 for a plain
+# SemVer project, as the project scripts written for the earlier central preparation expect).
 # Otherwise the standard place of the kind (CI_KIND, else detected from the files). Nothing to stamp is fine.
 set -Eeuo pipefail
 version="${CI_VERSION:?CI_VERSION is required}"
@@ -12,7 +13,7 @@ kind="${CI_KIND:-}"
 
 if [[ -f .ci/set-version.sh ]]; then
   echo "set-version: running the project's .ci/set-version.sh"
-  exec bash .ci/set-version.sh --version "${version}" ${build:+--build-number "${build}"}
+  exec bash .ci/set-version.sh --version "${version}" --build-number "${build:-0}"
 fi
 
 if [[ -z "${kind}" ]]; then
