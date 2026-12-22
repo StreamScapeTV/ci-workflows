@@ -44,7 +44,7 @@ class NoCallerSelectionTests(unittest.TestCase):
         self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options", "preparation"})
         # AS#1225: the entry hands off to the restored dispatch; the restored repository workflows resolve the host
         # from the repository and OS only (ci_execution_class.py runner-label, Agent State get_ci_runner_label, #1226).
-        self.assertEqual(list(entry["jobs"]), ["dispatch", "prepare", "dispatch_prepared"])
+        self.assertEqual(list(entry["jobs"]), ["ci", "dispatch", "prepare", "dispatch_prepared"])
         self.assertEqual(entry["jobs"]["dispatch"]["uses"], "./.github/workflows/central-ci-dispatch.yml")
         text = (WORKFLOWS / "ci-xcode.yml").read_text()
         self.assertNotIn("self-hosted", text)
@@ -210,7 +210,8 @@ class RunnerLabelWiringTests(unittest.TestCase):
         plan = entry["jobs"]["plan"]
         self.assertEqual(plan["outputs"]["runner_label"], "${{ steps.runner.outputs.runner_label }}")
         step = next(s for s in plan["steps"] if s.get("id") == "runner")
-        self.assertIn('--host-os linux --options "${OPTIONS}"', step["run"])
+        self.assertIn('--host-os "${host_os}" --options "${OPTIONS}"', step["run"])
+        self.assertIn("xcode:*|swiftpm:*|flutter:ios|flutter:macos) host_os=macos", step["run"])
         for job_name, stage_file, stage_job in (("stages", "ci-stages.yml", "stages"), ("dotnet", "ci-dotnet-stage.yml", "stages"),
                                                 ("release", "ci-oci-release-stage.yml", "stage")):
             self.assertEqual(entry["jobs"][job_name]["with"]["runner_label"], "${{ needs.plan.outputs.runner_label }}")

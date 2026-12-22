@@ -1,8 +1,8 @@
-# Entry workflow Xcode (ci-broker allow-list: ci-gradle, ci-xcode, ci-python, ci-node). The broker dispatches it
-# with the request of `agent-runner ci run` or of a tag; it hands the request to the restored pre-20 Nov 2026
-# workflows (restore point e50c11e, AS#1225) through central-ci-dispatch.yml, which routes it to repository-plan /
-# repository (lint, test, build, ui-test, a repository release), android.yml (iptv-android Play release),
-# apple.yml (iptv-apple TestFlight release) or library-package-release.yml (streamscape-media Swift PM and Maven).
+# Entry workflow Xcode (ci-broker allow-list). lint, build, test and ui-test run the convention in ci-ecosystem.yml
+# (docs/convention-ci.md: scripts/ci/ci_run.py, build once, no .ci directory needed). Operation release and quality still go
+# to the restored pre-20 Nov 2026 workflows (restore point e50c11e, AS#1225) through central-ci-dispatch.yml, which routes
+# them to repository-plan / repository, android.yml (iptv-android Play release), apple.yml (iptv-apple TestFlight
+# release) or library-package-release.yml (streamscape-media Swift PM and Maven).
 # The runner finds the run by the request id in run-name.
 name: Central CI Xcode
 
@@ -55,8 +55,27 @@ permissions:
 # request on the same branch would cancel the first before any job starts.
 
 jobs:
+  # lint, build, test and ui-test: the convention (docs/convention-ci.md) in ci-ecosystem.yml, which runs scripts/ci/ci_run.py
+  # (no .ci directory needed; a tracked .ci/<op>.sh still overrides one stage). The kind is options.ci_kind, else detected
+  # (a Flutter project on this entry runs as flutter).
+  ci:
+    if: ${{ inputs.preparation == '' && contains(fromJSON('["lint","build","test","ui-test"]'), inputs.operation) }}
+    # Not an operation name: ci-broker then reads the stages from the "stage <op> ..." steps of the called jobs.
+    name: xcode
+    uses: ./.github/workflows/ci-ecosystem.yml
+    with:
+      ecosystem: ""
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      operation: ${{ inputs.operation }}
+      options: ${{ inputs.options }}
+    secrets: inherit
+
+  # release and quality stay on the restored workflows for now (the iptv-* release routes; design step 7 moves the rest).
   dispatch:
-    if: ${{ inputs.preparation == '' }}
+    if: ${{ inputs.preparation == '' && !contains(fromJSON('["lint","build","test","ui-test"]'), inputs.operation) }}
     name: ${{ inputs.operation }}
     # repository.yml's prune_cache job deletes superseded CI cache entries (ci-workflows #1235) and needs
     # actions: write; a called workflow gets at most its caller's permissions. Every other job of the call

@@ -55,9 +55,9 @@ class ValidationTests(unittest.TestCase):
         ui = validate.validate(**{**tag, "operation": "ui-test"})
         self.assertEqual(ui["stages"], ["ui-test"])
         self.assertNotIn("release", ui["stages"])
-        # other ecosystems keep rejecting it
-        with self.assertRaises(SystemExit):
-            validate.validate(**{**tag, "ecosystem": "node", "operation": "ui-test"})
+        # the convention kinds put ui-test on the ladder below release (docs/convention-ci.md)
+        self.assertEqual(validate.validate(**{**tag, "ecosystem": "node", "operation": "ui-test"})["stages"],
+                         ["build", "test", "ui-test"])
 
     def test_release_runs_the_whole_ladder_then_release_from_a_tag_only(self):
         tag = dict(ecosystem="dotnet", is_tag="true", operation="release", options_raw="{}")
@@ -67,7 +67,7 @@ class ValidationTests(unittest.TestCase):
             validate.validate(**{**tag, "is_tag": "false"})
         # other ecosystems keep their own rules (a Node release from main is still accepted by plan)
         node = {**tag, "ecosystem": "node", "is_tag": "false"}
-        self.assertEqual(validate.validate(**node)["stages"], ["lint", "build", "test", "release"])
+        self.assertEqual(validate.validate(**node)["stages"], ["build", "test", "ui-test", "release"])
 
     def test_each_stage_gets_only_the_options_its_contract_names(self):
         options = request("test", {"build_configuration": "release", "test_selectors": ["INT-API-001"], "command": "ls"})["options"]

@@ -1,11 +1,11 @@
-# The one Central CI workflow of the ecosystems node, python and dotnet. Each entry workflow (ci-node.yml, ci-python.yml,
-# ci-dotnet.yml: the names ci-broker dispatches and finds the run by) only calls this with its ecosystem. All requested stages run
-# in ONE job: ci-stages.yml for node and python (one install, then the stages as parallel processes; docs/ci-conventions/node.md,
-# python.md need no .ci directory), ci-dotnet-stage.yml for dotnet (the repository's own tracked .ci/<stage>.sh in a Central-fixed
-# toolchain container, one stage after the other; docs/ci-conventions/dotnet.md). Lint never fails a build/test request.
-# Operation release runs that ladder, then (dotnet only, for a repository that tracks .ci/production-backup-rehearsal.sh) the
-# production-backup rehearsal gate, then the Central image+Helm release stage (ci-oci-release-stage.yml; tag only, tag = root
-# VERSION). Dotnet operation ui-test is outside the ladder: it runs only the repository's tracked .ci/test-ui.sh.
+# The one Central CI workflow behind every entry (ci.yml, and the entry names ci-broker already dispatches: ci-node.yml,
+# ci-python.yml, ci-dotnet.yml, ci-gradle.yml, ci-xcode.yml). docs/convention-ci.md: the project kind is options.ci_kind
+# (Agent State), else the entry's ecosystem, else scripts/ci/ci_kind.py detection on the source. Every kind but dotnet runs
+# its whole ladder in ONE job (ci-stages.yml -> scripts/ci/ci_run.py: build once, test and ui-test reuse it, the stages in
+# options.skip that already passed are not run again; no .ci directory needed). Dotnet keeps its toolchain-container job
+# (ci-dotnet-stage.yml, docs/ci-conventions/dotnet.md) and production-backup rehearsal gate. Operation release of node,
+# python and dotnet runs that ladder, then the Central image+Helm release stage (ci-oci-release-stage.yml; tag only, tag =
+# root VERSION). scripts/ci is checked out at options.ci_scripts_ref when given, else at this workflow's commit.
 # ci-broker reads the stages from the static "stage <op> ..." steps of the stage and release jobs.
 name: Central CI ecosystem
 
@@ -13,9 +13,10 @@ name: Central CI ecosystem
   workflow_call:
     inputs:
       ecosystem:
-        description: node, python or dotnet
+        description: Kind fixed by the entry (node, python, dotnet), or empty to use options.ci_kind or detection
         type: string
-        required: true
+        required: false
+        default: ""
       request_id:
         type: string
         required: true
@@ -49,9 +50,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      kind: ${{ steps.validate.outputs.kind }}
       stages: ${{ steps.validate.outputs.stages }}
       options: ${{ steps.validate.outputs.options }}
       job_stages: ${{ steps.validate.outputs.job_stages }}
+      top: ${{ steps.validate.outputs.top }}
+      skip: ${{ steps.validate.outputs.skip }}
+      scripts_ref: ${{ steps.validate.outputs.scripts_ref }}
       runner_label: ${{ steps.runner.outputs.runner_label }}
     steps:
       - name: Check out Central CI contract and helpers
@@ -65,51 +70,117 @@ jobs:
             scripts/ci
             contracts
 
+      - name: Resolve the project kind given by the request
+        id: given
+        shell: bash
+        env:
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+          OPTIONS: ${{ inputs.options }}
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          set -Eeuo pipefail
+          [[ "${REPOSITORY}" =~ ^StreamScapeTV/[A-Za-z0-9_.-]{1,100}$ ]] || { echo "repository must be StreamScapeTV/<name>" >&2; exit 2; }
+          printf 'name=%s\n' "${REPOSITORY#*/}" >> "${GITHUB_OUTPUT}"
+          kind="$(jq -r 'if type == "object" then (.ci_kind // "") else "" end' <<<"${OPTIONS}" 2>/dev/null || true)"
+          printf 'kind=%s\n' "${kind:-${ECOSYSTEM}}" >> "${GITHUB_OUTPUT}"
+
+      # Detection needs only the tracked file names of the source (no blobs).
+      - name: Prepare source token for kind detection
+        id: token
+        if: ${{ steps.given.outputs.kind == '' }}
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          repositories: ${{ steps.given.outputs.name }}
+          permission-contents: read
+          permission-metadata: read
+
+      - name: Check out the source file names for kind detection
+        if: ${{ steps.given.outputs.kind == '' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          token: ${{ steps.token.outputs.token }}
+          path: source
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /VERSION
+          persist-credentials: false
+
       - name: Parse request
         id: validate
         shell: bash
         env:
-          ECOSYSTEM: ${{ inputs.ecosystem }}
+          GIVEN_KIND: ${{ steps.given.outputs.kind }}
           IS_TAG: ${{ inputs.is_tag }}
           OPERATION: ${{ inputs.operation }}
           OPTIONS: ${{ inputs.options }}
+          SELF_SHA: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
-          result="$(python3 central-ci/scripts/ci/ci_validate_inputs.py --ecosystem "${ECOSYSTEM}")"
+          kind="${GIVEN_KIND}"
+          if test -z "${kind}"; then
+            kind="$(python3 central-ci/scripts/ci/ci_kind.py detect source)"
+          fi
+          echo "project kind: ${kind}"
+          case "${OPERATION}:${kind}" in
+            release:node|release:python|release:dotnet) ;;
+            release:*) echo "release of a ${kind} project runs through central-ci-dispatch until the shared release steps land (design step 7)" >&2; exit 2 ;;
+          esac
+          result="$(python3 central-ci/scripts/ci/ci_validate_inputs.py --ecosystem "${kind}")"
+          stages="$(jq -c '.stages' <<<"${result}")"
+          scripts_ref="$(jq -r '.scripts_ref' <<<"${result}")"
           {
-            printf 'stages=%s\n' "$(jq -c '.stages' <<<"${result}")"
+            printf 'kind=%s\n' "${kind}"
+            printf 'stages=%s\n' "${stages}"
             printf 'options=%s\n' "$(jq -c '.options' <<<"${result}")"
-            printf 'job_stages=%s\n' "$(jq -c 'map(select(. != "release"))' <<<"$(jq -c '.stages' <<<"${result}")")"
+            printf 'job_stages=%s\n' "$(jq -c 'map(select(. != "release"))' <<<"${stages}")"
+            printf 'top=%s\n' "$(jq -r 'map(select(. != "release")) | last // ""' <<<"${stages}")"
+            printf 'skip=%s\n' "$(jq -r '.skip' <<<"${result}")"
+            printf 'scripts_ref=%s\n' "${scripts_ref:-${SELF_SHA}}"
           } >> "${GITHUB_OUTPUT}"
 
       # The runs-on label of the stage and release jobs (ci-workflows #1226): options.runner_label, which the agent
       # runner reads from Agent State (get_ci_runner_label) and sends; an absent label fails the run. No job calls
-      # Agent State.
+      # Agent State. Apple kinds (and Flutter for ios/macos) run on macOS, every other kind on Linux.
       - name: Resolve runner label
         id: runner
         shell: bash
         env:
           REPOSITORY: ${{ inputs.repository }}
           OPTIONS: ${{ inputs.options }}
+          KIND: ${{ steps.validate.outputs.kind }}
         run: |
           set -Eeuo pipefail
+          host_os=linux
+          target="$(jq -r '.product_target // ""' <<<"${OPTIONS}")"
+          case "${KIND}:${target}" in
+            xcode:*|swiftpm:*|flutter:ios|flutter:macos) host_os=macos ;;
+          esac
           resolved="$(python3 central-ci/scripts/ci/ci_execution_class.py runner-label \
-            --repository "${REPOSITORY}" --host-os linux --options "${OPTIONS}")"
+            --repository "${REPOSITORY}" --host-os "${host_os}" --options "${OPTIONS}")"
           echo "${resolved}"
           grep '^runner_label=' <<<"${resolved}" >> "${GITHUB_OUTPUT}"
 
   stages:
     needs: plan
-    if: ${{ inputs.ecosystem != 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ needs.plan.outputs.kind != 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-stages.yml
     with:
-      ecosystem: ${{ inputs.ecosystem }}
+      kind: ${{ needs.plan.outputs.kind }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation }}
+      top: ${{ needs.plan.outputs.top }}
+      skip: ${{ needs.plan.outputs.skip }}
+      scripts_ref: ${{ needs.plan.outputs.scripts_ref }}
       options: ${{ needs.plan.outputs.options }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
@@ -126,7 +197,7 @@ jobs:
 
   dotnet:
     needs: plan
-    if: ${{ inputs.ecosystem == 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ needs.plan.outputs.kind == 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-dotnet-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -155,7 +226,7 @@ jobs:
   # passed to this job only (never to the ladder stages and never to the release job).
   rehearsal:
     needs: [plan, dotnet]
-    if: ${{ !cancelled() && inputs.ecosystem == 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.outputs.kind == 'dotnet' && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.dotnet.result == 'success' }}
     uses: ./.github/workflows/ci-dotnet-rehearsal-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -217,16 +288,18 @@ jobs:
 
   stages_prepared:
     needs: [plan, prepare]
-    if: ${{ inputs.ecosystem != 'dotnet' && inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ needs.plan.outputs.kind != 'dotnet' && inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-stages.yml
     with:
-      ecosystem: ${{ inputs.ecosystem }}
+      kind: ${{ needs.plan.outputs.kind }}
       request_id: ${{ inputs.request_id }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stages: ${{ needs.plan.outputs.job_stages }}
-      top: ${{ inputs.operation }}
+      top: ${{ needs.plan.outputs.top }}
+      skip: ${{ needs.plan.outputs.skip }}
+      scripts_ref: ${{ needs.plan.outputs.scripts_ref }}
       options: ${{ needs.plan.outputs.options }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
@@ -243,7 +316,7 @@ jobs:
 
   dotnet_prepared:
     needs: [plan, prepare]
-    if: ${{ inputs.ecosystem == 'dotnet' && inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
+    if: ${{ needs.plan.outputs.kind == 'dotnet' && inputs.preparation != '' && needs.plan.outputs.job_stages != '[]' }}
     uses: ./.github/workflows/ci-dotnet-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -268,7 +341,7 @@ jobs:
 
   rehearsal_prepared:
     needs: [plan, prepare, dotnet_prepared]
-    if: ${{ inputs.ecosystem == 'dotnet' && inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') }}
+    if: ${{ needs.plan.outputs.kind == 'dotnet' && inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') }}
     uses: ./.github/workflows/ci-dotnet-rehearsal-stage.yml
     with:
       request_id: ${{ inputs.request_id }}

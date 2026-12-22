@@ -1,0 +1,69 @@
+# The generic entry workflow (docs/convention-ci.md): one workflow for every standard project. The project kind is
+# options.ci_kind (Agent State), else detected from the source (scripts/ci/ci_kind.py). The agent runner or ci-broker
+# dispatches it and finds the run by the request id in run-name. Everything runs in ci-ecosystem.yml, which runs
+# scripts/ci/ci_run.py (the same script agent-client runs locally). ci-node, ci-python, ci-dotnet, ci-gradle and
+# ci-xcode stay as one-job callers of the same ci-ecosystem.yml during the transition.
+name: Central CI
+
+run-name: CI ${{ inputs.request_id }}
+
+"on":
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Request id chosen by the agent runner (appears in run-name and the log prefix)
+        type: string
+        required: true
+      preparation:
+        description: Release reservation from ci-broker for a release requested through Agent State; empty for every other request
+        type: string
+        required: false
+        default: ""
+      repository:
+        description: StreamScapeTV/<name>
+        type: string
+        required: true
+      ref:
+        description: Branch or tag name
+        type: string
+        required: true
+      is_tag:
+        description: "true or false"
+        type: string
+        required: true
+      operation:
+        description: Operation lint, or build, test, ui-test or release; every rung below it runs first as a stage (build < test < ui-test < release) unless options.skip names it
+        type: string
+        required: true
+      target:
+        description: Profile target the runner may send; accepted for compatibility and ignored (this workflow is the target)
+        type: string
+        required: false
+        default: ""
+      options:
+        description: JSON object of reviewed semantic options
+        type: string
+        required: false
+        default: "{}"
+
+permissions:
+  contents: read
+
+# No workflow-level concurrency (ci-workflows #1231): the agent runner decides what runs per project and
+# branch and cancels by request id; no workflow cancels another request.
+
+jobs:
+  ci:
+    # Not an operation name: ci-broker then reads the stages from the "stage <op> ..." steps of the called jobs.
+    name: ci
+    uses: ./.github/workflows/ci-ecosystem.yml
+    with:
+      ecosystem: ""
+      request_id: ${{ inputs.request_id }}
+      preparation: ${{ inputs.preparation }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      operation: ${{ inputs.operation }}
+      options: ${{ inputs.options }}
+    secrets: inherit

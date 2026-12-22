@@ -1,15 +1,16 @@
-# All requested stages (lint, test, build) of the Node or Python ecosystem in ONE job: dependencies are installed
-# once, then the stage commands run as parallel processes (scripts/ci/ci_run_job.py), each with its own Loki log
-# stream. The job carries the stage states as static step names the broker reads (stage <op> requested /
-# passed / failed / skipped). A lint failure is a warning unless lint is the requested top operation.
+# The ladder of one request in ONE job (docs/convention-ci.md): scripts/ci/ci_run.py runs build < test < ui-test (or lint
+# alone) for every project kind but dotnet (flutter, xcode, swiftpm, gradle, node, python), sharing one OUT directory, so
+# each artifact is built once and test and ui-test reuse it. Stages that already passed for this commit (options.skip from
+# Agent State) are not run again. A tracked .ci/<op>.sh replaces one stage. The job carries the stage states as static
+# step names the broker reads (stage <op> requested / passed / failed / skipped); each stage has its own Loki stream.
 # Credentials are fixed for this purpose and passed explicitly (never inherited wholesale).
 name: Central CI stages
 
 "on":
   workflow_call:
     inputs:
-      ecosystem:
-        description: node or python
+      kind:
+        description: Project kind resolved by the plan job (flutter, xcode, swiftpm, gradle, node, python)
         type: string
         required: true
       request_id:
@@ -25,11 +26,20 @@ name: Central CI stages
         type: string
         required: true
       stages:
-        description: JSON array of the requested stages (lint, test, build)
+        description: JSON array of the stages of this job (lint, build, test, ui-test)
         type: string
         required: true
       top:
-        description: Requested top operation; lint decides the request only when it is the top
+        description: The operation ci_run.py runs (its ladder gives the stages)
+        type: string
+        required: true
+      skip:
+        description: Comma-separated stages that already passed for this commit (options.skip)
+        type: string
+        required: false
+        default: ""
+      scripts_ref:
+        description: ci-workflows commit of scripts/ci (options.ci_scripts_ref, else this workflow's commit)
         type: string
         required: true
       options:
@@ -69,25 +79,29 @@ jobs:
   stages:
     name: stages
     runs-on: ${{ inputs.runner_label }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - name: stage lint requested
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
         shell: bash
         run: echo "lint is part of this request"
-      - name: stage test requested
-        if: ${{ contains(fromJSON(inputs.stages), 'test') }}
-        shell: bash
-        run: echo "test is part of this request"
       - name: stage build requested
         if: ${{ contains(fromJSON(inputs.stages), 'build') }}
         shell: bash
         run: echo "build is part of this request"
+      - name: stage test requested
+        if: ${{ contains(fromJSON(inputs.stages), 'test') }}
+        shell: bash
+        run: echo "test is part of this request"
+      - name: stage ui-test requested
+        if: ${{ contains(fromJSON(inputs.stages), 'ui-test') }}
+        shell: bash
+        run: echo "ui-test is part of this request"
 
       - name: Check out Central CI contract and helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.scripts_ref }}
           path: central-ci
           fetch-depth: 1
           persist-credentials: false
@@ -111,9 +125,11 @@ jobs:
           app_id: ${{ secrets.SOURCE_APP_ID }}
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           registry_netrc: "true"
+          github_git: ${{ (inputs.kind == 'xcode' || inputs.kind == 'swiftpm' || inputs.kind == 'flutter') && 'true' || 'false' }}
+          gradle_maven: ${{ (inputs.kind == 'gradle' || inputs.kind == 'flutter') && 'true' || 'false' }}
 
       - name: Resolve the Node.js version (source .nvmrc, else 22)
-        if: ${{ inputs.ecosystem == 'node' }}
+        if: ${{ inputs.kind == 'node' }}
         id: node
         shell: bash
         run: |
@@ -132,10 +148,35 @@ jobs:
           printf 'version=%s\n' "${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Node.js
-        if: ${{ inputs.ecosystem == 'node' }}
+        if: ${{ inputs.kind == 'node' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ steps.node.outputs.version }}
+
+      - name: Set up the JDK for Gradle (options.java_version, else 25)
+        if: ${{ inputs.kind == 'gradle' || inputs.kind == 'flutter' }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ fromJSON(inputs.options).java_version || '25' }}
+
+      # The Flutter SDK at the source's .flutter-version (or options.flutter_version), else the stable channel.
+      - name: Set up Flutter
+        if: ${{ inputs.kind == 'flutter' }}
+        shell: bash
+        env:
+          FLUTTER_VERSION: ${{ fromJSON(inputs.options).flutter_version || '' }}
+        run: |
+          set -Eeuo pipefail
+          version="${FLUTTER_VERSION}"
+          if test -z "${version}" && test -f source/.flutter-version && ! test -L source/.flutter-version; then
+            version="$(head -c 64 source/.flutter-version | tr -d ' \t\r\n')"
+          fi
+          version="${version:-stable}"
+          [[ "${version}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "invalid Flutter version" >&2; exit 2; }
+          git clone --quiet --depth 1 --branch "${version}" https://github.com/flutter/flutter.git "${RUNNER_TEMP}/flutter"
+          echo "${RUNNER_TEMP}/flutter/bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/flutter/bin/flutter" --version
 
       - name: Prepare one log file per stage
         shell: bash
@@ -161,18 +202,6 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
-      - name: Start live log stream to Loki (test)
-        if: ${{ contains(fromJSON(inputs.stages), 'test') }}
-        uses: ./central-ci/actions/loki-log-stream
-        with:
-          phase: start
-          repository: ${{ inputs.repository }}
-          request_id: ${{ inputs.request_id }}
-          stage: test
-          log_path: ${{ runner.temp }}/ci-work/stage-test.log
-          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
-
       - name: Start live log stream to Loki (build)
         if: ${{ contains(fromJSON(inputs.stages), 'build') }}
         uses: ./central-ci/actions/loki-log-stream
@@ -185,37 +214,60 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
+      - name: Start live log stream to Loki (test)
+        if: ${{ contains(fromJSON(inputs.stages), 'test') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: test
+          log_path: ${{ runner.temp }}/ci-work/stage-test.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Start live log stream to Loki (ui-test)
+        if: ${{ contains(fromJSON(inputs.stages), 'ui-test') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: ui-test
+          log_path: ${{ runner.temp }}/ci-work/stage-ui-test.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
       - name: Run the requested stages
         id: run
         shell: bash
         env:
-          CI_OPTIONS_JSON: ${{ inputs.options }}
           CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
           CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
           CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
           CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
-          ECOSYSTEM: ${{ inputs.ecosystem }}
-          STAGES: ${{ inputs.stages }}
+          CI_REF: ${{ inputs.ref }}
+          CI_IS_TAG: ${{ inputs.is_tag }}
+          KIND: ${{ inputs.kind }}
           TOP: ${{ inputs.top }}
-          REPOSITORY: ${{ inputs.repository }}
-          REQUEST_ID: ${{ inputs.request_id }}
+          SKIP: ${{ inputs.skip }}
+          OPTIONS: ${{ inputs.options }}
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
         run: |
           set -Eeuo pipefail
-          python3 central-ci/scripts/ci/ci_run_job.py \
-            --ecosystem "${ECOSYSTEM}" \
-            --stages "${STAGES}" \
-            --top "${TOP}" \
+          # Exit 1 is a failed request: the result is decided below from request_ok, after the logs are flushed.
+          python3 central-ci/scripts/ci/ci_run.py "${TOP}" \
             --source source \
-            --contract central-ci/contracts/repository-ci-v1.json \
-            --work-dir "${RUNNER_TEMP}/ci-work" \
+            --out "${RUNNER_TEMP}/ci-out" \
+            --kind "${KIND}" \
+            --options "${OPTIONS}" \
+            --skip "${SKIP}" \
             --log-dir "${RUNNER_TEMP}/ci-work" \
-            --s3-base "logs/${REPOSITORY##*/}/${REQUEST_ID}/" \
             --home "${AUTH_HOME}" \
-            --git-config "${GIT_CONFIG_PATH}"
+            --git-config "${GIT_CONFIG_PATH}" || test "$?" = 1
 
       - name: Stop live log stream and flush the rest (lint)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
@@ -226,6 +278,15 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: lint
 
+      - name: Stop live log stream and flush the rest (build)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'build') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: build
+
       - name: Stop live log stream and flush the rest (test)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'test') }}
         uses: ./central-ci/actions/loki-log-stream
@@ -235,14 +296,14 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: test
 
-      - name: Stop live log stream and flush the rest (build)
-        if: ${{ always() && contains(fromJSON(inputs.stages), 'build') }}
+      - name: Stop live log stream and flush the rest (ui-test)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'ui-test') }}
         uses: ./central-ci/actions/loki-log-stream
         with:
           phase: stop
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
-          stage: build
+          stage: ui-test
 
       - name: stage lint passed
         if: ${{ always() && steps.run.outputs.lint == 'passed' }}
@@ -256,18 +317,6 @@ jobs:
         if: ${{ always() && steps.run.outputs.lint == 'skipped' }}
         shell: bash
         run: echo "lint skipped"
-      - name: stage test passed
-        if: ${{ always() && steps.run.outputs.test == 'passed' }}
-        shell: bash
-        run: echo "test passed"
-      - name: stage test failed
-        if: ${{ always() && steps.run.outputs.test == 'failed' }}
-        shell: bash
-        run: echo "test failed"
-      - name: stage test skipped
-        if: ${{ always() && steps.run.outputs.test == 'skipped' }}
-        shell: bash
-        run: echo "test skipped"
       - name: stage build passed
         if: ${{ always() && steps.run.outputs.build == 'passed' }}
         shell: bash
@@ -280,8 +329,32 @@ jobs:
         if: ${{ always() && steps.run.outputs.build == 'skipped' }}
         shell: bash
         run: echo "build skipped"
+      - name: stage test passed
+        if: ${{ always() && steps.run.outputs.test == 'passed' }}
+        shell: bash
+        run: echo "test passed"
+      - name: stage test failed
+        if: ${{ always() && steps.run.outputs.test == 'failed' }}
+        shell: bash
+        run: echo "test failed"
+      - name: stage test skipped
+        if: ${{ always() && steps.run.outputs.test == 'skipped' }}
+        shell: bash
+        run: echo "test skipped"
+      - name: stage ui-test passed
+        if: ${{ always() && steps.run.outputs.ui-test == 'passed' }}
+        shell: bash
+        run: echo "ui-test passed"
+      - name: stage ui-test failed
+        if: ${{ always() && steps.run.outputs.ui-test == 'failed' }}
+        shell: bash
+        run: echo "ui-test failed"
+      - name: stage ui-test skipped
+        if: ${{ always() && steps.run.outputs.ui-test == 'skipped' }}
+        shell: bash
+        run: echo "ui-test skipped"
 
-      - name: Decide the request result (build and test decide; lint only as the top operation)
+      - name: Decide the request result
         if: ${{ always() && steps.run.outputs.request_ok != 'true' }}
         shell: bash
         run: |
@@ -292,5 +365,5 @@ jobs:
         if: ${{ always() }}
         shell: bash
         run: |
-          rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" \
+          rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out" \
             "${GITHUB_WORKSPACE}/source"

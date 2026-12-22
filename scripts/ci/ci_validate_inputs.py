@@ -13,19 +13,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
-# Hierarchy lint < build < test (the runner order, #1304): the top requested operation runs every operation below it as a stage.
-HIERARCHY = ("lint", "build", "test")
-OPERATIONS = {name: HIERARCHY[: index + 1] for index, name in enumerate(HIERARCHY)}
-RELEASE_OPERATIONS = {**OPERATIONS, "release": (*HIERARCHY, "release")}
 # The .NET container workflow (ci-dotnet.yml, #1302): release runs the whole ladder and then the Central image+Helm
 # release stage (ci-oci-release-stage.yml), from a tag; ui-test (#1303) runs only the repository's .ci/test-ui.sh.
 DOTNET_HIERARCHY = ("lint", "build", "test")
 DOTNET_OPERATIONS = {name: DOTNET_HIERARCHY[: index + 1] for index, name in enumerate(DOTNET_HIERARCHY)}
 DOTNET_OPERATIONS["release"] = (*DOTNET_HIERARCHY, "release")
 DOTNET_OPERATIONS["ui-test"] = ("ui-test",)
-ECOSYSTEMS = ("node", "python", "dotnet")
+# Every other kind (docs/convention-ci.md) runs scripts/ci/ci_run.py: lint alone, or the ladder build < test < ui-test < release.
+CONVENTION_HIERARCHY = ("build", "test", "ui-test", "release")
+CONVENTION_OPERATIONS = {"lint": ("lint",), **{name: CONVENTION_HIERARCHY[: index + 1]
+                                               for index, name in enumerate(CONVENTION_HIERARCHY)}}
+ECOSYSTEMS = ("node", "python", "dotnet", "flutter", "xcode", "swiftpm", "gradle")
+SHA = re.compile(r"[0-9a-f]{40}")
 
 
 def _fail(message: str):
@@ -35,7 +37,7 @@ def _fail(message: str):
 def validate(*, ecosystem: str, is_tag: str, operation: str, options_raw: str) -> dict:
     if ecosystem not in ECOSYSTEMS:
         _fail("unsupported ecosystem")
-    operations_table = DOTNET_OPERATIONS if ecosystem == "dotnet" else RELEASE_OPERATIONS
+    operations_table = DOTNET_OPERATIONS if ecosystem == "dotnet" else CONVENTION_OPERATIONS
     if operation not in operations_table:
         _fail("operation must be one of: " + ", ".join(operations_table))
     if operation == "release" and ecosystem == "dotnet" and is_tag != "true":
@@ -47,7 +49,14 @@ def validate(*, ecosystem: str, is_tag: str, operation: str, options_raw: str) -
     if not isinstance(options, dict):
         _fail("options must be one JSON object")
     options.pop("runner_label", None)
-    return {"stages": list(operations_table[operation]), "options": options}
+    skip = options.get("skip") or []
+    if not isinstance(skip, list) or not all(isinstance(item, str) and item in operations_table for item in skip):
+        _fail("options.skip must be a list of operation names")
+    scripts_ref = options.get("ci_scripts_ref") or ""
+    if scripts_ref and not SHA.fullmatch(str(scripts_ref)):
+        _fail("options.ci_scripts_ref must be a full 40-hex ci-workflows commit")
+    return {"stages": list(operations_table[operation]), "options": options, "skip": ",".join(skip),
+            "scripts_ref": scripts_ref}
 
 
 def stage_inputs(contract: dict, stage: str, options: dict) -> dict:

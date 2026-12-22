@@ -1,6 +1,8 @@
 # Convention-based CI (design, 22 Dec 2026)
 
-Status: accepted (owner, 22 Dec 2026). Step 2 (`ci_kind.py`, `ci_run.py`) is implemented; workflows do not call it yet.
+Status: accepted (owner, 22 Dec 2026). Steps 2 (`ci_kind.py`, `ci_run.py`) and 3 (`ci.yml`) are implemented. The five entry
+names call `ci-ecosystem.yml` directly, beside `ci.yml` (same one job, one nesting level less than calling `ci.yml`).
+Dotnet keeps its toolchain-container job until income-tax sets `ci_kind` and moves to the convention.
 
 **Goal (owner, 22 Dec 2026):** a standard project (Flutter, Xcode, SwiftPM, Gradle, Node, Python, .NET) is linted, built,
 tested and released **without a `.ci/` directory**. Each artifact is built **once**: test and release reuse the build and

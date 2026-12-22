@@ -63,16 +63,23 @@ class RequestParsingTests(unittest.TestCase):
         return validate.validate(**arguments)
 
     def test_the_top_operation_expands_to_every_operation_below_it(self):
-        self.assertEqual(self.check(operation="build")["stages"], ["lint", "build"])
-        self.assertEqual(self.check(operation="test")["stages"], ["lint", "build", "test"])
+        self.assertEqual(self.check(operation="build")["stages"], ["build"])
+        self.assertEqual(self.check(operation="test")["stages"], ["build", "test"])
         self.assertEqual(self.check(operation="lint")["stages"], ["lint"])
-        for ecosystem in ("node", "python"):
+        for ecosystem in ("node", "python", "gradle", "flutter"):
             self.assertEqual(self.check(ecosystem, operation="release", is_tag="true")["stages"],
-                             ["lint", "build", "test", "release"])
+                             ["build", "test", "ui-test", "release"])
+
+    def test_skip_and_scripts_ref_come_from_the_options(self):
+        result = self.check(options_raw=json.dumps({"skip": ["build", "test"], "ci_scripts_ref": "a" * 40}))
+        self.assertEqual((result["skip"], result["scripts_ref"]), ("build,test", "a" * 40))
+        for bad in ({"skip": "build"}, {"skip": ["deploy"]}, {"ci_scripts_ref": "main"}):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                self.check(options_raw=json.dumps(bad))
 
     def test_only_unparseable_requests_fail(self):
         for overrides in (dict(operation="check"), dict(options_raw='["x"]'), dict(options_raw="{"),
-                          dict(ecosystem="gradle")):
+                          dict(ecosystem="cobol")):
             with self.subTest(overrides=overrides), self.assertRaises(SystemExit):
                 self.check(**overrides)
         self.assertEqual(self.check(options_raw='{"anything":"x","runner_label":"y"}')["options"], {"anything": "x"})
@@ -227,7 +234,6 @@ class StageLogTests(unittest.TestCase):
             text = (ROOT / ".github/workflows" / name).read_text()
             for part in text.split("- name: Stop live log stream")[1:]:
                 self.assertNotIn("continue-on-error", part.split("- name:")[0], name)
-        self.assertIn('--s3-base "logs/${REPOSITORY##*/}/${REQUEST_ID}/"', (ROOT / ".github/workflows/ci-stages.yml").read_text())
 
 
 class SourceRefResolutionTests(unittest.TestCase):
@@ -313,6 +319,16 @@ class WorkflowShapeTests(unittest.TestCase):
                 *[ROOT / ".github/workflows" / n for n in ("ci-ecosystem.yml", "ci-stages.yml")],
                 *(ROOT / "actions").glob("ci-*/action.yml"), ROOT / "actions/setup-tailscale/action.yml"]
 
+    def test_the_generic_entry_lets_the_kind_come_from_ci_kind_or_detection(self):
+        document = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertEqual(set((document.get("on") or document[True])), {"workflow_dispatch"})
+        job = document["jobs"]["ci"]
+        self.assertEqual((job["uses"], job["with"]["ecosystem"]), ("./.github/workflows/ci-ecosystem.yml", ""))
+        plan = self.entry("ecosystem")["jobs"]["plan"]["steps"]
+        detect = next(s for s in plan if s.get("name") == "Parse request")["run"]
+        self.assertIn("ci_kind.py detect source", detect)
+        self.assertIn(".ci_kind", next(s for s in plan if s.get("id") == "given")["run"])
+
     def test_entry_workflows_take_runner_inputs_and_name_the_request_in_run_name(self):
         for name in ECOSYSTEMS:
             document = self.entry(name)
@@ -326,7 +342,7 @@ class WorkflowShapeTests(unittest.TestCase):
             # request on the same branch would cancel the first (the runner serializes and cancels by request id)
             self.assertNotIn("concurrency", document)
             if name in HANDED_OFF:
-                self.assertEqual(list(document["jobs"]), ["dispatch", "prepare", "dispatch_prepared"])
+                self.assertEqual(list(document["jobs"]), ["ci", "dispatch", "prepare", "dispatch_prepared"])
             else:  # thin: one call of the shared workflow, named after the ecosystem (never an operation name)
                 self.assertEqual(document["jobs"], {"ci": {
                     "name": name, "uses": "./.github/workflows/ci-ecosystem.yml", "secrets": "inherit",
@@ -383,14 +399,16 @@ class WorkflowShapeTests(unittest.TestCase):
         job = self.entry("ecosystem")["jobs"]["stages"]
         self.assertEqual(job["uses"], "./.github/workflows/ci-stages.yml")
         self.assertEqual(job["with"]["stages"], "${{ needs.plan.outputs.job_stages }}")
-        self.assertEqual(job["with"]["top"], "${{ inputs.operation }}")
+        self.assertEqual(job["with"]["top"], "${{ needs.plan.outputs.top }}")
+        self.assertEqual(job["with"]["skip"], "${{ needs.plan.outputs.skip }}")
         # the release stage is its own job: the one-job stage list never carries it
         self.assertIn('map(select(. != "release"))', (ROOT / ".github/workflows/ci-ecosystem.yml").read_text())
         document = yaml.safe_load((ROOT / ".github/workflows/ci-stages.yml").read_text())
         steps = document["jobs"]["stages"]["steps"]
         names = [s.get("name", "") for s in steps]
-        self.assertEqual(names[:3], ["stage lint requested", "stage test requested", "stage build requested"])
-        for op in ("lint", "test", "build"):  # the broker reads exactly these static names (ci-broker stages_from_steps)
+        self.assertEqual(names[:4], ["stage lint requested", "stage build requested", "stage test requested",
+                                     "stage ui-test requested"])
+        for op in ("lint", "build", "test", "ui-test"):  # the broker reads exactly these static names (ci-broker stages_from_steps)
             self.assertIn(f"stage {op} passed", names)
             self.assertIn(f"stage {op} failed", names)
             self.assertEqual(f"stage {op} skipped" in names, name != "gradle")  # all but gradle may skip a stage
@@ -399,11 +417,11 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertIn("always()", passed["if"])
         streams = [s for s in steps if s.get("uses", "") == "./central-ci/actions/loki-log-stream"]
         self.assertEqual([(s["with"]["phase"], s["with"]["stage"]) for s in streams],
-                         [("start", "lint"), ("start", "test"), ("start", "build"), ("stop", "lint"), ("stop", "test"), ("stop", "build")])
+                         [(phase, stage) for phase in ("start", "stop") for stage in ("lint", "build", "test", "ui-test")])
         run = names.index("Run the requested stages")
         positions = [steps.index(s) for s in streams]
-        self.assertTrue(all(p < run for p in positions[:3]) and all(p > run for p in positions[3:]))
-        for stop in streams[3:]:
+        self.assertTrue(all(p < run for p in positions[:4]) and all(p > run for p in positions[4:]))
+        for stop in streams[4:]:
             self.assertIn("always()", stop["if"])
             self.assertNotIn("continue-on-error", stop)
         decide = steps[names.index(next(n for n in names if n.startswith("Decide the request result")))]

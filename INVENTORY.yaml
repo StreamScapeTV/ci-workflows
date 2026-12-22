@@ -12,6 +12,7 @@ workflows:
   maven: .github/workflows/maven.yml
   library_package_release: .github/workflows/library-package-release.yml
   gradle_develop_warmup: .github/workflows/gradle-develop-warmup.yml
+  ci: .github/workflows/ci.yml
   ci_node: .github/workflows/ci-node.yml
   ci_ecosystem: .github/workflows/ci-ecosystem.yml
   ci_stages: .github/workflows/ci-stages.yml
