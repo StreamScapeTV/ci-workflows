@@ -27,6 +27,11 @@ name: Central CI release stage
       stage:
         type: string
         required: true
+      version:
+        description: options.version of the request (the <kind>-release.yml workflows); empty uses the root VERSION
+        type: string
+        required: false
+        default: ""
       runner_label:
         description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
         type: string
@@ -138,6 +143,19 @@ jobs:
             *) echo "tagged commit ${SOURCE_SHA} is not on main (compare: ${status}); nothing is built or published" >&2; exit 1 ;;
           esac
 
+      # options.version (a <kind>-release.yml request): never publish a version twice. A version whose GitHub release, or
+      # whose tag other than the tag this release is built from, exists fails here, before anything is built. The
+      # registry also refuses an image or chart version that already exists (ci_release.py publish).
+      - name: Refuse an already published version
+        if: ${{ inputs.version != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ inputs.version }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
+
       - name: Authenticate default Docker Hub image reads
         if: ${{ env.HAS_DOCKERHUB_READ == 'true' }}
         uses: ./central-ci/actions/dockerhub-read
@@ -184,6 +202,7 @@ jobs:
           source_subdir: ${{ inputs.source_subdir }}
           tag_prefix: ${{ inputs.tag_prefix }}
           artifact: ${{ inputs.artifact }}
+          version: ${{ inputs.version }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work

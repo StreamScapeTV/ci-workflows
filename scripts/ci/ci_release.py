@@ -104,14 +104,31 @@ def check_artifact(artifacts: list, only: str) -> None:
         fail(f"this release route publishes only image {only} and chart {only}")
 
 
+def default_declaration(source: Path):
+    """Without .ci/release.json: one image from the root Dockerfile (or Containerfile) and the one chart
+    charts/<name>/Chart.yaml; image and chart are both named <name> (docs/convention-ci.md)."""
+    dockerfile = next((name for name in ("Dockerfile", "Containerfile") if tracked(source, name)), None)
+    listed = subprocess.run(["git", "-C", str(source), "ls-files", "--", "charts/*/Chart.yaml"],
+                            capture_output=True, text=True).stdout.split()
+    charts = [path for path in listed if path.count("/") == 2]
+    if dockerfile is None or len(charts) != 1:
+        return None
+    name = charts[0].split("/")[1]
+    return {"schemaVersion": 1, "artifacts": [{"image": name, "chart": name, "chart_path": f"charts/{name}",
+                                               "dockerfile": dockerfile, "context": "."}]}
+
+
 def load_artifacts(source: Path) -> list:
     declaration = source / DECLARATION
     if declaration.is_symlink() or not declaration.is_file() or not tracked(source, DECLARATION):
-        fail(f"release needs the tracked declaration {DECLARATION} (see docs/ci-conventions/node.md)")
-    try:
-        document = json.loads(declaration.read_text(encoding="utf-8"))
-    except ValueError:
-        fail(f"{DECLARATION} is not valid JSON")
+        document = default_declaration(source)
+        if document is None:
+            fail(f"release needs a root Dockerfile and one charts/<name>/Chart.yaml, or the tracked declaration {DECLARATION}")
+    else:
+        try:
+            document = json.loads(declaration.read_text(encoding="utf-8"))
+        except ValueError:
+            fail(f"{DECLARATION} is not valid JSON")
     items = document.get("artifacts") if isinstance(document, dict) else None
     if document.get("schemaVersion") != 1 or not isinstance(items, list) or not 1 <= len(items) <= MAX_ARTIFACTS:
         fail(f"{DECLARATION} must have schemaVersion 1 and 1 to {MAX_ARTIFACTS} artifacts")
@@ -196,10 +213,21 @@ class Runner:
         self.log.close()
 
 
-def command_plan(args) -> int:
-    source = Path(args.source).resolve()
+def release_version(source: Path, args) -> str:
+    """options.version when the request names it (ci-broker decided the release), else the root VERSION, which must
+    match the tag or main."""
+    if getattr(args, "version", ""):
+        if SEMVER.fullmatch(args.version) is None:
+            fail("options.version must be release SemVer without build metadata (it is also the image tag)")
+        return args.version
     version = read_version(source)
     check_authority(version, args.ref, args.is_tag, args.tag_prefix)
+    return version
+
+
+def command_plan(args) -> int:
+    source = Path(args.source).resolve()
+    version = release_version(source, args)
     artifacts = load_artifacts(source)
     check_artifact(artifacts, args.artifact)
     print(json.dumps({"version": version, "artifacts": artifacts}, sort_keys=True))
@@ -209,8 +237,7 @@ def command_plan(args) -> int:
 def command_build(args) -> int:
     source = Path(args.source).resolve()
     work = Path(args.work_dir).resolve()
-    version = read_version(source)
-    check_authority(version, args.ref, args.is_tag, args.tag_prefix)
+    version = release_version(source, args)
     artifacts = load_artifacts(source)
     check_artifact(artifacts, args.artifact)
     packages = work / "packages"
@@ -319,6 +346,7 @@ def main(argv=None) -> int:
             item.add_argument("--is-tag", required=True, choices=("true", "false"))
             item.add_argument("--tag-prefix", default="")
             item.add_argument("--artifact", default="")
+            item.add_argument("--version", default="", help="options.version: the release version (else VERSION)")
     args = parser.parse_args(argv)
     return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)
 

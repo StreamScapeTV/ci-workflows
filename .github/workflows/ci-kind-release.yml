@@ -1,0 +1,273 @@
+# Release of an app (flutter, xcode, gradle), called by the thin <kind>-release.yml workflows (docs/convention-ci.md).
+# A release never runs lint, test or ui-test: Agent State requests it only after those passed.
+#   build    refuses a version that is already published, then runs ONE script, the signed store build into
+#            $RUNNER_TEMP/ci-out/dist (the project's .ci/release.sh, else scripts/ci/<kind>/release.sh), and hands the
+#            file to the publish job with upload-artifact.
+#   publish  downloads that same file (never rebuilds), checks again that the version is unpublished, and uploads it:
+#            scripts/ci/publish/testflight.sh (xcode, flutter ios) or play.sh (gradle, flutter android). Each also
+#            refuses a build the store already has. The store credentials reach this job only.
+# The version is options.version; the build number options.build_number (else build_identity).
+name: Central CI kind release
+
+"on":
+  workflow_call:
+    inputs:
+      kind:
+        description: flutter, xcode or gradle
+        type: string
+        required: true
+      request_id:
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+      is_tag:
+        type: string
+        required: true
+      options:
+        type: string
+        required: false
+        default: "{}"
+    secrets:
+      SOURCE_APP_ID:
+        required: true
+      SOURCE_APP_PRIVATE_KEY:
+        required: true
+      TS_OAUTH_CLIENT_ID:
+        required: true
+      TS_OAUTH_SECRET:
+        required: true
+      FORGEJO_REGISTRY_USERNAME:
+        required: true
+      CIW_MAVEN_PACKAGE_READ_TOKEN:
+        required: true
+      APP_STORE_CONNECT_API_KEY_ID:
+        required: false
+      APP_STORE_CONNECT_API_ISSUER_ID:
+        required: false
+      APP_STORE_CONNECT_API_KEY:
+        required: false
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ inputs.kind }}
+    runs-on: ${{ fromJSON(inputs.options).runner_label }}
+    timeout-minutes: 180
+    steps:
+      - name: stage release requested
+        shell: bash
+        run: echo "release is part of this request"
+
+      - name: Check out Central CI scripts and actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ fromJSON(inputs.options).ci_scripts_ref || github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts/ci
+
+      - name: Set up source, private network and registry authentication
+        id: setup
+        uses: ./central-ci/actions/ci-setup
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          app_id: ${{ secrets.SOURCE_APP_ID }}
+          private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          registry_netrc: "true"
+          github_git: ${{ contains(fromJSON('["xcode","flutter"]'), inputs.kind) && 'true' || 'false' }}
+          gradle_maven: ${{ contains(fromJSON('["gradle","flutter"]'), inputs.kind) && 'true' || 'false' }}
+
+      - name: Refuse an already published version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
+
+      - name: Set up the JDK (options.java_version, else 25)
+        if: ${{ inputs.kind == 'gradle' || inputs.kind == 'flutter' }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ fromJSON(inputs.options).java_version || '25' }}
+
+      - name: Set up Flutter (source .flutter-version, else stable)
+        if: ${{ inputs.kind == 'flutter' }}
+        uses: ./central-ci/actions/setup-flutter
+
+      - name: Start live log stream to Loki
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: release
+          log_path: ${{ runner.temp }}/ci-work/stage.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Build the signed release file once
+        id: run
+        uses: ./central-ci/actions/ci-run-script
+        with:
+          kind: ${{ inputs.kind }}
+          stage: release
+          options: ${{ inputs.options }}
+          auth_home: ${{ steps.setup.outputs.auth_home }}
+          git_config: ${{ steps.setup.outputs.git_config }}
+
+      - name: Stop live log stream and flush the rest
+        if: ${{ always() }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: release
+
+      - name: Hand the release file to the publish job
+        if: ${{ steps.run.outputs.result == 'passed' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dist-${{ inputs.request_id }}
+          path: ${{ runner.temp }}/ci-out/dist
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: stage release failed
+        if: ${{ always() && steps.run.outputs.result != 'passed' }}
+        shell: bash
+        run: |
+          echo "release failed: the release build did not pass (see its log in Grafana)" >&2
+          exit 1
+
+      - name: Remove credentials, source and the build
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out" \
+            "${GITHUB_WORKSPACE}/source"
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ${{ fromJSON(inputs.options).runner_label }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ (inputs.kind == 'xcode' || (inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'ios')) && 'testflight' || 'play' }}
+    steps:
+      - name: Check out Central CI scripts and actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ fromJSON(inputs.options).ci_scripts_ref || github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts/ci
+
+      - name: Prepare a read-only token for the published-version check
+        id: token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          permission-contents: read
+          permission-metadata: read
+
+      - name: Refuse an already published version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
+
+      - name: Download the built release file (no rebuild)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-dist-${{ inputs.request_id }}
+          path: ${{ runner.temp }}/ci-out/dist
+
+      - name: Start live log stream to Loki
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: release
+          log_path: ${{ runner.temp }}/ci-work/publish.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Publish the built file
+        id: publish
+        shell: bash
+        env:
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          CI_VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          CI_BUILD_NUMBER: ${{ fromJSON(inputs.options).build_number || fromJSON(inputs.options).build_identity || '' }}
+          CI_PACKAGE_NAME: ${{ fromJSON(inputs.options).package_name || '' }}
+          CI_PLAY_TRACK: ${{ fromJSON(inputs.options).play_track || 'internal' }}
+          CI_ALTOOL_TYPE: ${{ fromJSON(inputs.options).product_target == 'tvos' && 'appletvos' || fromJSON(inputs.options).product_target == 'macos' && 'macos' || 'ios' }}
+        run: |
+          set -uo pipefail
+          mkdir -p "${RUNNER_TEMP}/ci-work"
+          log="${RUNNER_TEMP}/ci-work/publish.log"
+          touch "${log}" && chmod 600 "${log}"
+          CI_OUT="${RUNNER_TEMP}/ci-out" bash "central-ci/scripts/ci/publish/${TARGET}.sh" >> "${log}" 2>&1
+          code=$?
+          echo "publish ${TARGET}: exit ${code}"
+          echo "code=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Stop live log stream and flush the rest
+        if: ${{ always() }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: release
+
+      - name: stage release passed
+        if: ${{ always() && steps.publish.outputs.code == '0' }}
+        shell: bash
+        run: echo "release passed"
+      - name: stage release failed
+        if: ${{ always() && steps.publish.outputs.code != '0' }}
+        shell: bash
+        run: |
+          echo "release failed: see the publish log in Grafana (Loki)" >&2
+          exit 1
+
+      - name: Remove the release file and the log
+        if: ${{ always() }}
+        shell: bash
+        run: rm -rf -- "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out"
