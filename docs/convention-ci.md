@@ -30,6 +30,14 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
 - **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
 
+## The project carries its configuration (owner, 22 Dec 2026)
+
+A stage script is only the standard tool commands (`flutter pub get`, `flutter test`, `flutter build appbundle`, `xcodebuild ...`,
+`./gradlew test`, `npm test`), at most about 10 lines. Everything project-specific lives in the project's own tool configuration:
+`pubspec.yaml` and `analysis_options.yaml`, the shared Xcode scheme and `ExportOptions.plist`, the Gradle build files, the
+`package.json` scripts, `pyproject.toml`, the `.csproj`. A project that needs more than the standard commands fixes its own
+configuration; a `.ci/<stage>.sh` override is the exception for a genuinely different stage, never a place to grow a build system.
+
 ## No redundant work
 
 - Each stage builds only what it needs, in one job. xcode-test runs `build-for-testing` and then `test-without-building`
