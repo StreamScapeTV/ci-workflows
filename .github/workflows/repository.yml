@@ -751,8 +751,6 @@ jobs:
               output.write("apple_physical_device_expires_at=\n")
               output.write("auth_enabled=true\n")
               output.write(f"project_key={repository.partition('/')[2]}\n")
-              output.write("progress_relay_allowed=false\n")
-              output.write("progress_ci_run_id=\n")
           PY_CAPABILITIES
       - name: Materialize reviewed integration-test fixtures
         if: ${{ steps.capabilities.outputs.integration_test_fixtures == 'true' }}

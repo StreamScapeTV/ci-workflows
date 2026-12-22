@@ -14,9 +14,7 @@ LEGACY_MARKER = "LEGACY_MIGRATION_RESIDUE"
 # an identity check pass this test.
 LEGACY_RESIDUE_PATHS = {
     ".github/workflows/android.yml",
-    ".github/workflows/apple-binary.yml",
     ".github/workflows/apple.yml",
-    "tests/test_apple_binary_workflow.py",
     "tests/test_central_ci_handoff.py",
     "tests/test_ci_helpers.py",
 }

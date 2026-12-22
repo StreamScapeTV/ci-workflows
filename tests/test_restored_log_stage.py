@@ -61,7 +61,6 @@ class RestoredLogStageTests(unittest.TestCase):
             "repository.yml": "${{ inputs.log_stage || inputs.operation }}",
             "android.yml": "${{ inputs.log_stage }}",
             "apple.yml": "${{ inputs.log_stage }}",
-            "apple-binary.yml": "${{ inputs.log_stage }}",
             "apple-swiftpm.yml": "${{ inputs.log_stage }}",
             "maven.yml": "${{ inputs.log_stage }}",
         }
@@ -73,7 +72,7 @@ class RestoredLogStageTests(unittest.TestCase):
                     self.assertEqual(step["with"]["stage"], stage, step.get("name"))
 
     def test_release_only_workflows_default_the_stage_to_release(self) -> None:
-        for name in ("android.yml", "apple.yml", "apple-binary.yml", "apple-swiftpm.yml", "maven.yml"):
+        for name in ("android.yml", "apple.yml", "apple-swiftpm.yml", "maven.yml"):
             with self.subTest(workflow=name):
                 log_stage = load(name)["on"]["workflow_call"]["inputs"]["log_stage"]
                 self.assertEqual(log_stage["type"], "string")

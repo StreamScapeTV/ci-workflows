@@ -2,17 +2,12 @@ version: 1
 repository: StreamScapeTV/ci-workflows
 workflows:
   ci_gradle: .github/workflows/ci-gradle.yml
-  ci_gradle_stage: .github/workflows/ci-gradle-stage.yml
-  ci_gradle_release_stage: .github/workflows/ci-gradle-release-stage.yml
   ci_xcode: .github/workflows/ci-xcode.yml
-  ci_xcode_stage: .github/workflows/ci-xcode-stage.yml
-  ci_xcode_release_stage: .github/workflows/ci-xcode-release-stage.yml
   central_ci_dispatch: .github/workflows/central-ci-dispatch.yml
   repository_plan: .github/workflows/repository-plan.yml
   repository: .github/workflows/repository.yml
   android: .github/workflows/android.yml
   apple: .github/workflows/apple.yml
-  apple_binary: .github/workflows/apple-binary.yml
   apple_swiftpm: .github/workflows/apple-swiftpm.yml
   maven: .github/workflows/maven.yml
   library_package_release: .github/workflows/library-package-release.yml
@@ -25,8 +20,6 @@ workflows:
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
-  ci_report_end: .github/workflows/ci-report-end.yml
-  apple_credential_preflight: .github/workflows/apple-credential-preflight.yml
   github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
   self_check: .github/workflows/self-check.yml
   prepare_release: .github/workflows/prepare-release.yml
@@ -46,17 +39,13 @@ scripts:
   ci_validate_inputs: scripts/ci/ci_validate_inputs.py
   ci_stage: scripts/ci/ci_stage.py
   ci_run_stage: scripts/ci/ci_run_stage.py
-  ci_run_gradle_job: scripts/ci/ci_run_gradle_job.py
-  ci_run_xcode_job: scripts/ci/ci_run_xcode_job.py
   ci_run_job: scripts/ci/ci_run_job.py
   ci_run_container_job: scripts/ci/ci_run_container_job.py
   ci_run_dotnet_rehearsal: scripts/ci/ci_run_dotnet_rehearsal.py
   dotnet_container_profile: scripts/ci/dotnet-container/Dockerfile
   ci_cache: scripts/ci/ci_cache.py
   ci_cache_prune: scripts/ci/ci_cache_prune.py
-  ci_report_end: scripts/ci/ci_report_end.py
   ci_execution_class: scripts/ci/ci_execution_class.py
-  macos_keychain_guard: scripts/ci/macos_keychain_guard.py
   apple_signing_keychain: scripts/ci/apple_signing_keychain.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
@@ -84,7 +73,6 @@ scripts:
   repository_log_capture: scripts/ci/repository_log_capture.py
   repository_log_checkpoint: scripts/ci/repository_log_checkpoint.py
   repository_log_timeline: scripts/ci/repository_log_timeline.py
-  repository_progress_relay: scripts/ci/repository_progress_relay.py
   repository_runtime_probe: scripts/ci/repository_runtime_probe.py
   swiftpm_binary: scripts/ci/swiftpm_binary.py
 contracts:

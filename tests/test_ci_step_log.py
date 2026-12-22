@@ -125,7 +125,7 @@ class ApiStepsTests(unittest.TestCase):
 class WorkflowWiringTests(unittest.TestCase):
     def test_summary_runs_always_before_scrub_and_upload_in_each_job(self):
         for name, job in (('apple', 'execute'), ('android', 'ci'), ('maven', 'publish'),
-                          ('apple-binary', 'publish'), ('apple-swiftpm', 'publish')):
+                          ('apple-swiftpm', 'publish')):
             steps = yaml.safe_load((ROOT / f'.github/workflows/{name}.yml').read_text())['jobs'][job]['steps']
             names = [s.get('name') for s in steps]
             summary = steps[names.index('Write CI log failure summary')]
@@ -140,14 +140,13 @@ class WorkflowWiringTests(unittest.TestCase):
     ALLOWED_UNWRAPPED = {
         # the product lane steps write their own command output into $CI_LOG (run_logged) and checkpoint it
         'Run fixed Apple lane', 'Run fixed Android profile', 'Run fixed Maven publication profile',
-        'Run fixed Apple binary publication profile',
         # appends to the log itself
         'Record native Apple dependency cache',
     }
 
     def jobs(self):
         for name, job in (('apple', 'execute'), ('android', 'ci'), ('maven', 'publish'),
-                          ('apple-binary', 'publish'), ('apple-swiftpm', 'publish')):
+                          ('apple-swiftpm', 'publish')):
             yield name, yaml.safe_load((ROOT / f'.github/workflows/{name}.yml').read_text())['jobs'][job]['steps']
 
     def test_every_run_step_before_the_summary_is_wrapped_or_allow_listed(self):

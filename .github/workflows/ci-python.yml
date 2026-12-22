@@ -228,20 +228,3 @@ jobs:
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
       S3_BUCKET: ${{ secrets.S3_BUCKET }}
-
-  # ci-workflows #1301: the run reports its own end to Agent State (ci-report-end.yml); ci-broker's report is the fallback.
-  report:
-    needs: [plan, python, release, prepare, python_prepared, release_prepared]
-    if: ${{ always() }}
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/ci-report-end.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      repository: ${{ inputs.repository }}
-      operation: ${{ inputs.operation }}
-      results: ${{ join(needs.*.result, ' ') }}
-    secrets:
-      AGENT_STATE_SUPABASE_URL: ${{ secrets.AGENT_STATE_SUPABASE_URL }}
-      AGENT_STATE_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_STATE_SUPABASE_SECRET_KEY }}
