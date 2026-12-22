@@ -224,7 +224,9 @@ jobs:
           echo "prepare failed: see the step above and the prepare log in Grafana (Loki)" >&2
           exit 1
 
+      # central-ci stays: the post steps of its local actions (the log stream's) read their action.yml after this step, and it holds
+      # no credential (checked out with persist-credentials false).
       - name: Remove source, credentials and the log
         if: ${{ always() }}
         shell: bash
-        run: rm -rf -- source central-ci "${RUNNER_TEMP}/ci-work"
+        run: rm -rf -- source "${RUNNER_TEMP}/ci-work"

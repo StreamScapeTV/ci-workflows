@@ -55,6 +55,14 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(writes, [write])
         self.assertIn("--atomic", self.job["steps"][ids.index("publish")]["run"])
 
+    def test_the_central_actions_stay_for_their_post_steps(self):
+        local = [step["uses"] for step in self.job["steps"] if step.get("uses", "").startswith("./central-ci/")]
+        self.assertTrue(local)
+        for step in self.job["steps"]:
+            words = step.get("run", "").split()
+            if "rm" in words:
+                self.assertNotIn("central-ci", words, f"{step.get('name')} removes the actions whose post steps run after it")
+
     def test_inputs_never_interpolated_into_scripts(self):
         for step in self.job["steps"]:
             self.assertNotIn("${{", step.get("run", ""), step.get("name"))
