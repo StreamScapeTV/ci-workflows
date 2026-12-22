@@ -282,7 +282,11 @@ jobs:
           # The permanent development identity, so automatic signing creates no new certificate.
           CI_APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets.APPLE_DEVELOPMENT_P12_BASE64 }}
           CI_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
-        run: python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup
+        run: |
+          set -Eeuo pipefail
+          python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup | tee "${RUNNER_TEMP}/apple-signing.txt"
+          grep -qx 'APPLE_DEVELOPMENT_SIGNING=PASS' "${RUNNER_TEMP}/apple-signing.txt" \
+            || { echo "the Apple development identity is unavailable; stopping, or Xcode would create a new certificate" >&2; exit 2; }
 
       - name: Start live log stream to Loki
         uses: ./central-ci/actions/loki-log-stream
