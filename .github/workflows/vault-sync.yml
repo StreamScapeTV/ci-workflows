@@ -1,5 +1,5 @@
 # Copies chosen GitHub secrets into the Agent State vault (owner, 22 Dec 2026), so local release jobs read them from the vault.
-# The owner starts it from the Actions tab with a comma list of secret NAMES. Only the release names of NS-45.4 / NS-50.9 are
+# The owner starts it from the Actions tab with a comma list of secret NAMES. Only the release and backup names of NS-45.4 / NS-50.9 are
 # allowed. The Android upload keystore stays on the machine (NS-45.2), and the Cloudflare and registry names are not secrets of this
 # repository yet: add each one here with its own step when it exists. A name outside the list refuses the run before any secret is read.
 # Each allowed name has its own step, and only that step gets that one secret. The whole secrets context is never passed (no JSON dump of it).
@@ -11,7 +11,7 @@ name: Vault sync
   workflow_dispatch:
     inputs:
       names:
-        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64, REGISTRY_USERNAME, REGISTRY_WRITE_TOKEN"
+        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64, REGISTRY_USERNAME, REGISTRY_WRITE_TOKEN, BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_REGION, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY"
         required: true
         type: string
 
@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64,REGISTRY_USERNAME,REGISTRY_WRITE_TOKEN
+  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64,REGISTRY_USERNAME,REGISTRY_WRITE_TOKEN,BACKUP_S3_ENDPOINT,BACKUP_S3_BUCKET,BACKUP_S3_REGION,BACKUP_S3_ACCESS_KEY_ID,BACKUP_S3_SECRET_ACCESS_KEY
 
 jobs:
   sync:
@@ -116,3 +116,46 @@ jobs:
           AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
           AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
         run: python3 central-ci/scripts/ci/vault_sync.py set REGISTRY_WRITE_TOKEN
+
+      # The backup bucket of NS-45.4 (owner, 22 Dec 2026): the same names here and in the vault. One region only (the Versity
+      # gateway's default, us-east-1).
+      - name: Copy BACKUP_S3_ENDPOINT
+        if: ${{ contains(steps.names.outputs.names, ',BACKUP_S3_ENDPOINT,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set BACKUP_S3_ENDPOINT
+      - name: Copy BACKUP_S3_BUCKET
+        if: ${{ contains(steps.names.outputs.names, ',BACKUP_S3_BUCKET,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.BACKUP_S3_BUCKET }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set BACKUP_S3_BUCKET
+      - name: Copy BACKUP_S3_REGION
+        if: ${{ contains(steps.names.outputs.names, ',BACKUP_S3_REGION,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.BACKUP_S3_REGION }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set BACKUP_S3_REGION
+      - name: Copy BACKUP_S3_ACCESS_KEY_ID
+        if: ${{ contains(steps.names.outputs.names, ',BACKUP_S3_ACCESS_KEY_ID,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set BACKUP_S3_ACCESS_KEY_ID
+      - name: Copy BACKUP_S3_SECRET_ACCESS_KEY
+        if: ${{ contains(steps.names.outputs.names, ',BACKUP_S3_SECRET_ACCESS_KEY,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set BACKUP_S3_SECRET_ACCESS_KEY

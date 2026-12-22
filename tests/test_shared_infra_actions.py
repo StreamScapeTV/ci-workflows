@@ -58,13 +58,15 @@ class KindWorkflowsUseSharedActionsTests(unittest.TestCase):
     def test_registry_actions_write_the_expected_files(self):
         expected = {"maven": ".gradle/gradle.properties", "oci": ".docker/config.json",
                     "helm": ".config/helm/registry/config.json", "swift": ".swiftpm/configuration/registries.json"}
-        for registry, relative in expected.items():
-            with self.subTest(registry=registry), tempfile.TemporaryDirectory() as directory:
+        # One registry account (owner, 22 Dec 2026): the write token alone also reads.
+        tokens = ({"REGISTRY_READ_TOKEN": "t"}, {"REGISTRY_READ_TOKEN": "", "REGISTRY_WRITE_TOKEN": "t"})
+        for (registry, relative), token in ((item, token) for item in expected.items() for token in tokens):
+            with self.subTest(registry=registry, token=sorted(token)), tempfile.TemporaryDirectory() as directory:
                 home = Path(directory) / "home"
                 home.mkdir()
                 step = action(f"registry-{registry}")["runs"]["steps"][0]
                 inputs = action(f"registry-{registry}")["inputs"]
-                env = {**os.environ, "AUTH_HOME": str(home), "REGISTRY_USERNAME": "u", "REGISTRY_READ_TOKEN": "t",
+                env = {**os.environ, "AUTH_HOME": str(home), "REGISTRY_USERNAME": "u", **token,
                        "GITHUB_ENV": str(Path(directory) / "env"), "REGISTRY_HOST": "git.faruqi.dev",
                        "REGISTRY_URL": inputs.get("registry_url", {}).get("default", "")}
                 subprocess.run(["bash", "-c", step["run"]], env=env, check=True)
@@ -77,7 +79,7 @@ class KindWorkflowsUseSharedActionsTests(unittest.TestCase):
             with self.subTest(registry=registry), tempfile.TemporaryDirectory() as directory:
                 step = action(f"registry-{registry}")["runs"]["steps"][0]
                 env = {**os.environ, "AUTH_HOME": directory, "REGISTRY_USERNAME": "", "REGISTRY_READ_TOKEN": "",
-                       "GITHUB_ENV": str(Path(directory) / "env")}
+                       "REGISTRY_WRITE_TOKEN": "", "GITHUB_ENV": str(Path(directory) / "env")}
                 result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
 

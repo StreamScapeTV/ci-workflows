@@ -4,7 +4,7 @@ description: >-
   Writes <auth_home>/.swiftpm/configuration/registries.json with basic authentication for the registry host and makes
   sure <auth_home>/.netrc has the host (SwiftPM reads registry credentials from netrc; private Git packages use the
   netrc/credential helper actions/ci-setup already wrote). A project's own .swiftpm/configuration/registries.json takes
-  precedence for its scopes. Pass REGISTRY_USERNAME and REGISTRY_READ_TOKEN in the env of the step.
+  precedence for its scopes. Pass REGISTRY_USERNAME and REGISTRY_READ_TOKEN (or REGISTRY_WRITE_TOKEN) in the env of the step.
 
 inputs:
   auth_home:
@@ -24,6 +24,8 @@ runs:
         REGISTRY_URL: ${{ inputs.registry_url }}
       run: |
         set -Eeuo pipefail
+        # One registry account (owner, 22 Dec 2026): its one token reads too, so the write token stands in for a missing read token.
+        REGISTRY_READ_TOKEN="${REGISTRY_READ_TOKEN:-${REGISTRY_WRITE_TOKEN:-}}"
         test -n "${REGISTRY_USERNAME:-}" && test -n "${REGISTRY_READ_TOKEN:-}" || { echo "private Swift registry read credential is missing" >&2; exit 1; }
         test -d "${AUTH_HOME}" || { echo "auth_home does not exist" >&2; exit 1; }
         [[ "${REGISTRY_URL}" =~ ^https://([A-Za-z0-9.-]+)/ ]] || { echo "registry_url must be https" >&2; exit 1; }

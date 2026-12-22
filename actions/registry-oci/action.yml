@@ -22,6 +22,8 @@ runs:
         REGISTRY_HOST: ${{ inputs.registry }}
       run: |
         set -Eeuo pipefail
+        # One registry account (owner, 22 Dec 2026): its one token reads too, so the write token stands in for a missing read token.
+        REGISTRY_READ_TOKEN="${REGISTRY_READ_TOKEN:-${REGISTRY_WRITE_TOKEN:-}}"
         test -n "${REGISTRY_USERNAME:-}" && test -n "${REGISTRY_READ_TOKEN:-}" || { echo "private OCI read credential is missing" >&2; exit 1; }
         test -d "${AUTH_HOME}" || { echo "auth_home does not exist" >&2; exit 1; }
         umask 077
