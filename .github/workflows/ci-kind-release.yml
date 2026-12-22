@@ -192,6 +192,10 @@ jobs:
       - name: Build the signed release file once
         id: run
         uses: ./central-ci/actions/ci-run-script
+        env:
+          # In-app purchase public SDK keys, read by a project's release build.
+          REVENUECAT_IOS_KEY: ${{ secrets.REVENUECAT_IOS_KEY }}
+          REVENUECAT_ANDROID_KEY: ${{ secrets.REVENUECAT_ANDROID_KEY }}
         with:
           kind: ${{ inputs.kind }}
           stage: release
