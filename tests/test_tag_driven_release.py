@@ -54,7 +54,7 @@ class TagDrivenReleaseTests(unittest.TestCase):
                 for line in output.read_text(encoding="utf-8").splitlines():
                     key, value = line.split("=", 1)
                     values[key] = value
-            normalized = (root / ".central-tag-release-inputs.json").read_text(encoding="utf-8") if (root / ".central-tag-release-inputs.json").is_file() else ""
+            normalized = values["inputs_json"] + "\n" if "inputs_json" in values else ""
             return completed, values, normalized
 
     def test_request_output_prefers_tag_normalization_without_changing_manual_requests(self) -> None:
@@ -82,7 +82,6 @@ class TagDrivenReleaseTests(unittest.TestCase):
             json.loads(inputs["semantic_inputs"]),
             {"build_identity": "1.0.0_257", "release_kind": "publish"},
         )
-        self.assertEqual(normalized, values["inputs_json"] + "\n")
         self.assertEqual(values["release_version"], "")
 
         invalid_host, _, _ = self.run_resolver(

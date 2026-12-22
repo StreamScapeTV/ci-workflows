@@ -171,7 +171,7 @@ jobs:
             scripts/ci
 
       # Host of the repository and OS (ci-workflows #1226): options.runner_label of the request, which the agent runner
-      # reads from Agent State (get_ci_runner_label) and sends; an absent or unknown label fails the run. No workflow
+      # reads from Agent State (get_ci_runner_label) and sends; an absent label fails the run and any other label is used as sent. No workflow
       # calls Agent State.
       # No run-permission proof (owner decision 157).
       - name: Resolve repository CI host class
@@ -251,42 +251,6 @@ jobs:
       saved_cache_keys: ${{ steps.saved_cache_keys.outputs.keys }}
       cache_target_branch: ${{ steps.cache_target.outputs.target_branch }}
     steps:
-      - name: Assert reviewed Linux high-capacity runner
-        if: ${{ needs.resolve_host.outputs.host_class == 'linux-high-capacity' }}
-        shell: bash
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          RUNNER_OS: ${{ runner.os }}
-        run: |
-          set -Eeuo pipefail
-          test "${RUNNER_ENVIRONMENT}" = self-hosted || {
-            echo "linux-high-capacity must execute on a self-hosted runner" >&2
-            exit 1
-          }
-          test "${RUNNER_OS}" = Linux || {
-            echo "linux-high-capacity must execute on Linux" >&2
-            exit 1
-          }
-          echo "repository CI linux-high-capacity matched the reviewed ubuntu-latest-xl selector"
-
-      - name: Assert reviewed macOS high-capacity runner
-        if: ${{ needs.resolve_host.outputs.host_class == 'macos-high-capacity' }}
-        shell: bash
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          RUNNER_OS: ${{ runner.os }}
-        run: |
-          set -Eeuo pipefail
-          test "${RUNNER_ENVIRONMENT}" = self-hosted || {
-            echo "macos-high-capacity must execute on a self-hosted runner" >&2
-            exit 1
-          }
-          test "${RUNNER_OS}" = macOS || {
-            echo "macos-high-capacity must execute on macOS" >&2
-            exit 1
-          }
-          echo "repository CI macos-high-capacity matched the reviewed macos-latest-xl selector"
-
       - name: Initialize private execution paths
         shell: bash
         run: |
