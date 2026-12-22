@@ -9,7 +9,10 @@ QUALITY_HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 QUALITY_OUT="${CI_QUALITY_OUT:-.quality}"
 mkdir -p "${QUALITY_OUT}/raw"
 QUALITY_OUT="$(cd "${QUALITY_OUT}" && pwd)"
-rm -f "${QUALITY_OUT}"/*.sarif "${QUALITY_OUT}/summary.json" "${QUALITY_OUT}"/raw/*
+rm -f "${QUALITY_OUT}"/*.sarif "${QUALITY_OUT}/summary.json" "${QUALITY_OUT}/report.json" "${QUALITY_OUT}"/raw/*
+# The start of the analysis: observed_at of the runs in report.json (quality_runs.py).
+CI_QUALITY_STARTED_AT="${CI_QUALITY_STARTED_AT:-$(python3 -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))')}"
+export CI_QUALITY_STARTED_AT
 
 # quality_record <analyzer> <ran|skipped|crashed> <version> <exit code> <format> <note>
 quality_record() {

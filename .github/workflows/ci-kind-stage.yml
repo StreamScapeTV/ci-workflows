@@ -53,6 +53,9 @@ name: Central CI kind stage
         required: true
       CIW_MAVEN_PACKAGE_READ_TOKEN:
         required: true
+      AGENT_STATE_KEY:
+        description: The client key of Agent State; only the quality stage uses it, to report its runs
+        required: false
 
 permissions:
   contents: read
@@ -203,6 +206,9 @@ jobs:
       - name: Run the stage script
         id: run
         uses: ./central-ci/actions/ci-run-script
+        env:
+          # The quality runs in report.json are those of this Agent State job (ci-broker's request id is the job id).
+          CI_QUALITY_JOB: ${{ inputs.stage == 'quality' && inputs.request_id || '' }}
         with:
           kind: ${{ inputs.kind }}
           stage: ${{ inputs.stage }}
@@ -229,6 +235,21 @@ jobs:
           path: source/.quality/
           if-no-files-found: ignore
           retention-days: 14
+
+      # The quality runs go to Agent State straight from the runner, the same documents agent-client sends on a
+      # machine (report.json of scripts/ci/quality_runs.py). The runner is already on the private network: ci-setup
+      # joined it with actions/setup-tailscale (tag:github-ci). A refused or unreachable call fails this step.
+      - name: Report the quality runs to Agent State
+        if: ${{ !cancelled() && inputs.stage == 'quality' && steps.run.outputs.result != 'skipped' && hashFiles('source/.quality/report.json') != '' }}
+        shell: bash
+        env:
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          STAGE_RESULT: ${{ steps.run.outputs.result }}
+        run: |
+          python3 central-ci/scripts/ci/quality_runs.py send --report source/.quality/report.json \
+            --job "${REQUEST_ID}" --stage-result "${STAGE_RESULT}"
 
       - name: stage lint passed
         if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result == 'passed' }}
