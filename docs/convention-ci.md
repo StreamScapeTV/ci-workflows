@@ -11,7 +11,7 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 
   | kind | lint | build | test | ui-test | quality | release |
   | --- | --- | --- | --- | --- | --- | --- |
-  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ store build + TestFlight/Play |
+  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare |
   | xcode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ archive + TestFlight |
   | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (stays on `library-package-release.yml`) |
   | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
@@ -134,12 +134,48 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   in the same job. flutter-test is `flutter test` (Dart VM, no app build). gradle-test runs the test tasks only. swiftpm
   and dotnet tests let the tool build what the tests need.
 - **A release never runs lint, test or ui-test.** Agent State requests it only after those passed. `<kind>-release`
-  builds the signed artifact **once**. For apps, a separate publish job in the same workflow gets that file through
-  upload-artifact/download-artifact and uploads it (`scripts/ci/publish/testflight.sh`, `play.sh`). It never builds again.
+  builds the signed artifact **once**. For xcode and gradle, a separate publish job in the same workflow gets that file
+  through upload-artifact/download-artifact and uploads it (`scripts/ci/publish/testflight.sh`, `play.sh`). It never
+  builds again. A flutter target's release is one job: `release.sh` builds the target once and uploads that file
+  (see "Flutter targets"), so the same script does the same on a machine.
 - **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
   build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
   exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or
   Play already has. For OCI releases, the registry refuses an existing image or chart version.
+
+## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
+
+A Flutter project with the Agent State setting `ci_targets` gets one job per target for `build`, `ui-test` and
+`release`: its own dispatch of `flutter-<stage>.yml` (no matrix) with `options.product_target` (the script reads
+`CI_PRODUCT_TARGET`) and `options.runner_label`, on a machine of the target's OS or on that runner. lint, test and quality
+stay one job. Every step of `ci-kind-stage.yml` and `ci-kind-release.yml` is `shell: bash`, so GitHub's Windows runner runs
+them in Git Bash (a `python3` shim is added there for the shared steps).
+
+| target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
+| --- | --- | --- | --- | --- | --- |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own |
+| ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | simulator `CI_DEVICE` (else iPhone 16) | `flutter build ipa` with `ios/ExportOptions.plist` → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) |
+| macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos`, `xcodebuild archive` + `-exportArchive` with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios |
+| windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
+| linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `-d linux` (under `xvfb-run` without a display) | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
+| web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
+
+- **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
+  `<package>_<version>_amd64.deb`.
+- **The registry** is the owner's Forgejo package registry, addressed by `package_registry` (`options.package_registry`,
+  else the repository variable `PACKAGE_REGISTRY`): the owner's package root `https://<host>/api/packages/<owner>`. MSIX:
+  `PUT <root>/generic/<package>/<version>/<file>`; Debian: `PUT <root>/debian/pool/<distribution>/<component>/upload`
+  (`options.debian_distribution`, else `stable`; `options.debian_component`, else `main`). Credentials go through a netrc
+  file, never a command line.
+- **Cloudflare:** `cloudflare_project` / `cloudflare_domain` come from the options (or `CLOUDFLARE_PROJECT` /
+  `CLOUDFLARE_DOMAIN`); without both the web release fails with that message. A Pages deployment carries the commit
+  message `release <version>`, a Workers version the tag `<version>`; afterwards `https://<cloudflare_domain>/` must answer.
+- **Never twice, per target:** a version the destination already has is refused, never overwritten: the registry and
+  Cloudflare before the build (`--check`), Play and App Store Connect before the upload. `check-unpublished.sh` gets
+  `PRODUCT_TARGET` for a flutter release: a GitHub release of the version no longer refuses a target (other targets of the
+  version publish from the same tag), only a tag of the version other than the one the release is built from does.
+- **Secrets per target:** on GitHub the release job gets only its own target's names (the repository secrets above, passed
+  as the other release secrets are); on a machine agent-client gives the vault names of `job_secrets` (`release:<target>`).
 
 ## GitHub Actions cache budget (owner, 22 Dec 2026)
 
@@ -195,5 +231,8 @@ and always for iptv-apple, iptv-android and streamscape-media.
   `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and `build_number`.
 - **ci-broker:** add the `<kind>-<stage>` names to its workflow allow-list (for the quality stage:
   `flutter-quality`, `xcode-quality`, `swiftpm-quality`, `gradle-quality`, `node-quality`, `python-quality`).
+- **Agent State (flutter targets):** a release job's options should carry `package_registry` (global) and the project's
+  `cloudflare_project` / `cloudflare_domain`; until they do, windows and linux use the variable `PACKAGE_REGISTRY` on
+  GitHub, and web fails with the script's message.
 - **agent-client:** when a project has no `.ci/<stage>.sh`, it runs `scripts/ci/<kind>/<stage>.sh` from its
   ci-workflows cache at `ci_scripts_ref`, with the same environment variables.

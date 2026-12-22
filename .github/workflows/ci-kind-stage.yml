@@ -88,6 +88,20 @@ jobs:
         shell: bash
         run: echo "quality is part of this request"
 
+      # GitHub's Windows runner (a flutter windows target) runs every step in Git Bash; the shared steps call python3,
+      # which it names python.
+      - name: Provide python3 on Windows
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if ! command -v python3 >/dev/null 2>&1; then
+            mkdir -p "${RUNNER_TEMP}/python3-shim"
+            printf '#!/usr/bin/env bash\nexec python "$@"\n' > "${RUNNER_TEMP}/python3-shim/python3"
+            chmod +x "${RUNNER_TEMP}/python3-shim/python3"
+            echo "${RUNNER_TEMP}/python3-shim" >> "${GITHUB_PATH}"
+          fi
+
       - name: Check out Central CI scripts and actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -191,6 +205,14 @@ jobs:
       - name: Set up Flutter (source .flutter-version, else stable)
         if: ${{ inputs.kind == 'flutter' }}
         uses: ./central-ci/actions/setup-flutter
+
+      - name: Install the Flutter Linux desktop toolchain
+        if: ${{ inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'linux' && (inputs.stage == 'build' || inputs.stage == 'ui-test') && runner.environment == 'github-hosted' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb
 
       - name: Start live log stream to Loki
         uses: ./central-ci/actions/loki-log-stream

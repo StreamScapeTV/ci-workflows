@@ -1,4 +1,6 @@
 # flutter build (docs/convention-ci.md): scripts/ci/flutter/build.sh (or the project's own .ci/build.sh) in one job (ci-kind-stage.yml).
+# One dispatch per target (Agent State NS-50), never a matrix: options.product_target (android, ios, macos, windows, linux or
+# web) on options.runner_label (ubuntu-latest, macos-latest or windows-latest, or the project's tag for that OS).
 # ci-broker dispatches it by name (Agent State ci_kind + '-' + operation) and finds the run by the request id in run-name;
 # agent-client runs the same script locally. The job name is the kind, never an operation name: ci-broker reads the stage
 # from the "stage build requested|passed|failed|skipped" steps of the called job.

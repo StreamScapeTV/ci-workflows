@@ -124,6 +124,7 @@ scripts:
   dotnet_test_sh: scripts/ci/dotnet/test.sh
   flutter_build_sh: scripts/ci/flutter/build.sh
   flutter_lint_sh: scripts/ci/flutter/lint.sh
+  flutter_package_deb_sh: scripts/ci/flutter/package-deb.sh
   flutter_release_sh: scripts/ci/flutter/release.sh
   flutter_test_sh: scripts/ci/flutter/test.sh
   flutter_ui_test_sh: scripts/ci/flutter/ui-test.sh
@@ -137,6 +138,8 @@ scripts:
   node_test_sh: scripts/ci/node/test.sh
   publish_check_unpublished_sh: scripts/ci/publish/check-unpublished.sh
   publish_play_sh: scripts/ci/publish/play.sh
+  publish_registry_sh: scripts/ci/publish/registry.sh
+  publish_cloudflare_sh: scripts/ci/publish/cloudflare.sh
   publish_testflight_sh: scripts/ci/publish/testflight.sh
   python_build_sh: scripts/ci/python/build.sh
   python_lint_sh: scripts/ci/python/lint.sh
