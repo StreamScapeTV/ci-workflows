@@ -35,34 +35,6 @@ run-name: CI flutter-ui-test ${{ inputs.request_id }}
         type: string
         required: false
         default: "{}"
-  workflow_call:
-    inputs:
-      request_id:
-        description: Request id chosen by ci-broker or agent-client (appears in run-name and the log labels)
-        type: string
-        required: true
-      repository:
-        description: StreamScapeTV/<name>
-        type: string
-        required: true
-      ref:
-        description: Branch, tag or full commit id
-        type: string
-        required: true
-      is_tag:
-        description: "true or false"
-        type: string
-        required: true
-      operation:
-        description: "The operation; this workflow is the operation (ui-test), so it is accepted for the broker's contract only"
-        type: string
-        required: false
-        default: ui-test
-      options:
-        description: JSON object of the request options from Agent State (runner_label, ci_scripts_ref, product_target, scheme, ...)
-        type: string
-        required: false
-        default: "{}"
 
 permissions:
   contents: read

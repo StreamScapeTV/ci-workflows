@@ -30,7 +30,7 @@ class KindStageWorkflowTests(unittest.TestCase):
                 with self.subTest(workflow=f"{kind}-{stage}"):
                     document = load(WORKFLOWS / f"{kind}-{stage}.yml")
                     self.assertIn("inputs.request_id", document["run-name"])
-                    self.assertEqual(set(document.get("on") or document[True]), {"workflow_dispatch", "workflow_call"})
+                    self.assertEqual(set(document.get("on") or document[True]), {"workflow_dispatch"})
                     job = document["jobs"]["ci"]
                     self.assertEqual(job["name"], kind)  # never an operation name
                     if stage == "release" and kind in OCI:
