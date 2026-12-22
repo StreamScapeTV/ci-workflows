@@ -29,6 +29,9 @@ RELEASE_NAMES = [
     "APP_STORE_CONNECT_API_KEY_P8_BASE64",
     "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64",
 ]
+# The vault name of each copy step and the repository secret it reads (the registry names come from FORGEJO_REGISTRY_*).
+SOURCES = {**{n: n for n in RELEASE_NAMES}, "REGISTRY_USERNAME": "FORGEJO_REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN": "FORGEJO_REGISTRY_TOKEN"}
+ALLOWED = [*RELEASE_NAMES, "REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN"]
 SECRET_REF = re.compile(r"secrets(?:\.([A-Za-z0-9_]+)|\[)")
 
 
@@ -61,7 +64,7 @@ class VaultSyncWorkflowTests(unittest.TestCase):
 
     def test_allow_list_is_exactly_the_release_names(self):
         allowed = workflow()["env"]["VAULT_SYNC_ALLOWED"].split(",")
-        self.assertEqual(allowed, RELEASE_NAMES)
+        self.assertEqual(allowed, ALLOWED)
 
     def test_one_step_per_allowed_name_and_no_other_secret(self):
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -69,12 +72,12 @@ class VaultSyncWorkflowTests(unittest.TestCase):
         self.assertNotIn("secrets[", text)
         self.assertNotIn("secrets: inherit", text)
         referenced = set(SECRET_REF.findall(text))
-        self.assertEqual(referenced, {*RELEASE_NAMES, "AGENT_STATE_KEY", "TS_OAUTH_CLIENT_ID", "TS_OAUTH_SECRET"})
+        self.assertEqual(referenced, {*SOURCES.values(), "AGENT_STATE_KEY", "TS_OAUTH_CLIENT_ID", "TS_OAUTH_SECRET"})
         steps = workflow()["jobs"]["sync"]["steps"]
         copies = [s for s in steps if s.get("name", "").startswith("Copy ")]
-        self.assertEqual([s["name"] for s in copies], [f"Copy {n}" for n in RELEASE_NAMES])
-        for name, step in zip(RELEASE_NAMES, copies):
-            self.assertEqual(step["env"]["VAULT_VALUE"], "${{ secrets.%s }}" % name)
+        self.assertEqual([s["name"] for s in copies], [f"Copy {n}" for n in ALLOWED])
+        for name, step in zip(ALLOWED, copies):
+            self.assertEqual(step["env"]["VAULT_VALUE"], "${{ secrets.%s }}" % SOURCES[name])
             self.assertEqual(step["if"], "${{ contains(steps.names.outputs.names, ',%s,') }}" % name)
             self.assertEqual(step["run"], f"python3 central-ci/scripts/ci/vault_sync.py set {name}")
         # Only the copy steps see a release secret or the client key; the check step sees neither.
