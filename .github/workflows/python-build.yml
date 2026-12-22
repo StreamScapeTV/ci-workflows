@@ -1,0 +1,54 @@
+# python build (docs/convention-ci.md): scripts/ci/python/build.sh (or the project's own .ci/build.sh) in one job (ci-kind-stage.yml).
+# ci-broker dispatches it by name (Agent State ci_kind + '-' + operation) and finds the run by the request id in run-name;
+# agent-client runs the same script locally. The job name is the kind, never an operation name: ci-broker reads the stage
+# from the "stage build requested|passed|failed|skipped" steps of the called job.
+name: Central CI python build
+
+run-name: CI python-build ${{ inputs.request_id }}
+
+"on":
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Request id chosen by ci-broker or agent-client (appears in run-name and the log labels)
+        type: string
+        required: true
+      repository:
+        description: StreamScapeTV/<name>
+        type: string
+        required: true
+      ref:
+        description: Branch, tag or full commit id
+        type: string
+        required: true
+      is_tag:
+        description: "true or false"
+        type: string
+        required: true
+      operation:
+        description: "The operation; this workflow is the operation (build), so it is accepted for the broker's contract only"
+        type: string
+        required: false
+        default: build
+      options:
+        description: JSON object of the request options from Agent State (runner_label, ci_scripts_ref, product_target, scheme, ...)
+        type: string
+        required: false
+        default: "{}"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: python
+    uses: ./.github/workflows/ci-kind-stage.yml
+    with:
+      kind: python
+      stage: build
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      options: ${{ inputs.options }}
+    secrets: inherit

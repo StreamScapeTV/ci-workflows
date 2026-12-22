@@ -1,0 +1,217 @@
+# One stage (lint, build, test, ui-test) of one project kind, called by the thin <kind>-<stage>.yml workflows that
+# ci-broker dispatches (docs/convention-ci.md). The job runs ONE shell script: the project's own tracked executable
+# .ci/<stage>.sh when it has one, else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
+# this workflow's commit). Everything shared stays here and in the composite actions: source checkout, private network
+# and registry authentication (ci-setup), the toolchain, the Loki log stream. The tool output goes only to the stage log
+# (Loki); the Actions log shows the static stage steps ci-broker reads: stage <op> requested / passed / failed / skipped.
+# A script exits 78 to report its stage skipped. Options reach the script as environment variables (CI_PRODUCT_TARGET,
+# CI_SCHEME, CI_DESTINATION, CI_TEST_PLAN, CI_TEST_SELECTORS, CI_DEVICE, CI_OUT).
+name: Central CI kind stage
+
+"on":
+  workflow_call:
+    inputs:
+      kind:
+        description: flutter, xcode, swiftpm, gradle, node, python or dotnet
+        type: string
+        required: true
+      stage:
+        description: lint, build, test or ui-test
+        type: string
+        required: true
+      request_id:
+        type: string
+        required: true
+      repository:
+        type: string
+        required: true
+      ref:
+        type: string
+        required: true
+      is_tag:
+        type: string
+        required: true
+      options:
+        type: string
+        required: false
+        default: "{}"
+    secrets:
+      SOURCE_APP_ID:
+        required: true
+      SOURCE_APP_PRIVATE_KEY:
+        required: true
+      TS_OAUTH_CLIENT_ID:
+        required: true
+      TS_OAUTH_SECRET:
+        required: true
+      FORGEJO_REGISTRY_USERNAME:
+        required: true
+      CIW_MAVEN_PACKAGE_READ_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    name: ${{ inputs.kind }}
+    # options.runner_label: the label Agent State decided for this project and OS (get_ci_runner_label).
+    runs-on: ${{ fromJSON(inputs.options).runner_label }}
+    timeout-minutes: 180
+    steps:
+      - name: stage lint requested
+        if: ${{ inputs.stage == 'lint' }}
+        shell: bash
+        run: echo "lint is part of this request"
+      - name: stage build requested
+        if: ${{ inputs.stage == 'build' }}
+        shell: bash
+        run: echo "build is part of this request"
+      - name: stage test requested
+        if: ${{ inputs.stage == 'test' }}
+        shell: bash
+        run: echo "test is part of this request"
+      - name: stage ui-test requested
+        if: ${{ inputs.stage == 'ui-test' }}
+        shell: bash
+        run: echo "ui-test is part of this request"
+
+      - name: Check out Central CI scripts and actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ fromJSON(inputs.options).ci_scripts_ref || github.sha }}
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            actions
+            scripts/ci
+
+      - name: Set up source, private network and registry authentication
+        id: setup
+        uses: ./central-ci/actions/ci-setup
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          app_id: ${{ secrets.SOURCE_APP_ID }}
+          private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          registry_netrc: "true"
+          github_git: ${{ contains(fromJSON('["xcode","swiftpm","flutter"]'), inputs.kind) && 'true' || 'false' }}
+          gradle_maven: ${{ contains(fromJSON('["gradle","flutter"]'), inputs.kind) && 'true' || 'false' }}
+
+      - name: Set up Node.js (source .nvmrc, else 22)
+        if: ${{ inputs.kind == 'node' }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: ${{ hashFiles('source/.nvmrc') != '' && 'source/.nvmrc' || '' }}
+          node-version: ${{ hashFiles('source/.nvmrc') == '' && '22' || '' }}
+
+      - name: Set up the JDK (options.java_version, else 25)
+        if: ${{ inputs.kind == 'gradle' || inputs.kind == 'flutter' }}
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: ${{ fromJSON(inputs.options).java_version || '25' }}
+
+      - name: Set up Flutter (source .flutter-version, else stable)
+        if: ${{ inputs.kind == 'flutter' }}
+        uses: ./central-ci/actions/setup-flutter
+
+      - name: Start live log stream to Loki
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: start
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: ${{ inputs.stage }}
+          log_path: ${{ runner.temp }}/ci-work/stage.log
+          ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Run the stage script
+        id: run
+        uses: ./central-ci/actions/ci-run-script
+        with:
+          kind: ${{ inputs.kind }}
+          stage: ${{ inputs.stage }}
+          options: ${{ inputs.options }}
+          auth_home: ${{ steps.setup.outputs.auth_home }}
+          git_config: ${{ steps.setup.outputs.git_config }}
+
+      - name: Stop live log stream and flush the rest
+        if: ${{ always() }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: ${{ inputs.stage }}
+
+      - name: stage lint passed
+        if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "lint passed"
+      - name: stage lint failed
+        if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: echo "lint failed"
+      - name: stage lint skipped
+        if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result == 'skipped' }}
+        shell: bash
+        run: echo "lint skipped"
+      - name: stage build passed
+        if: ${{ always() && inputs.stage == 'build' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "build passed"
+      - name: stage build failed
+        if: ${{ always() && inputs.stage == 'build' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: echo "build failed"
+      - name: stage build skipped
+        if: ${{ always() && inputs.stage == 'build' && steps.run.outputs.result == 'skipped' }}
+        shell: bash
+        run: echo "build skipped"
+      - name: stage test passed
+        if: ${{ always() && inputs.stage == 'test' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "test passed"
+      - name: stage test failed
+        if: ${{ always() && inputs.stage == 'test' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: echo "test failed"
+      - name: stage test skipped
+        if: ${{ always() && inputs.stage == 'test' && steps.run.outputs.result == 'skipped' }}
+        shell: bash
+        run: echo "test skipped"
+      - name: stage ui-test passed
+        if: ${{ always() && inputs.stage == 'ui-test' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "ui-test passed"
+      - name: stage ui-test failed
+        if: ${{ always() && inputs.stage == 'ui-test' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: echo "ui-test failed"
+      - name: stage ui-test skipped
+        if: ${{ always() && inputs.stage == 'ui-test' && steps.run.outputs.result == 'skipped' }}
+        shell: bash
+        run: echo "ui-test skipped"
+
+      - name: Decide the request result
+        if: ${{ always() && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: |
+          echo "the stage failed: see its log in Grafana (Loki)" >&2
+          exit 1
+
+      - name: Remove credentials, source and the stage log
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out" \
+            "${GITHUB_WORKSPACE}/source"
