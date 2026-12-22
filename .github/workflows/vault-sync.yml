@@ -1,0 +1,99 @@
+# Copies chosen GitHub secrets into the Agent State vault (owner, 22 Dec 2026), so local release jobs read them from the vault.
+# The owner starts it from the Actions tab with a comma list of secret NAMES. Only the release names of NS-45.4 / NS-50.9 are
+# allowed. The Android upload keystore stays on the machine (NS-45.2), and the Cloudflare and registry names are not secrets of this
+# repository yet: add each one here with its own step when it exists. A name outside the list refuses the run before any secret is read.
+# Each allowed name has its own step, and only that step gets that one secret. The whole secrets context is never passed (no JSON dump of it).
+# Values are masked by scripts/ci/vault_sync.py before anything else and never echoed or put on a command line. The runner joins
+# the tailnet (tag:github-ci) and calls set_vault_secret with the client key AGENT_STATE_KEY.
+name: Vault sync
+
+"on":
+  workflow_dispatch:
+    inputs:
+      names:
+        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: central-ci-vault-sync
+  cancel-in-progress: false
+
+env:
+  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64
+
+jobs:
+  sync:
+    name: Copy secrets to the Agent State vault
+    # Only the reviewed workflow of main reads the secrets.
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out Central CI scripts and actions
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: central-ci
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check the requested names against the allow-list
+        id: names
+        shell: bash
+        env:
+          VAULT_SYNC_NAMES: ${{ inputs.names }}
+        run: python3 central-ci/scripts/ci/vault_sync.py check
+
+      - name: Connect private network
+        uses: ./central-ci/actions/setup-tailscale
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+
+      - name: Copy APPLE_TEAM_ID
+        if: ${{ contains(steps.names.outputs.names, ',APPLE_TEAM_ID,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.APPLE_TEAM_ID }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set APPLE_TEAM_ID
+
+      - name: Copy APP_STORE_CONNECT_KEY_ID
+        if: ${{ contains(steps.names.outputs.names, ',APP_STORE_CONNECT_KEY_ID,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set APP_STORE_CONNECT_KEY_ID
+
+      - name: Copy APP_STORE_CONNECT_ISSUER_ID
+        if: ${{ contains(steps.names.outputs.names, ',APP_STORE_CONNECT_ISSUER_ID,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set APP_STORE_CONNECT_ISSUER_ID
+
+      - name: Copy APP_STORE_CONNECT_API_KEY_P8_BASE64
+        if: ${{ contains(steps.names.outputs.names, ',APP_STORE_CONNECT_API_KEY_P8_BASE64,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set APP_STORE_CONNECT_API_KEY_P8_BASE64
+
+      - name: Copy GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64
+        if: ${{ contains(steps.names.outputs.names, ',GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64
