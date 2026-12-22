@@ -1,0 +1,26 @@
+name: Private Maven registry (Gradle)
+description: >-
+  Gradle/Android libraries from the private Maven registry at git.faruqi.dev: writes the two fixed properties
+  centralRegistryUsername and centralRegistryReadToken into <auth_home>/.gradle/gradle.properties (the stage runs with
+  HOME=<auth_home>). Pass REGISTRY_USERNAME and REGISTRY_READ_TOKEN in the env of the step. Never prints them.
+
+inputs:
+  auth_home:
+    description: The ephemeral home from actions/ci-setup (outputs.auth_home)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Write Gradle private-Maven credentials
+      shell: bash
+      env:
+        AUTH_HOME: ${{ inputs.auth_home }}
+      run: |
+        set -Eeuo pipefail
+        test -n "${REGISTRY_USERNAME:-}" && test -n "${REGISTRY_READ_TOKEN:-}" || { echo "private Maven read credential is missing" >&2; exit 1; }
+        test -d "${AUTH_HOME}" || { echo "auth_home does not exist" >&2; exit 1; }
+        umask 077
+        mkdir -p "${AUTH_HOME}/.gradle"
+        printf 'centralRegistryUsername=%s\ncentralRegistryReadToken=%s\n' "${REGISTRY_USERNAME}" "${REGISTRY_READ_TOKEN}" \
+          >> "${AUTH_HOME}/.gradle/gradle.properties"
