@@ -21,6 +21,7 @@ workflows:
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
+  ci_publish_stage: .github/workflows/ci-publish-stage.yml
   github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
   self_check: .github/workflows/self-check.yml
   prepare_release: .github/workflows/prepare-release.yml
@@ -54,6 +55,7 @@ scripts:
   ci_scrub_log: scripts/ci/ci_scrub_log.py
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
+  ci_publish: scripts/ci/ci_publish.py
   prepare_release: scripts/ci/prepare_release.py
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py

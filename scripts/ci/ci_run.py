@@ -260,7 +260,8 @@ def release_authority(ctx: Context) -> list:
     ref = os.environ.get("CI_REF") or ctx.capture(["git", "describe", "--tags", "--exact-match"]).strip() \
         or ctx.capture(["git", "rev-parse", "--abbrev-ref", "HEAD"]).strip()
     is_tag = os.environ.get("CI_IS_TAG") or ("true" if ctx.capture(["git", "tag", "--points-at", "HEAD"]).strip() else "false")
-    return ["--ref", ref, "--is-tag", is_tag]
+    version = ["--version", str(ctx.option("version"))] if ctx.option("version") else []
+    return ["--ref", ref, "--is-tag", is_tag, *version]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -621,12 +622,17 @@ def prepare_of(ctx: Context):
 
 
 def publish(ctx: Context) -> int:
-    try:
-        import ci_publish  # noqa: PLC0415  (design step 7)
-    except ImportError:
-        ctx.say("publish is not available in this ci-workflows version (design step 7)")
-        return 1
+    import ci_publish  # noqa: PLC0415
     return ci_publish.publish(ctx)
+
+
+def refuse_published(ctx: Context) -> None:
+    """Fail the release early, before anything is built, when its version is already published (tag or release)."""
+    import ci_publish  # noqa: PLC0415
+    try:
+        ci_publish.check_unpublished(release_version(ctx), ci_publish.repository_of(ctx), ctx.source)
+    except ci_publish.PublishError as error:
+        raise StageError(str(error)) from None
 
 
 def run_stage(ctx: Context, stage: str, args) -> tuple:
@@ -642,6 +648,8 @@ def run_stage(ctx: Context, stage: str, args) -> tuple:
             return ("passed", "") if ctx.run([f"./{override}"]) == 0 else ("failed", f"{override} failed")
         if stage == "release" and args.publish_only:
             return ("passed", "") if publish(ctx) == 0 else ("failed", "publish failed")
+        if stage == "release":
+            refuse_published(ctx)
         plan = plan_of(ctx, stage)
     except StageError as error:
         ctx.say(str(error))

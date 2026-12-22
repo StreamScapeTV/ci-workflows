@@ -27,6 +27,11 @@ name: Central CI release stage
       stage:
         type: string
         required: true
+      version:
+        description: options.version of the request (ci-broker); empty uses the root VERSION
+        type: string
+        required: false
+        default: ""
       runner_label:
         description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
         type: string
@@ -138,6 +143,28 @@ jobs:
             *) echo "tagged commit ${SOURCE_SHA} is not on main (compare: ${status}); nothing is built or published" >&2; exit 1 ;;
           esac
 
+      # Never publish twice: a version whose tag (other than the tag this release is built from) or GitHub release
+      # already exists fails here, before anything is built.
+      - name: Refuse an already published version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          REF: ${{ inputs.ref }}
+          IS_TAG: ${{ inputs.is_tag }}
+          SOURCE_SUBDIR: ${{ inputs.source_subdir }}
+        run: |
+          set -Eeuo pipefail
+          version="${REQUESTED_VERSION}"
+          if test -z "${version}"; then
+            version="$(head -n 1 "source${SOURCE_SUBDIR:+/${SOURCE_SUBDIR}}/VERSION" | tr -d '\r')"
+          fi
+          allow=""
+          test "${IS_TAG}" = true && allow="${REF}"
+          python3 central-ci/scripts/ci/ci_publish.py check-unpublished --repository "${REPOSITORY}" \
+            --version "${version}" --allow-tag "${allow}"
+
       - name: Authenticate default Docker Hub image reads
         if: ${{ env.HAS_DOCKERHUB_READ == 'true' }}
         uses: ./central-ci/actions/dockerhub-read
@@ -184,6 +211,7 @@ jobs:
           source_subdir: ${{ inputs.source_subdir }}
           tag_prefix: ${{ inputs.tag_prefix }}
           artifact: ${{ inputs.artifact }}
+          version: ${{ inputs.version }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work

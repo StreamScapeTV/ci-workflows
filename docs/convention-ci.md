@@ -3,6 +3,10 @@
 Status: accepted (owner, 22 Dec 2026). Steps 2 (`ci_kind.py`, `ci_run.py`) and 3 (`ci.yml`) are implemented. The five entry
 names call `ci-ecosystem.yml` directly, beside `ci.yml` (same one job, one nesting level less than calling `ci.yml`).
 Dotnet keeps its toolchain-container job until income-tax sets `ci_kind` and moves to the convention.
+Step 7 is implemented: `ci_publish.py` publishes the file the release stage built (`OUT/dist/release.json`), the release
+version is `options.version` (else `VERSION` / `pubspec.yaml`), and a version whose tag or GitHub release already exists is
+refused before anything is built. On `ci-gradle`/`ci-xcode` release stays on `central-ci-dispatch`; a project gets the
+convention release when Agent State names the `ci` workflow for it (step 8).
 
 **Goal (owner, 22 Dec 2026):** a standard project (Flutter, Xcode, SwiftPM, Gradle, Node, Python, .NET) is linted, built,
 tested and released **without a `.ci/` directory**. Each artifact is built **once**: test and release reuse the build and

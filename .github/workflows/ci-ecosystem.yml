@@ -5,7 +5,9 @@
 # options.skip that already passed are not run again; no .ci directory needed). Dotnet keeps its toolchain-container job
 # (ci-dotnet-stage.yml, docs/ci-conventions/dotnet.md) and production-backup rehearsal gate. Operation release of node,
 # python and dotnet runs that ladder, then the Central image+Helm release stage (ci-oci-release-stage.yml; tag only, tag =
-# root VERSION). scripts/ci is checked out at options.ci_scripts_ref when given, else at this workflow's commit.
+# root VERSION, or options.version). Operation release of flutter, xcode and gradle builds the release file once in the
+# same job as the ladder (ci_run.py release --no-publish, upload-artifact) and publishes that file in ci-publish-stage.yml
+# (TestFlight, Play, Gradle library). A version whose tag or GitHub release exists is refused. scripts/ci is checked out at options.ci_scripts_ref when given, else at this workflow's commit.
 # ci-broker reads the stages from the static "stage <op> ..." steps of the stage and release jobs.
 name: Central CI ecosystem
 
@@ -128,10 +130,6 @@ jobs:
             kind="$(python3 central-ci/scripts/ci/ci_kind.py detect source)"
           fi
           echo "project kind: ${kind}"
-          case "${OPERATION}:${kind}" in
-            release:node|release:python|release:dotnet) ;;
-            release:*) echo "release of a ${kind} project runs through central-ci-dispatch until the shared release steps land (design step 7)" >&2; exit 2 ;;
-          esac
           result="$(python3 central-ci/scripts/ci/ci_validate_inputs.py --ecosystem "${kind}")"
           stages="$(jq -c '.stages' <<<"${result}")"
           scripts_ref="$(jq -r '.scripts_ref' <<<"${result}")"
@@ -181,6 +179,7 @@ jobs:
       top: ${{ needs.plan.outputs.top }}
       skip: ${{ needs.plan.outputs.skip }}
       scripts_ref: ${{ needs.plan.outputs.scripts_ref }}
+      release: ${{ contains(fromJSON(needs.plan.outputs.stages), 'release') && !contains(fromJSON('["node","python"]'), needs.plan.outputs.kind) && 'true' || 'false' }}
       options: ${{ needs.plan.outputs.options }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
@@ -249,7 +248,7 @@ jobs:
 
   release:
     needs: [plan, stages, dotnet, rehearsal]
-    if: ${{ !cancelled() && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && (needs.stages.result == 'success' || (needs.dotnet.result == 'success' && needs.rehearsal.result == 'success')) }}
+    if: ${{ !cancelled() && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && contains(fromJSON('["node","python","dotnet"]'), needs.plan.outputs.kind) && (needs.stages.result == 'success' || (needs.dotnet.result == 'success' && needs.rehearsal.result == 'success')) }}
     uses: ./.github/workflows/ci-oci-release-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -257,6 +256,7 @@ jobs:
       ref: ${{ inputs.ref }}
       is_tag: ${{ inputs.is_tag }}
       stage: release
+      version: ${{ fromJSON(needs.plan.outputs.options).version || '' }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
@@ -271,6 +271,34 @@ jobs:
       S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
       S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
       S3_BUCKET: ${{ secrets.S3_BUCKET }}
+
+  # App and library releases (flutter, xcode, gradle): publish the file the stages job built, without rebuilding it.
+  publish:
+    needs: [plan, stages]
+    if: ${{ !cancelled() && inputs.preparation == '' && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.stages), 'release') && !contains(fromJSON('["node","python","dotnet"]'), needs.plan.outputs.kind) }}
+    uses: ./.github/workflows/ci-publish-stage.yml
+    with:
+      kind: ${{ needs.plan.outputs.kind }}
+      request_id: ${{ inputs.request_id }}
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      is_tag: ${{ inputs.is_tag }}
+      scripts_ref: ${{ needs.plan.outputs.scripts_ref }}
+      options: ${{ needs.plan.outputs.options }}
+      runner_label: ${{ needs.plan.outputs.runner_label }}
+      built: ${{ needs.stages.result == 'success' && 'true' || 'false' }}
+    secrets:
+      SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+      SOURCE_APP_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+      FORGEJO_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+      CIW_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+      CIW_MAVEN_PACKAGE_WRITE_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_WRITE_TOKEN }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+      APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+      GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
 
   prepare:
     needs: plan
@@ -300,6 +328,7 @@ jobs:
       top: ${{ needs.plan.outputs.top }}
       skip: ${{ needs.plan.outputs.skip }}
       scripts_ref: ${{ needs.plan.outputs.scripts_ref }}
+      release: ${{ contains(fromJSON(needs.plan.outputs.stages), 'release') && !contains(fromJSON('["node","python"]'), needs.plan.outputs.kind) && 'true' || 'false' }}
       options: ${{ needs.plan.outputs.options }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
@@ -365,7 +394,7 @@ jobs:
 
   release_prepared:
     needs: [plan, prepare, stages_prepared, dotnet_prepared, rehearsal_prepared]
-    if: ${{ !cancelled() && inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') && needs.prepare.result == 'success' && (needs.stages_prepared.result == 'success' || (needs.dotnet_prepared.result == 'success' && needs.rehearsal_prepared.result == 'success')) }}
+    if: ${{ !cancelled() && inputs.preparation != '' && contains(fromJSON(needs.plan.outputs.stages), 'release') && contains(fromJSON('["node","python","dotnet"]'), needs.plan.outputs.kind) && needs.prepare.result == 'success' && (needs.stages_prepared.result == 'success' || (needs.dotnet_prepared.result == 'success' && needs.rehearsal_prepared.result == 'success')) }}
     uses: ./.github/workflows/ci-oci-release-stage.yml
     with:
       request_id: ${{ inputs.request_id }}
@@ -374,6 +403,7 @@ jobs:
       is_tag: ${{ inputs.is_tag }}
       expected_source_sha: ${{ needs.prepare.outputs.source_sha }}
       stage: release
+      version: ${{ fromJSON(needs.plan.outputs.options).version || '' }}
       runner_label: ${{ needs.plan.outputs.runner_label }}
     secrets:
       SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}

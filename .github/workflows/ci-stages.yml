@@ -3,6 +3,8 @@
 # each artifact is built once and test and ui-test reuse it. Stages that already passed for this commit (options.skip from
 # Agent State) are not run again. A tracked .ci/<op>.sh replaces one stage. The job carries the stage states as static
 # step names the broker reads (stage <op> requested / passed / failed / skipped); each stage has its own Loki stream.
+# With release 'true' (an app or library release) the same process then builds the release file once into OUT/dist
+# (ci_run.py release --no-publish) and hands it to ci-publish-stage.yml with upload-artifact; nothing is rebuilt there.
 # Credentials are fixed for this purpose and passed explicitly (never inherited wholesale).
 name: Central CI stages
 
@@ -33,6 +35,11 @@ name: Central CI stages
         description: The operation ci_run.py runs (its ladder gives the stages)
         type: string
         required: true
+      release:
+        description: "'true': also build the release file into OUT/dist (no publish) and upload it for the publish job"
+        type: string
+        required: false
+        default: "false"
       skip:
         description: Comma-separated stages that already passed for this commit (options.skip)
         type: string
@@ -248,10 +255,12 @@ jobs:
           CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
           CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
           CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+          CI_REPOSITORY: ${{ inputs.repository }}
           CI_REF: ${{ inputs.ref }}
           CI_IS_TAG: ${{ inputs.is_tag }}
           KIND: ${{ inputs.kind }}
           TOP: ${{ inputs.top }}
+          RELEASE: ${{ inputs.release }}
           SKIP: ${{ inputs.skip }}
           OPTIONS: ${{ inputs.options }}
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
@@ -259,7 +268,14 @@ jobs:
         run: |
           set -Eeuo pipefail
           # Exit 1 is a failed request: the result is decided below from request_ok, after the logs are flushed.
-          python3 central-ci/scripts/ci/ci_run.py "${TOP}" \
+          publish=()
+          if test "${RELEASE}" = true; then
+            TOP=release
+            publish=(--no-publish)
+            : > "${RUNNER_TEMP}/ci-work/stage-release.log"
+            chmod 600 "${RUNNER_TEMP}/ci-work/stage-release.log"
+          fi
+          python3 central-ci/scripts/ci/ci_run.py "${TOP}" "${publish[@]+"${publish[@]}"}" \
             --source source \
             --out "${RUNNER_TEMP}/ci-out" \
             --kind "${KIND}" \
@@ -353,6 +369,15 @@ jobs:
         if: ${{ always() && steps.run.outputs.ui-test == 'skipped' }}
         shell: bash
         run: echo "ui-test skipped"
+
+      - name: Hand the release file to the publish job
+        if: ${{ inputs.release == 'true' && steps.run.outputs.request_ok == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-dist-${{ inputs.request_id }}
+          path: ${{ runner.temp }}/ci-out/dist
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Decide the request result
         if: ${{ always() && steps.run.outputs.request_ok != 'true' }}
