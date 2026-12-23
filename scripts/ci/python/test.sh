@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Python tests in a fresh venv with the project and its dev dependencies.
+# Python tests in the job's one .venv (python-venv.sh): the build's venv is reused when present, else it is created.
 set -euo pipefail
 git ls-files | grep -Eq '(^|/)(test_[^/]*|[^/]*_test)\.py$' || { echo "no tracked test files: nothing to test"; exit 78; }
-python3 -m venv .venv && . .venv/bin/activate
+. "$(dirname "$0")/../python-venv.sh"
+ci_venv pytest
 if test -f requirements-dev.txt; then pip install --quiet -r requirements-dev.txt
 elif test -f requirements-test.txt; then pip install --quiet -r requirements-test.txt
 elif test -f requirements.txt; then pip install --quiet -r requirements.txt
 elif test -f pyproject.toml || test -f setup.py; then pip install --quiet -e ".[dev]" || pip install --quiet -e .
 fi
-pip install --quiet pytest
 python -m pytest -q

@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# One stage of a pipeline job (.github/workflows/ci-pipeline.yml), run as the step of that stage:
+#   ci_pipeline_stage.sh run <stage>     run the stage script now, write the result to the step output (result=passed|failed|skipped)
+#   ci_pipeline_stage.sh start <stage>   run it in the background (lint, beside the build); returns at once
+#   ci_pipeline_stage.sh wait <stage>    wait for a started stage and write its result to the step output
+# The stage script is the project's own tracked executable .ci/<stage>.sh, else <central>/scripts/ci/<kind>/<stage>.sh, run in
+# the source checkout. Its output goes only to $RUNNER_TEMP/ci-work/stage-<stage>.log (streamed to Loki by its own stream), never
+# to the Actions log. Exit 78 is skipped, which counts as passed for the later stages (Agent State NS-47.6). This script
+# exits 0 whatever the stage did: the verdict steps and the last step of the job decide the job. The stage environment
+# (CI_PRODUCT_TARGET, CI_SCHEME, CI_VERSION, ...) is already exported by the workflow; KIND names the kind.
+# Env: KIND, RUNNER_TEMP, GITHUB_WORKSPACE (checkout of central at central-ci, source at source), GITHUB_OUTPUT, AUTH_HOME, GIT_CONFIG_PATH.
+set -uo pipefail
+mode="${1:-}"; stage="${2:-}"
+[[ "${mode}" =~ ^(run|start|wait)$ && "${stage}" =~ ^(lint|build|test|ui-test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run|start|wait <stage>" >&2; exit 2; }
+[[ "${KIND:-}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ ]] || { echo "unknown kind" >&2; exit 2; }
+work="${RUNNER_TEMP}/ci-work"; log="${work}/stage-${stage}.log"; result="${work}/result-${stage}"
+workspace="${GITHUB_WORKSPACE:-$(pwd)}"; central="${workspace}/central-ci"; source_dir="${workspace}/source"
+mkdir -p "${work}" "${RUNNER_TEMP}/ci-out"; touch "${log}" && chmod 600 "${log}"
+
+report() { echo "${stage}: $1"; echo "result=$1" >> "${GITHUB_OUTPUT}"; }
+
+run_stage() {
+  local script="${central}/scripts/ci/${KIND}/${stage}.sh" code
+  if git -C "${source_dir}" ls-files -s -- ".ci/${stage}.sh" | grep -q '^100755 '; then
+    script="./.ci/${stage}.sh"; echo "the project's own .ci/${stage}.sh overrides the standard step" >> "${log}"
+  fi
+  export CI_OUT="${RUNNER_TEMP}/ci-out"
+  (
+    cd "${source_dir}" || exit 2
+    if test -n "${AUTH_HOME:-}"; then export HOME="${AUTH_HOME}"; fi
+    if test -n "${GIT_CONFIG_PATH:-}"; then export GIT_CONFIG_GLOBAL="${GIT_CONFIG_PATH}" GIT_TERMINAL_PROMPT=0; fi
+    export NSUnbufferedIO=YES
+    "${script}"
+  ) >> "${log}" 2>&1
+  code=$?
+  case "${code}" in 0) echo passed ;; 78) echo skipped ;; *) echo failed ;; esac > "${result}.tmp"
+  mv "${result}.tmp" "${result}"
+}
+
+case "${mode}" in
+  run) rm -f "${result}"; run_stage; report "$(cat "${result}")" ;;
+  start) rm -f "${result}"; trap "" HUP; (run_stage) > /dev/null 2>&1 < /dev/null & echo "$!" > "${work}/pid-${stage}"; echo "${stage}: started in the background" ;;
+  wait)
+    pid="$(cat "${work}/pid-${stage}" 2>/dev/null || true)"
+    # A started stage writes its result when it ends; one that died without a result is a failed stage.
+    while test ! -f "${result}"; do
+      if test -z "${pid}" || ! kill -0 "${pid}" 2>/dev/null; then test -f "${result}" || echo failed > "${result}"; break; fi
+      sleep 1
+    done
+    report "$(cat "${result}")" ;;
+esac
+exit 0

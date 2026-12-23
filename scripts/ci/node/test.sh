@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Node tests.
+# Node tests. node_modules from the build of the same job is reused; run alone, the script installs it (node-install.sh).
 set -euo pipefail
 test -f package.json || { echo "no package.json: nothing to test"; exit 78; }
-npm ci --no-audit --no-fund
+. "$(dirname "$0")/../node-install.sh"
+ci_npm_install
 npm test
