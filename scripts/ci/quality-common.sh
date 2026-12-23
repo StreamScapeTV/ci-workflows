@@ -2,10 +2,12 @@
 # Shared part of every scripts/ci/<kind>/quality.sh (docs/convention-ci.md, "Quality stage"). Sourced, never run.
 # The kind script calls quality_common <PMD CPD languages>, then quality_run for its own analyzers, then
 # quality_finish. Each analyzer writes ${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif; summary.json lists them all.
+# lizard, osv-scanner and gitleaks are installed when missing (quality-tools.sh: pinned, checksummed, cached per user).
 # A tool that is not installed is skipped with a line saying so. Findings never fail the stage; only a tool that
 # crashed (an exit code outside the analyzer's list, or output that cannot be read) makes quality_finish exit 1.
 
 QUALITY_HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${QUALITY_HELPERS}/quality-tools.sh"
 QUALITY_OUT="${CI_QUALITY_OUT:-.quality}"
 mkdir -p "${QUALITY_OUT}/raw"
 QUALITY_OUT="$(cd "${QUALITY_OUT}" && pwd)"
@@ -98,6 +100,9 @@ quality_run() {
   shift 4
   while test $# -gt 0 && test "$1" != "--"; do tool+=("$1"); shift; done
   test $# -gt 0 && shift
+  if ! command -v "${tool[0]}" >/dev/null 2>&1 && [[ " ${QUALITY_TOOLS_AUTO} " == *" ${tool[0]} "* ]]; then
+    quality_tool_install "${tool[0]}" || true
+  fi
   if ! command -v "${tool[0]}" >/dev/null 2>&1; then
     echo "quality: ${name} skipped (${tool[0]} is not installed)"
     quality_record "${name}" skipped "" "" "${format}" "${tool[0]} is not installed"

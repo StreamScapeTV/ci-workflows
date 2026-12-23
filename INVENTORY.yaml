@@ -157,6 +157,8 @@ scripts:
   swiftpm_quality_sh: scripts/ci/swiftpm/quality.sh
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
+  quality_tools_sh: scripts/ci/quality-tools.sh
+  quality_tools_table: scripts/ci/quality-tools.tsv
   quality_sarif: scripts/ci/quality_sarif.py
   quality_runs: scripts/ci/quality_runs.py
   vault_sync: scripts/ci/vault_sync.py

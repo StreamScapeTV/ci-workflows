@@ -83,6 +83,12 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
   when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
   names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
 * A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
+* lizard, osv-scanner and gitleaks, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
+  (amd64/arm64), on a developer machine and on a hosted runner (`actions/quality-tools` runs the same installer, with
+  PMD): the versions and sha256 checksums are pinned in `scripts/ci/quality-tools.tsv`, the files go to
+  `${XDG_CACHE_HOME:-$HOME/.cache}/ci-quality-tools/<tool>-<version>/` (lizard into a venv there) and are reused; no
+  sudo, no system package manager. A download that fails or does not match its checksum skips the analyzer with a line
+  saying why. PMD needs Java, so a developer machine brings its own PMD.
 * The stage **exits 0 when the tools ran, even when they found problems**. It exits non-zero only when a tool crashed
   (an exit code outside that analyzer's "ran" codes, or output that cannot be read). Findings are data, not a failure.
 * `${CI_QUALITY_OUT:-.quality}/report.json` is what Agent State records: a list of `{analyzer, run}`, one per
