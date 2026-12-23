@@ -3,7 +3,7 @@
 # Store Connect already has that version and build number. A pkg's version is read from the archive CI_OUT/*.xcarchive.
 # Env: APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64 (the .p8 file, base64).
 set -euo pipefail
-ipa="$(ls "${CI_OUT}"/dist/*.ipa "${CI_OUT}"/dist/*.pkg 2>/dev/null | head -n 1)"
+ipa="$(find "${CI_OUT}/dist" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | sort | head -n 1)"
 test -n "${ipa}" || { echo "no ipa or pkg in ${CI_OUT}/dist" >&2; exit 2; }
 for name in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8_BASE64; do
   test -n "${!name:-}" || { echo "${name} is required" >&2; exit 2; }
