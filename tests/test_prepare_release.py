@@ -68,6 +68,41 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{", step.get("run", ""), step.get("name"))
 
 
+class ChangelogStepTests(unittest.TestCase):
+    """The changelog is promoted before any write token exists and can never fail the preparation."""
+
+    def setUp(self):
+        document = yaml.safe_load(WORKFLOW.read_text())
+        (_, job), = document["jobs"].items()
+        self.steps = job["steps"]
+        self.ids = [step.get("id") for step in self.steps]
+
+    def test_promoted_after_the_stamp_and_before_the_write_token(self):
+        self.assertLess(self.ids.index("stamp"), self.ids.index("changelog"))
+        self.assertLess(self.ids.index("changelog"), self.ids.index("write_token"))
+
+    def test_a_changelog_problem_never_fails_the_job(self):
+        step = self.steps[self.ids.index("changelog")]
+        self.assertIs(step.get("continue-on-error"), True)
+        self.assertIn("scripts/ci/changelog.py\" promote", step["run"])
+        self.assertTrue(step["run"].rstrip().endswith("exit 0"))
+
+    def test_notes_become_the_tag_message(self):
+        publish = self.steps[self.ids.index("publish")]["run"]
+        self.assertIn("release-notes.md", publish)
+        self.assertIn('git tag -a --cleanup=verbatim "${TAG}" -F', publish)  # git strips "### Added" lines otherwise
+
+    def test_tag_message_keeps_markdown_headings(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        run = lambda *a: subprocess.run(["git", "-C", str(directory), *a], capture_output=True, text=True, check=True).stdout
+        run("init", "-q")
+        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x")
+        (directory / "m").write_text("Release 1.1.0\n\n### Added\n\n- One\n")
+        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "tag", "-a", "--cleanup=verbatim", "1.1.0", "-F", "m")
+        self.assertEqual(run("tag", "-l", "--format=%(contents)", "1.1.0").strip(), "Release 1.1.0\n\n### Added\n\n- One")
+
+
 class SetVersionTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())

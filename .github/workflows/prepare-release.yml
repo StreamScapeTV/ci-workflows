@@ -2,7 +2,10 @@
 # ci-broker dispatches it by name and finds the run by the request id in run-name. It stamps options.version (and
 # options.build_number) into the integration branch with scripts/ci/set-version.sh (the project's own .ci/set-version.sh
 # wins), commits that if anything changed, and pushes the branch and the new tag options.tag together. The stamping runs
-# before any write token exists. ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
+# before any write token exists. The same release commit also carries the changelog: scripts/ci/changelog.py promotes
+# "## [Unreleased]" of the project's CHANGELOG.md to "## [X.Y.Z] - date" and the section body becomes the body of the
+# annotated tag message (the release notes); a missing or not understood CHANGELOG.md is a notice, never a failure
+# (docs/ci-conventions/changelog.md). ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
 # State records the tag (the release version it asked for) and the release job checks it out. The job name is never an operation name.
 name: Central CI release preparation
 
@@ -160,6 +163,23 @@ jobs:
             exit 1
           fi
 
+      # Still no token. The changelog is optional: whatever it does or does not find, this step passes.
+      - name: Promote the changelog
+        id: changelog
+        continue-on-error: true
+        shell: bash
+        working-directory: source
+        env:
+          CI_VERSION: ${{ fromJSON(inputs.options).version }}
+        run: |
+          set -uo pipefail
+          log="${RUNNER_TEMP}/ci-work/prepare.log"
+          notes="${RUNNER_TEMP}/ci-work/release-notes.md"
+          rm -f -- "${notes}"
+          python3 "${GITHUB_WORKSPACE}/central-ci/scripts/ci/changelog.py" promote --version "${CI_VERSION}" \
+            --notes-out "${notes}" < /dev/null 2>&1 | tee -a "${log}" || echo "changelog: step could not run; nothing to do" | tee -a "${log}"
+          exit 0
+
       - name: Prepare the write token for the one repository
         id: write_token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
@@ -190,7 +210,12 @@ jobs:
           else
             git -c core.hooksPath=/dev/null commit --quiet --no-verify -m "Prepare release ${TAG}"
           fi
-          git tag -a "${TAG}" -m "Release ${TAG}"
+          message="${RUNNER_TEMP}/ci-work/tag-message.txt"
+          printf 'Release %s\n' "${TAG}" > "${message}"
+          if [[ -s "${RUNNER_TEMP}/ci-work/release-notes.md" ]]; then
+            { echo; cat "${RUNNER_TEMP}/ci-work/release-notes.md"; } >> "${message}"
+          fi
+          git tag -a --cleanup=verbatim "${TAG}" -F "${message}"
           commit="$(git rev-parse HEAD)"
           [[ "${commit}" =~ ^[0-9a-f]{40}$ ]]
           header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
