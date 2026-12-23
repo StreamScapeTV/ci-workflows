@@ -30,6 +30,7 @@ KEYCHAIN_NAME = "signing.keychain-db"
 ENV_PATH = "CI_SIGNING_KEYCHAIN"
 ENV_PASSWORD = "CI_SIGNING_KEYCHAIN_PASSWORD"
 IDENTITY_TRUST = ("-T", "/usr/bin/codesign", "-T", "/usr/bin/security")
+INSTALLER_TRUST = (*IDENTITY_TRUST, "-T", "/usr/bin/productbuild", "-T", "/usr/bin/productsign")
 XCODE_IDENTITIES = ("Apple Development", "Apple Distribution")
 
 Command = Callable[[list[str]], bytes]
@@ -65,9 +66,9 @@ class SigningKeychain:
     def unlock(self) -> None:
         self._run(["security", "unlock-keychain", "-p", self._password(), str(self.path)])
 
-    def import_p12(self, p12: Path, p12_password: str) -> None:
+    def import_p12(self, p12: Path, p12_password: str, trust: tuple[str, ...] = IDENTITY_TRUST) -> None:
         """Import an identity into this keychain only."""
-        self._run(["security", "import", str(p12), "-k", str(self.path), "-P", p12_password, *IDENTITY_TRUST])
+        self._run(["security", "import", str(p12), "-k", str(self.path), "-P", p12_password, *trust])
 
     def allow_apple_tools(self) -> None:
         """Let codesign and Xcode use the imported keys without a prompt."""
@@ -97,6 +98,10 @@ class SigningKeychain:
 
     def identities(self, *, valid_only: bool = True) -> bytes:
         return self._run(identity_arguments(self.path, valid_only=valid_only))
+
+    def installer_identities(self) -> bytes:
+        """Installer certificates sign packages, not code, so the code signing lookup does not list them."""
+        return self._run(["security", "find-identity", "-v", "-p", "basic", str(self.path)])
 
     def codesign_flags(self) -> list[str]:
         """Pass these to codesign; for xcodebuild use ``OTHER_CODE_SIGN_FLAGS`` (see ``xcodebuild_arguments``)."""

@@ -448,12 +448,30 @@ class CredentialPreflightTests(unittest.TestCase):
             self.assertEqual(list(p.root.iterdir()),[])
             self.assertFalse(p.import_development(b"bad","synthetic-password"))
 
+    def test_the_installer_identity_is_imported_for_productbuild_and_found_by_the_basic_lookup(self):
+        inventory=f'1) {SIGNING_CERT_FINGERPRINT} "3rd Party Mac Developer Installer: Owner (ABCDE12345)"\n'.encode()
+        with tempfile.TemporaryDirectory() as td:
+            p=preflight.Preflight(Path(td))
+            p.root.mkdir()
+            p.keychain_password="keychain-password"
+            calls=[]
+            def command(args,**_kwargs):
+                calls.append(args)
+                return inventory if args[1]=="find-identity" else b""
+            with patch.object(preflight,"_call",side_effect=command):
+                self.assertTrue(p.import_installer(b"\x30"+b"d"*63,"synthetic-password"))
+                self.assertFalse(p.import_development(b"\x30"+b"d"*63,"synthetic-password"))
+            self.assertIn("/usr/bin/productbuild",calls[0])
+            self.assertIn("basic",calls[2])
+            self.assertNotIn("/usr/bin/productbuild",calls[3])
+            self.assertEqual(list(p.root.iterdir()),[],"the p12 is removed")
+
     def test_development_credentials_are_optional_and_leave_the_environment(self):
         with patch.dict(preflight.os.environ,{},clear=True):
-            self.assertIsNone(preflight._development_credentials())
+            self.assertIsNone(preflight._optional_credentials("DEVELOPMENT"))
         env={"CI_APPLE_DEVELOPMENT_P12_BASE64":"%%%","CI_APPLE_DEVELOPMENT_P12_PASSWORD":"x"}
         with patch.dict(preflight.os.environ,env,clear=True):
-            self.assertEqual(preflight._development_credentials(),(b"","x"))
+            self.assertEqual(preflight._optional_credentials("DEVELOPMENT"),(b"","x"))
             self.assertEqual(dict(preflight.os.environ),{})
 
     def test_main_prints_failed_check_name(self):

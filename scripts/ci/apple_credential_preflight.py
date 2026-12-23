@@ -332,20 +332,28 @@ class Preflight:
 
     def import_development(self, bundle: bytes, password: str) -> bool:
         """Adds the permanent Apple Development identity to the run's keychain, so Xcode reuses it for the archive."""
+        return self._import_extra("development", bundle, password, ("Apple Development:", "iOS Development:"))
+
+    def import_installer(self, bundle: bytes, password: str) -> bool:
+        """Adds the Mac installer identity to the run's keychain: it signs the package of a macOS release."""
+        return self._import_extra("installer", bundle, password, ("3rd Party Mac Developer Installer:",))
+
+    def _import_extra(self, kind: str, bundle: bytes, password: str, prefixes: tuple[str, ...]) -> bool:
+        installer = kind == "installer"
         if (not password or len(password.encode("utf-8", "replace")) > 1024 or any(c in password for c in "\x00\r\n")
                 or len(bundle) < 32 or len(bundle) > signing.MAX_P12_BYTES or bundle[0] != 0x30):
             return False
-        path = self.root / "development.p12"
+        path = self.root / f"{kind}.p12"
         try:
             _write_secret(path, bundle, limit=signing.MAX_P12_BYTES)
-            self._signing().import_p12(path, password)
+            self._signing().import_p12(path, password, keychain_step.INSTALLER_TRUST if installer else keychain_step.IDENTITY_TRUST)
             self._signing().allow_apple_tools()
-            found = signing._identity_records(self._signing().identities())
+            found = signing._identity_records(self._signing().installer_identities() if installer else self._signing().identities())
         except (RuntimeError, OSError, signing.DeviceError):
             return False
         finally:
             path.unlink(missing_ok=True)
-        return any(name.startswith(("Apple Development:", "iOS Development:")) for _, name in found)
+        return any(name.startswith(prefixes) for _, name in found)
 
     def _api(self, pem: bytes, kid: str, issuer: str) -> None:
         if not (0<len(pem)<=MAX_P8_BYTES and pem.startswith(b"-----BEGIN PRIVATE KEY-----")
@@ -502,10 +510,10 @@ def _distribution_credentials() -> tuple[str, bytes, str]:
     return team, bundle, password
 
 
-def _development_credentials() -> tuple[bytes, str] | None:
-    """The optional permanent Apple Development identity; None when the secret is not set."""
-    encoded = os.environ.pop("CI_APPLE_DEVELOPMENT_P12_BASE64", "")
-    password = os.environ.pop("CI_APPLE_DEVELOPMENT_P12_PASSWORD", "")
+def _optional_credentials(kind: str) -> tuple[bytes, str] | None:
+    """The optional permanent identity ``kind`` (DEVELOPMENT or INSTALLER); None when the secret is not set."""
+    encoded = "".join(os.environ.pop(f"CI_APPLE_{kind}_P12_BASE64", "").split())
+    password = os.environ.pop(f"CI_APPLE_{kind}_P12_PASSWORD", "")
     if not encoded:
         return None
     if len(encoded) > ((signing.MAX_P12_BYTES + 2) // 3) * 4 or not encoded.isascii():
@@ -537,7 +545,8 @@ def distribution_setup(root: Path) -> int:
     preflight.keychain = preflight.root / keychain_step.KEYCHAIN_NAME
     preflight._secure_root()
     team, bundle, password = _distribution_credentials()
-    development = _development_credentials()
+    development = _optional_credentials("DEVELOPMENT")
+    installer = _optional_credentials("INSTALLER")
     try:
         preflight._p12(team, bundle, password, certificate_prefixes=("Apple Distribution:",), search_list=True)
     except PreflightFailure as exc:
@@ -549,6 +558,9 @@ def distribution_setup(root: Path) -> int:
         print("APPLE_DEVELOPMENT_SIGNING=NOT_CONFIGURED")
     else:
         print("APPLE_DEVELOPMENT_SIGNING=" + ("PASS" if preflight.import_development(*development) else "FAILED"))
+    # Set for a macOS release only; without it apple_manual_signing.py stops before the build.
+    if installer is not None:
+        print("APPLE_INSTALLER_SIGNING=" + ("PASS" if preflight.import_installer(*installer) else "FAILED"))
     return 0
 
 

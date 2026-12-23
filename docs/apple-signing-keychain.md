@@ -29,7 +29,8 @@ So that nothing can be created in the Apple account by Xcode, `apple_manual_sign
 `xcodebuild` no API key and no permission to update provisioning:
 
 - the identity is the Apple Distribution one of `CI_SIGNING_KEYCHAIN` (`OTHER_CODE_SIGN_FLAGS=--keychain`; the macOS
-  package also needs a 3rd Party Mac Developer Installer identity in that keychain, else the release stops before the build);
+  package also needs a 3rd Party Mac Developer Installer identity in that keychain, imported for the target macos from the
+  secrets `APPLE_INSTALLER_P12_BASE64` and `APPLE_INSTALLER_P12_PASSWORD`, else the release stops before the build);
 - the profile is an active App Store profile for the Runner's bundle id containing exactly that certificate, taken from
   App Store Connect, else created as `ci-workflows App Store <ios|macos> <bundle id>` (an unusable one of that name is
   replaced; no other profile is deleted and no certificate is ever created or revoked). The bundle id must be registered;
