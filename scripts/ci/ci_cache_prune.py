@@ -3,7 +3,7 @@
 Every project's CI runs in ci-workflows, so all projects share one 10 GB cache pool; once it is full GitHub evicts
 the least recently used entries and caches go cold. Two modes keep one entry per cache family:
 
-``prune`` (default, job prune_cache of repository.yml, after a successful target-branch run that saved a cache)
+``prune`` (default; its caller, job prune_cache of the retired repository.yml, was removed on 23 Dec 2026, ASS#837)
 keeps one entry per cache kind, source repository and target branch: the entry just saved (and any entry saved
 after it by a concurrent run). It deletes:
 
@@ -194,7 +194,7 @@ def prune(api: Api, repository: str, ref: str, source_repository: str, target_br
 GB = 1000 ** 3
 # Size budget per cache family in bytes, as GitHub reports them (compressed). docs/convention-ci.md lists the same
 # numbers; together they stay at POOL_BUDGET, 2 GB under GitHub's 10 GB limit.
-# The repository.yml families (apple-compilation, gradle-*, android-sdk) only served retired projects (their
+# The families of the retired repository.yml route (apple-compilation, gradle-*, android-sdk; their
 # entries were deleted on 22 Dec 2026); their budget went to the convention caches of ci-workflows #1297.
 BUDGETS = {
     "apple-binary-artifacts": int(2.0 * GB),

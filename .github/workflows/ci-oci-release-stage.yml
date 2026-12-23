@@ -1,7 +1,7 @@
 # The release stage of an ecosystem workflow: build the images and Helm charts declared in the
 # tracked .ci/release.json and publish them (immutable, VERSION from the root VERSION file) to the
 # private Forgejo registry. The registry write credential exists only in the publish step; lint,
-# test and build stages never receive it. Called by ci-ecosystem.yml and central-ci-dispatch.yml. ci-broker reads the stage
+# test and build stages never receive it. Called by node-release.yml, python-release.yml and dotnet-release.yml. ci-broker reads the stage
 # from the static "stage release ..." steps when the caller's job name is no operation name.
 name: Central CI release stage
 
@@ -102,7 +102,6 @@ jobs:
           sparse-checkout: |
             actions
             scripts/ci
-            contracts
 
       - name: Set up source and private network
         id: setup

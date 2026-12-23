@@ -2,7 +2,7 @@
 
 `scripts/ci/apple_signing_keychain.py` is the only code in ci-workflows that creates, unlocks, fills and deletes the
 temporary signing keychain. `apple_credential_preflight.py` (preflight and TestFlight `distribution-setup`/`-cleanup`),
-`repository_apple_physical_device.py` (device tests) and `apple_development_certificate_cleanup.py` all use it.
+`repository_apple_physical_device.py` (device tests) both use it.
 
 ## Rules
 

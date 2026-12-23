@@ -13,7 +13,7 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   | --- | --- | --- | --- | --- | --- | --- |
   | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare |
   | xcode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ archive + TestFlight |
-  | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (stays on `library-package-release.yml`) |
+  | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (no release stage) |
   | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
   | node, python | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
   | dotnet | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
@@ -202,7 +202,8 @@ the least recently used entries and the stable caches go cold. The rules that ke
 - **Bounded keys.** A key names the project (repository), the cache kind, the platform and a content fingerprint
   (lockfile, toolchain, SwiftPM package declarations) or, for build outputs, the target-branch commit. It never names a
   workflow run. Each family keeps **one entry per project, kind, platform and target branch** (the `ci-gradle` and
-  `ci-swiftpm` kinds of `actions/ci-cache`: one per slot).
+  `ci-swiftpm` kinds of `actions/ci-cache`: one per slot; `ci-gradle` and the other `ci-*` family names are cache-key
+  prefixes, not workflow names).
 - **Restore falls back.** Every restore that is not the saving run also lists the family prefix as `restore-keys`, so a
   dependency change on a branch starts from the project's newest entry and downloads only the difference. The saving
   run of a content-hash cache (Apple binary artifacts, .NET packages) restores the exact key only, so its new entry
@@ -210,10 +211,9 @@ the least recently used entries and the stable caches go cold. The rules that ke
 - **Save only when it changed, only on the target branch.** A cache is saved only when its exact key was not restored
   (`cache-hit` is not `true`, or `actions/ci-cache`'s lookup finds no entry), only by the project's cache target branch
   (develop, or main without develop), never by a pull request, feature branch or tag, and only after a successful run.
-- **Superseded entries are deleted.** After a save, job `prune_cache` of `repository.yml` deletes the older entries of the
-  kinds it saved (`scripts/ci/ci_cache_prune.py`). Workflow `ci-cache-budget.yml` (daily at 03:41 UTC and on
-  dispatch, with a `dry_run` option) sweeps the whole pool the same way: per family, cache ref and group it keeps the
-  newest entry. Tool caches, the Flutter SDK and keys that match no family are never deleted. It logs each family's size
+- **Superseded entries are deleted.** Workflow `ci-cache-budget.yml` (daily at 03:41 UTC and on
+  dispatch, with a `dry_run` option) sweeps the whole pool: per family, cache ref and group it keeps the
+  newest entry (`scripts/ci/ci_cache_prune.py sweep`). Tool caches, the Flutter SDK and keys that match no family are never deleted. It logs each family's size
   against the budget below and warns when a family or the pool passes it.
 - **Retired projects:** their entries are deleted by hand (`gh api -X DELETE repos/StreamScapeTV/ci-workflows/actions/caches/<id>`);
   the caches of the retired projects were deleted on 22 Dec 2026.
@@ -235,8 +235,8 @@ the least recently used entries and the stable caches go cold. The rules that ke
 | **Pool** | | | **8 GB of 10 GB** |
 
 The budgets are compressed sizes as GitHub reports them, and the numbers in `BUDGETS` of `scripts/ci/ci_cache_prune.py`.
-The `repository.yml` families (`apple-compilation`, `gradle-*`, `android-sdk`) only served retired projects;
-their budget went to the convention caches below (23 Dec 2026).
+The `apple-compilation`, `gradle-*` and `android-sdk` families belonged to the retired `repository.yml` route;
+their budget went to the convention caches below (23 Dec 2026), and a leftover entry is swept like any other.
 
 ### Convention caches: Flutter SDK, pub cache, Xcode compilation cache (ci-workflows #1297)
 
@@ -303,9 +303,11 @@ Dispatch (ci-broker): workflow file `ci-pipeline.yml`, inputs `request_id`, `rep
 
 ## Opt-in and what stays
 
-Projects opt in through the Agent State setting `ci_kind`. The existing entries (`ci-gradle`, `ci-xcode`, `ci-node`,
-`ci-python`, `ci-dotnet`, `central-ci-dispatch` → `repository.yml`) stay unchanged for every project without `ci_kind`.
-A release through them takes one route by ecosystem (`release.repository`), never by repository name.
+Projects opt in through the Agent State setting `ci_kind`. The per-ecosystem entry workflows (`ci-gradle`, `ci-xcode`,
+`ci-node`, `ci-python`, `ci-dotnet`) and the repository route behind them (`central-ci-dispatch`, `repository-plan`,
+`repository`, `android`, `apple`, `apple-swiftpm`, `maven`, `library-package-release`) are retired (owner, 23 Dec 2026,
+ASS#837): every request is `ci-pipeline.yml` or a `<kind>-<stage>.yml` workflow, and a project with no `ci_kind` has no
+GitHub run.
 
 ## Other repositories
 

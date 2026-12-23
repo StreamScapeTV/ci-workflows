@@ -26,18 +26,10 @@ def load(name: str):
     return module
 
 
-validate = load("ci_validate_inputs")
 cache = load("ci_cache")
 scrub = load("ci_scrub_log")
 auth = load("ci_registry_auth")
-stage = load("ci_stage")
-CONTRACT = json.loads((ROOT / "contracts/repository-ci-v1.json").read_text())
-ECOSYSTEMS = ("gradle", "xcode", "python", "node")
-# ci-gradle and ci-xcode hand every request to the restored pre-20 Nov workflows (central-ci-dispatch.yml, AS#1225);
-# they have no stage workflows of their own.
-HANDED_OFF = ("gradle", "xcode")
-ONE_JOB = ("python", "node")  # these run all their stages in one job of the shared ci-stages.yml
-STAGE_WORKFLOWS = ("ci-stages.yml", "ci-oci-release-stage.yml")
+STAGE_WORKFLOWS = ("ci-oci-release-stage.yml",)
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}( #.*)?$")
 
 
@@ -52,79 +44,6 @@ def git_repo(files: dict, executable=()) -> Path:
             path.chmod(0o755)
     subprocess.run(["git", "add", "."], cwd=directory, check=True)
     return directory
-
-
-class RequestParsingTests(unittest.TestCase):
-    """Agent State decides the request; the plan job only parses the stages and options later steps need."""
-
-    def check(self, ecosystem="node", **overrides):
-        arguments = dict(ecosystem=ecosystem, is_tag="false", operation="build", options_raw="{}")
-        arguments.update(overrides)
-        return validate.validate(**arguments)
-
-    def test_the_top_operation_expands_to_every_operation_below_it(self):
-        self.assertEqual(self.check(operation="build")["stages"], ["lint", "build"])
-        self.assertEqual(self.check(operation="test")["stages"], ["lint", "build", "test"])
-        self.assertEqual(self.check(operation="lint")["stages"], ["lint"])
-        for ecosystem in ("node", "python"):
-            self.assertEqual(self.check(ecosystem, operation="release", is_tag="true")["stages"],
-                             ["lint", "build", "test", "release"])
-
-    def test_only_unparseable_requests_fail(self):
-        for overrides in (dict(operation="check"), dict(options_raw='["x"]'), dict(options_raw="{"),
-                          dict(ecosystem="gradle")):
-            with self.subTest(overrides=overrides), self.assertRaises(SystemExit):
-                self.check(**overrides)
-        self.assertEqual(self.check(options_raw='{"anything":"x","runner_label":"y"}')["options"], {"anything": "x"})
-
-    def test_options_project_onto_the_fields_each_stage_accepts(self):
-        result = self.check(operation="test", options_raw=json.dumps(
-            {"scheme": "App", "product_target": "macos", "build_configuration": "debug", "test_selectors": ["A.B"]}))
-        build = validate.stage_inputs(CONTRACT, "build", result["options"])
-        self.assertEqual(build, {"schemaVersion": 1, "inputs": {"product_target": "macos", "build_configuration": "debug"}})
-        self.assertNotIn("scheme", json.dumps(validate.stage_inputs(CONTRACT, "test", result["options"])))
-
-
-class StageResolutionTests(unittest.TestCase):
-    def test_node_conventions(self):
-        pkg = '{"scripts": {"typecheck": "tsc", "test": "node --test", "build": "next build"}}'
-        app = git_repo({"package.json": pkg, "package-lock.json": "{}"})
-        self.assertEqual(stage.resolve("node", "lint", app, {})["argv"][-1], "npm ci --no-audit --no-fund && npm run typecheck")
-        self.assertEqual(stage.resolve("node", "test", app, {})["argv"][-1], "npm ci --no-audit --no-fund && npm test")
-        self.assertEqual(stage.resolve("node", "build", app, {})["argv"][-1], "npm ci --no-audit --no-fund && npm run build")
-        linted = git_repo({"package.json": '{"scripts": {"lint": "eslint ."}}', "package-lock.json": "{}"})
-        self.assertIn("npm run lint", stage.resolve("node", "lint", linted, {})["argv"][-1])
-        bare = git_repo({"package.json": '{"scripts": {}}', "package-lock.json": "{}"})
-        for name in ("lint", "test", "build"):
-            self.assertEqual(stage.resolve("node", name, bare, {})["mode"], "skip")
-        with self.assertRaises(SystemExit):  # no lockfile
-            stage.resolve("node", "test", git_repo({"package.json": pkg}), {})
-        with self.assertRaises(SystemExit):
-            stage.resolve("node", "test", git_repo({"package.json": "{", "package-lock.json": "{}"}), {})
-        scripted = git_repo({"package.json": pkg, "package-lock.json": "{}", ".ci/test.sh": "#!/bin/sh\n"}, executable=(".ci/test.sh",))
-        self.assertEqual(stage.resolve("node", "test", scripted, {})["mode"], "script")
-
-    def test_python_conventions(self):
-        lib = git_repo({"pyproject.toml": "[tool.ruff]\n[project.optional-dependencies]\ndev=['pytest']\n", "tests/test_a.py": "x"})
-        for name in ("lint", "build", "test"):
-            self.assertEqual(stage.resolve("python", name, lib, {})["mode"], "convention")
-        self.assertIn("ruff check", stage.resolve("python", "lint", lib, {})["argv"][-1])
-        self.assertIn("python -m pytest -q", stage.resolve("python", "test", lib, {})["argv"][-1])
-        self.assertIn("-e '.[dev]'", stage.resolve("python", "test", lib, {})["argv"][-1])
-        plain = git_repo({"requirements.txt": "x\n", "tests/test_a.py": "x"})
-        self.assertIn("unittest discover", stage.resolve("python", "test", plain, {})["argv"][-1])
-        self.assertIn("-r requirements.txt", stage.resolve("python", "test", plain, {})["argv"][-1])
-        self.assertEqual(stage.resolve("python", "lint", plain, {})["mode"], "skip")
-        self.assertEqual(stage.resolve("python", "build", plain, {})["mode"], "skip")
-        self.assertEqual(stage.resolve("python", "test", git_repo({"requirements.txt": "x"}), {})["mode"], "skip")
-        bare = git_repo({"app.py": "x"})  # no manifest: lint and build are skipped (transition-script projects), test is refused
-        for name in ("lint", "build"):
-            self.assertEqual(stage.resolve("python", name, bare, {})["mode"], "skip")
-        with self.assertRaises(SystemExit):
-            stage.resolve("python", "test", bare, {})
-        with self.assertRaises(SystemExit):
-            stage.resolve("python", "test", git_repo({"README.md": "x"}), {})
-
 
 
 class CacheIdentityTests(unittest.TestCase):
@@ -225,133 +144,16 @@ class SecretAndLogTests(unittest.TestCase):
                              environ={"REGISTRY_USERNAME": "bot", "REGISTRY_WRITE_TOKEN": "write-token-value"})
             self.assertIn("write-token-value", (Path(one["auth_home"]) / ".netrc").read_text())
 
-class StageLogTests(unittest.TestCase):
-    def test_a_log_that_cannot_reach_s3_fails_the_job_and_stage_workflows_pass_the_prefix(self):
-        for name in STAGE_WORKFLOWS:
-            text = (ROOT / ".github/workflows" / name).read_text()
-            for part in text.split("- name: Stop live log stream")[1:]:
-                self.assertNotIn("continue-on-error", part.split("- name:")[0], name)
-        self.assertIn('--s3-base "logs/${REPOSITORY##*/}/${REQUEST_ID}/"', (ROOT / ".github/workflows/ci-stages.yml").read_text())
-
-
-class SourceRefResolutionTests(unittest.TestCase):
-    """Every place an entry workflow turns the request's ref into the checkout ref: a full commit id is that commit, also
-    when a branch of the same name exists; branches and tags keep their namespace."""
-
-    SHA = "0123456789abcdef0123456789abcdef01234567"
-
-    def resolvers(self):
-        """The resolver scripts by entry path: ci-python/node/dotnet use ci-setup; ci-xcode/gradle plan, then execute."""
-        def load(path):
-            return yaml.safe_load((ROOT / path).read_text())
-        action = load("actions/ci-setup/action.yml")["runs"]["steps"]
-        plan = load(".github/workflows/repository-plan.yml")["jobs"]["plan"]["steps"]
-        execute = load(".github/workflows/repository.yml")["jobs"]["execute"]["steps"]
-        named = "Resolve exact repository source ref"
-        return {
-            "ci-setup": next(step["run"] for step in action if step.get("name") == named),
-            "repository-plan": next(step["run"] for step in plan if step.get("name") == named),
-            "repository": next(step["run"] for step in execute if step.get("name") == named),
-        }
-
-    def resolve(self, script: str, ref: str, is_tag: str):
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "github-output"
-            output.write_text("")
-            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
-                                    env={**os.environ, "REQUESTED_REF": ref, "REQUESTED_IS_TAG": is_tag, "GITHUB_OUTPUT": str(output)})
-            return result.returncode, output.read_text()
-
-    def assert_everywhere(self, ref: str, is_tag: str, expected: str) -> None:
-        for name, script in self.resolvers().items():
-            with self.subTest(resolver=name, ref=ref, is_tag=is_tag):
-                self.assertEqual(self.resolve(script, ref, is_tag), (0, f"full_ref={expected}\n"))
-
-    def test_a_full_commit_id_is_checked_out_as_the_commit(self):
-        self.assert_everywhere(self.SHA, "false", self.SHA)
-
-    def test_branches_keep_their_namespace(self):
-        for ref in ("main", "feature/x", self.SHA[:12], self.SHA + "0", self.SHA.upper(), "x" + self.SHA):
-            self.assert_everywhere(ref, "false", f"refs/heads/{ref}")
-
-    def test_tags_keep_their_namespace(self):
-        for ref in ("1.2.3", self.SHA):
-            self.assert_everywhere(ref, "true", f"refs/tags/{ref}")
-
-    def test_an_invalid_name_is_still_refused(self):
-        for name, script in self.resolvers().items():
-            for ref, is_tag in (("bad..ref", "false"), ("bad..ref", "true"), ("main", "maybe"), ("", "false")):
-                with self.subTest(resolver=name, ref=ref, is_tag=is_tag):
-                    code, output = self.resolve(script, ref, is_tag)
-                    self.assertNotEqual(code, 0)
-                    self.assertEqual(output, "")
-
-    def test_xcode_and_gradle_entries_hand_a_commit_on_unchanged(self):
-        dispatch = yaml.safe_load((ROOT / ".github/workflows/central-ci-dispatch.yml").read_text())["jobs"]
-        for ecosystem in ("xcode", "gradle"):
-            with self.subTest(ecosystem=ecosystem), tempfile.TemporaryDirectory() as directory:
-                entry = yaml.safe_load((ROOT / f".github/workflows/ci-{ecosystem}.yml").read_text())["jobs"]["dispatch"]
-                self.assertEqual(entry["uses"], "./.github/workflows/central-ci-dispatch.yml")
-                self.assertEqual(entry["with"]["ref"], "${{ inputs.ref }}")
-                output = Path(directory) / "github-output"
-                output.write_text("")
-                subprocess.run([sys.executable, str(ROOT / "scripts/ci/central_ci_request.py"), "--ecosystem", ecosystem],
-                               check=True, capture_output=True, cwd=directory,
-                               env={**os.environ, "REPOSITORY": "StreamScapeTV/example", "REF": self.SHA, "IS_TAG": "false",
-                                    "OPERATION": "test", "OPTIONS": "{}", "GITHUB_OUTPUT": str(output)})
-                self.assertIn(f"ref={self.SHA}\n", output.read_text())
-        self.assertEqual(dispatch["repository"]["uses"], "./.github/workflows/repository-plan.yml")
-        self.assertEqual(dispatch["repository"]["with"]["ref"], "${{ needs.request.outputs.ref }}")
-        plan = yaml.safe_load((ROOT / ".github/workflows/repository-plan.yml").read_text())["jobs"]["execute"]
-        self.assertEqual(plan["uses"], "./.github/workflows/repository.yml")
-        self.assertEqual(plan["with"]["ref"], "${{ inputs.ref }}")
-        self.assertEqual(plan["with"]["expected_source_sha"], "${{ needs.plan.outputs.source_sha }}")
-
-
 class WorkflowShapeTests(unittest.TestCase):
-    def entry(self, name):
-        return yaml.safe_load((ROOT / f".github/workflows/ci-{name}.yml").read_text())
-
     def all_paths(self):
-        return [*[ROOT / f".github/workflows/ci-{n}.yml" for n in ECOSYSTEMS],
-                *[ROOT / ".github/workflows" / n for n in ("ci-ecosystem.yml", "ci-stages.yml")],
+        return [*[ROOT / ".github/workflows" / n for n in ("ci-pipeline.yml", *STAGE_WORKFLOWS)],
                 *(ROOT / "actions").glob("ci-*/action.yml"), ROOT / "actions/setup-tailscale/action.yml"]
-
-    def test_entry_workflows_take_runner_inputs_and_name_the_request_in_run_name(self):
-        for name in ECOSYSTEMS:
-            document = self.entry(name)
-            on = document.get("on") or document[True]
-            self.assertEqual(set(on), {"workflow_dispatch"})
-            inputs = on["workflow_dispatch"]["inputs"]
-            self.assertEqual(set(inputs), {"request_id", "repository", "ref", "is_tag", "operation", "target", "options"})
-            self.assertIn("inputs.request_id", document["run-name"])
-            self.assertEqual(document["permissions"], {"contents": "read"})
-            # ci-workflows #1231: no workflow-level concurrency; a group keeps one pending run, so a second queued
-            # request on the same branch would cancel the first (the runner serializes and cancels by request id)
-            self.assertNotIn("concurrency", document)
-            if name in HANDED_OFF:
-                self.assertEqual(list(document["jobs"]), ["dispatch"])
-            else:  # thin: one call of the shared workflow, named after the ecosystem (never an operation name)
-                self.assertEqual(document["jobs"], {"ci": {
-                    "name": name, "uses": "./.github/workflows/ci-ecosystem.yml", "secrets": "inherit",
-                    "with": {"ecosystem": name, **{key: f"${{{{ inputs.{key} }}}}" for key in (
-                        "request_id", "repository", "ref", "is_tag", "operation", "options")}}}})
-
-    def test_no_automatic_triggers(self):
-        for name in ECOSYSTEMS:
-            entry = yaml.safe_load((ROOT / f".github/workflows/ci-{name}.yml").read_text())
-            self.assertEqual(set(entry.get("on") or entry[True]), {"workflow_dispatch"})
-        for name in ("ci-ecosystem.yml", "ci-stages.yml"):
-            called = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
-            self.assertEqual(set(called.get("on") or called[True]), {"workflow_call"})
 
     def test_workflows_never_call_agent_state_or_drive_or_a_global_cap(self):
         for path in self.all_paths():
             text = path.read_text()
             for forbidden in ("agent-state", "AGENT_STATE", "MIRROR", "CF_ACCESS", "ci_run_id", "claim_ci_",
                               "google-drive", "GOOGLE_DRIVE", "CI_PROGRESS", "CI_LOG_UPLOADER", "secrets: inherit", "max-parallel"):
-                if forbidden == "secrets: inherit" and path.name in ("ci-gradle.yml", "ci-xcode.yml", "ci-node.yml", "ci-python.yml"):
-                    continue  # an entry forwards the secrets to its one in-repository workflow, which passes them on explicitly
                 self.assertNotIn(forbidden, text, f"{path.name}: {forbidden}")
 
     def test_third_party_actions_are_pinned_by_full_sha_and_local_actions_exist(self):
@@ -367,62 +169,12 @@ class WorkflowShapeTests(unittest.TestCase):
                 else:
                     self.assertRegex(value, SHA_PIN, f"{path.name}: {value}")
 
-    def test_release_operation_runs_the_chain_and_the_write_credential_is_publish_only(self):
-        release = self.entry("ecosystem")["jobs"]["release"]
-        self.assertIn("(needs.stages.result == 'success' || (needs.dotnet.result == 'success' && needs.rehearsal.result == 'success'))", release["if"])
-        self.assertIn("contains(fromJSON(needs.plan.outputs.stages), 'release')", release["if"])
-        self.assertEqual(release["uses"], "./.github/workflows/ci-oci-release-stage.yml")
-        self.assertNotIn("inherit", str(release["secrets"]))
-        stage = yaml.safe_load((ROOT / ".github/workflows/ci-oci-release-stage.yml").read_text())
-        steps = stage["jobs"]["stage"]["steps"]
-        holders = [s["name"] for s in steps if "CI_REGISTRY_TOKEN" in (s.get("env") or {})]
-        self.assertEqual(holders, ["Publish immutable images and charts"])
-        self.assertNotIn("FORGEJO_REGISTRY_TOKEN", (ROOT / ".github/workflows/ci-stages.yml").read_text())
-        names = [s["name"] for s in steps]  # ci-broker reads the release stage from these static steps
-        self.assertEqual((names[0], names[-2:]), ("stage release requested", ["stage release passed", "stage release failed"]))
-        self.assertIn("always()", next(s for s in steps if s["name"].startswith("Stop live log"))["if"])
-
-    def test_every_ecosystem_runs_all_stages_in_one_job_with_a_stream_per_stage_and_static_stage_steps(self):
-        name = "stages"
-        job = self.entry("ecosystem")["jobs"]["stages"]
-        self.assertEqual(job["uses"], "./.github/workflows/ci-stages.yml")
-        self.assertEqual(job["with"]["stages"], "${{ needs.plan.outputs.job_stages }}")
-        self.assertEqual(job["with"]["top"], "${{ inputs.operation }}")
-        # the release stage is its own job: the one-job stage list never carries it
-        self.assertIn('map(select(. != "release"))', (ROOT / ".github/workflows/ci-ecosystem.yml").read_text())
-        document = yaml.safe_load((ROOT / ".github/workflows/ci-stages.yml").read_text())
-        steps = document["jobs"]["stages"]["steps"]
-        names = [s.get("name", "") for s in steps]
-        self.assertEqual(names[:3], ["stage lint requested", "stage test requested", "stage build requested"])
-        for op in ("lint", "test", "build"):  # the broker reads exactly these static names (ci-broker stages_from_steps)
-            self.assertIn(f"stage {op} passed", names)
-            self.assertIn(f"stage {op} failed", names)
-            self.assertEqual(f"stage {op} skipped" in names, name != "gradle")  # all but gradle may skip a stage
-            passed = steps[names.index(f"stage {op} passed")]
-            self.assertIn(f"steps.run.outputs.{op} == 'passed'", passed["if"])
-            self.assertIn("always()", passed["if"])
-        streams = [s for s in steps if s.get("uses", "") == "./central-ci/actions/loki-log-stream"]
-        self.assertEqual([(s["with"]["phase"], s["with"]["stage"]) for s in streams],
-                         [("start", "lint"), ("start", "test"), ("start", "build"), ("stop", "lint"), ("stop", "test"), ("stop", "build")])
-        run = names.index("Run the requested stages")
-        positions = [steps.index(s) for s in streams]
-        self.assertTrue(all(p < run for p in positions[:3]) and all(p > run for p in positions[3:]))
-        for stop in streams[3:]:
-            self.assertIn("always()", stop["if"])
-            self.assertNotIn("continue-on-error", stop)
-        decide = steps[names.index(next(n for n in names if n.startswith("Decide the request result")))]
-        self.assertIn("steps.run.outputs.request_ok != 'true'", decide["if"])
-        self.assertIn("always()", decide["if"])
-        self.assertNotIn("continue-on-error", steps[run])
-        self.assertFalse([n for n in names if n.startswith(("Save ", "Restore "))], "python and node have no cache")
-        self.assertNotIn("inputs.", "\n".join(steps[run]["run"].splitlines()), "no workflow input is interpolated into shell")
-
     def test_s3_endpoint_and_bucket_are_explicit_secrets_everywhere(self):
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
             text = path.read_text()
             document = yaml.safe_load(text)
             on = document.get("on") or document[True]
-            if path.name in ("ci-ecosystem.yml", *STAGE_WORKFLOWS):
+            if path.name in STAGE_WORKFLOWS:
                 self.assertNotIn("secrets: inherit", text, path.name)
             self.assertEqual(text.count("s3_secret_key:"), text.count("s3_endpoint: ${{ secrets.S3_ENDPOINT }}"), path.name)
             self.assertEqual(text.count("s3_secret_key:"), text.count("s3_bucket: ${{ secrets.S3_BUCKET }}"), path.name)
@@ -451,46 +203,11 @@ class WorkflowShapeTests(unittest.TestCase):
             self.assertIn("steps.probe.outputs.joined != 'true'", connect["if"], name)
             self.assertIn("steps.probe.outputs.reachable != 'true'", connect["if"], name)
 
-    def test_node_version_comes_from_the_source_nvmrc_with_a_22_fallback(self):
-        text = (ROOT / ".github/workflows/ci-stages.yml").read_text()
-        steps = yaml.safe_load(text)["jobs"]["stages"]["steps"]
-        names = [step.get("name", "") for step in steps]
-        resolve = next(step for step in steps if step.get("id") == "node")
-        setup = next(step for step in steps if "setup-node" in step.get("uses", ""))
-        self.assertLess(names.index("Set up source, private network and registry authentication"), steps.index(resolve))
-        self.assertLess(steps.index(resolve), steps.index(setup))
-        self.assertEqual(setup["with"]["node-version"], "${{ steps.node.outputs.version }}")
-        script = resolve["run"]
-
-        def resolved(nvmrc):
-            with tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                (root / "source").mkdir()
-                if nvmrc is not None:
-                    (root / "source/.nvmrc").write_text(nvmrc)
-                out = root / "out"
-                subprocess.run(["bash", "-c", script], cwd=root, check=True, capture_output=True,
-                               env={**os.environ, "GITHUB_OUTPUT": str(out)})
-                return out.read_text().strip()
-
-        self.assertEqual(resolved("26.7.0\n"), "version=26.7.0")
-        self.assertEqual(resolved("v22\n"), "version=22")
-        self.assertEqual(resolved(None), "version=22")
-        self.assertEqual(resolved("lts/*\n"), "version=22")
-        self.assertEqual(resolved("26.7.0; rm -rf /\n"), "version=22")
-
     def test_stage_cleanup_keeps_the_local_actions_the_post_steps_reload(self):
         # Deleting central-ci before the post-job phase made the runner lose ci-setup's action.yml (run 44815453792).
         for name in STAGE_WORKFLOWS:
             path = ROOT / ".github/workflows" / name
             self.assertNotIn("/central-ci\"", path.read_text(), path.name)
-
-    def test_entry_input_contract_with_the_runner(self):
-        for name in ECOSYSTEMS:
-            document = self.entry(name)
-            on = (document.get("on") or document[True])["workflow_dispatch"]["inputs"]
-            self.assertTrue(on["operation"]["required"])
-            self.assertFalse(on["target"].get("required", False))
 
     def test_ci_setup_mints_an_organization_token_only_for_github_git(self):
         action = yaml.safe_load((ROOT / "actions/ci-setup/action.yml").read_text())["runs"]["steps"]
@@ -506,7 +223,6 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn('grep -q "HTTP 404"', action)
         self.assertIn("integration=none", action)
         self.assertIn('>> "${LOG_PATH}"', action)
-        self.assertNotIn("ci-cache", (ROOT / ".github/workflows/ci-stages.yml").read_text())
 
     def test_the_cache_action_logs_its_restore_and_save_seconds(self):
         action = (ROOT / "actions/ci-cache/action.yml").read_text()
@@ -528,10 +244,6 @@ class WorkflowShapeTests(unittest.TestCase):
                 cache.identity(*args, slot=bad)
 
     def test_stage_runs_without_central_secrets_in_the_product_environment_and_only_trusted_cache_saves(self):
-        for name in ("ci-stages.yml",):
-            text = (ROOT / ".github/workflows" / name).read_text()
-            run = text.split("- name: Run the requested stages")[1].split("- name:")[0]
-            self.assertNotIn("inputs.", run.split("run: |")[1], "no workflow input is interpolated into shell")
         action = (ROOT / "actions/ci-cache/action.yml").read_text()
         self.assertIn("lookup-only: true", action)
         self.assertIn("save_allowed == 'true'", action)

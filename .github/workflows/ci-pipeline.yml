@@ -633,7 +633,7 @@ jobs:
             printf 'CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD=%s\n' "${ANDROID_PLAY_UPLOAD_KEY_PASSWORD}"
           } >> "${GITHUB_ENV}"
 
-      # The Apple Distribution identity as apple.yml has it (docs/apple-signing-keychain.md), on GitHub's macOS runners only.
+      # The Apple Distribution identity as the retired apple.yml had it (docs/apple-signing-keychain.md), on GitHub's macOS runners only.
       - name: "Release: prepare the ephemeral Apple Distribution signing identity"
         id: release_apple
         if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' }}
