@@ -15,3 +15,6 @@ dist/
 
 # Files an agent keeps but does not commit (never makes a worktree dirty)
 .scratch/
+
+# Agent worktrees live inside the checkout
+.worktrees/
