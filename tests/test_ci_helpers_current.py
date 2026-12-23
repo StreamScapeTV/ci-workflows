@@ -61,7 +61,7 @@ class CiHelperTests(_prior.CiHelperTests):
             self.assertNotIn(retired, dispatch_text)
 
     def test_persistent_dependency_cache_is_limited_to_remaining_legacy_native_lanes(self) -> None:
-        cache_capable = ("apple", "android")
+        cache_capable = ("apple",)
         for name in cache_capable:
             text = (_prior.ROOT / ".github/workflows" / f"{name}.yml").read_text()
             self.assertIn("actions/cache/restore@v4", text, name)
@@ -72,17 +72,11 @@ class CiHelperTests(_prior.CiHelperTests):
         self.assertNotIn("apple-develop-cache", apple)
 
 
-    def test_android_dependency_cache_uses_github_default_branch_writer_policy(self) -> None:
-        workflow = yaml.safe_load((_prior.ROOT / ".github/workflows/android.yml").read_text())
-        steps = workflow["jobs"]["ci"]["steps"]
-        by_name = {step.get("name"): step for step in steps if step.get("name")}
-        scope = by_name["Resolve IPTV Android default-branch cache scope"]
-        restore = by_name["Restore IPTV Android default-branch dependency cache"]
-        self.assertIn("SOURCE_REPOSITORY", scope["env"])
-        self.assertIn('test "${SOURCE_REPOSITORY}" = ', scope["run"])
-        self.assertEqual(restore["uses"], "actions/cache/restore@v4")
-        self.assertNotIn("Save IPTV Android default-branch dependency cache", by_name)
-        self.assertNotIn("actions/cache/save@v4", (_prior.ROOT / ".github/workflows/android.yml").read_text())
+    def test_android_has_no_repository_specific_dependency_cache(self) -> None:
+        text = (_prior.ROOT / ".github/workflows/android.yml").read_text()
+        self.assertNotIn("actions/cache", text)
+        self.assertNotIn("IPTV Android", text)
+        self.assertNotIn("iptv-android-default-gradle-deps", text)
 
     def test_android_owner_profiles_and_gitops_retirement_are_explicit(self) -> None:
         android = (_prior.ROOT / ".github/workflows/android.yml").read_text()
@@ -100,5 +94,4 @@ class CiHelperTests(_prior.CiHelperTests):
         android = (_prior.ROOT / ".github/workflows/android.yml").read_text()
         self.assertIn("actions/cache/restore@v4", apple)
         self.assertIn("actions/cache/save@v4", apple)
-        self.assertIn("actions/cache/restore@v4", android)
-        self.assertNotIn("actions/cache/save@v4", android)
+        self.assertNotIn("actions/cache", android)

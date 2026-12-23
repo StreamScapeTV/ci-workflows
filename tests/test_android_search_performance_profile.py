@@ -58,11 +58,9 @@ class AndroidRetainedReleaseContractTests(unittest.TestCase):
         ):
             self.assertIn(name, scrub["env"])
 
-    def test_legacy_android_cache_is_read_only_for_remaining_play_lane(self) -> None:
-        self.assertIn("actions/cache/restore@v4", self.source)
-        self.assertNotIn("actions/cache/save@v4", self.source)
-        self.assertIn("Resolve IPTV Android default-branch cache scope", self.by_name)
-        self.assertIn("Resolve IPTV Android non-default cache reader scope", self.by_name)
+    def test_android_has_no_repository_specific_cache(self) -> None:
+        self.assertNotIn("actions/cache", self.source)
+        self.assertNotIn("IPTV Android", self.source)
 
 if __name__ == "__main__":
     unittest.main()
