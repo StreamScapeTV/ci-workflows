@@ -265,6 +265,42 @@ Each step logs `== <kind>-cache: exact_hit=... matched_key=... ==` and its resto
 Expected steady state on 22 Dec 2026 (kubepilot and directus-front Apple binary artifacts, about 1 GB each, plus the
 tool caches): about 2.4 GB.
 
+## One pipeline job: `ci-pipeline.yml` (Agent State NS-51, owner 23 Dec 2026, ASS#837)
+
+A request of `lint`, `build`, `test` or `release` for a project with `ci_kind` is ONE job on ONE runner, the generic workflow
+`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). The `<kind>-<stage>`
+workflows above stay for a single stage.
+
+- **Inputs:** `request_id`, `repository`, `ref`, `is_tag`, `kind`, `stages` (JSON array of the stages the job carries, in order, for
+  example `["lint","build","test"]`), `options` (the same JSON as the stage workflows: `runner_label`, `ci_scripts_ref`,
+  `product_target`, and for a release `version` and `build_number`), and optional `registries` and `operation` (accepted for
+  ci-broker's contract; the stages decide what runs). A job of one target (NS-51.5) may leave lint out; a shared lint job carries
+  `["lint"]`. `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order and a release without `options.version`.
+- **Stages:** `lint`, `build`, `test`, `release`. There is no `ui-test` in a pipeline (owner decision, 23 Dec 2026: the UI is
+  checked by walkthrough); `ui-test` and `quality` stay their own single-stage jobs.
+- **Order:** lint runs in the background beside the build (`ci_pipeline_stage.sh start lint`); test starts after the build has
+  passed; release after build and test have passed. A failed build leaves test and release `skipped` while lint finishes. A failed
+  lint stops nothing: build, test and release run, and the job is failed at its end, the last step naming the failed stages. Exit
+  78 of a script is a skipped stage and counts as passed for the later ones.
+- **Steps ci-broker reads:** `stage <op> requested` first (one per carried stage), then exactly one of `stage <op> passed`,
+  `stage <op> failed` or `stage <op> skipped`, a stage that never started being `skipped`. A failed lint is a failed stage here.
+- **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
+  `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
+- **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
+  `Release`, which come after build and test; lint, build and test never see them. They are the same ones, passed the same way, as in
+  `ci-kind-release.yml` (flutter: only its target's, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only) and
+  `ci-oci-release-stage.yml`. xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
+  artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
+  image and chart. The version is refused if already published, as before.
+- **No repeated work (NS-51.8):** `scripts/ci/node-install.sh` runs `npm ci` once per job (lint, build and test share
+  `node_modules`; a stamp of the lockfile, `package.json` and the Node version says it is current); `scripts/ci/python-venv.sh` keeps
+  one `.venv` for lint, build and test. Both serialize with `scripts/ci/ci-lock.sh`, so lint beside the build never races. Run
+  alone, each script still installs what it needs. Other kinds already share their output (swiftpm `.build`, dotnet `-c Release`,
+  gradle one Gradle home); xcode's `build-for-testing` over the build's derived data is not changed here.
+
+Dispatch (ci-broker): workflow file `ci-pipeline.yml`, inputs `request_id`, `repository`, `ref` (the job's commit), `is_tag`,
+`kind`, `stages`, `options`. The run name is `CI <kind>-pipeline <request_id>`.
+
 ## Opt-in and what stays
 
 Projects opt in through the Agent State setting `ci_kind`. The existing entries (`ci-gradle`, `ci-xcode`, `ci-node`,

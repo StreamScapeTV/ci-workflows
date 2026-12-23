@@ -26,6 +26,7 @@ workflows:
   prepare_release: .github/workflows/prepare-release.yml
   ci_kind_release: .github/workflows/ci-kind-release.yml
   ci_kind_stage: .github/workflows/ci-kind-stage.yml
+  ci_pipeline: .github/workflows/ci-pipeline.yml
   dotnet_build: .github/workflows/dotnet-build.yml
   dotnet_lint: .github/workflows/dotnet-lint.yml
   dotnet_release: .github/workflows/dotnet-release.yml
@@ -160,6 +161,11 @@ scripts:
   swiftpm_quality_sh: scripts/ci/swiftpm/quality.sh
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
+  ci_pipeline_plan: scripts/ci/ci_pipeline_plan.py
+  ci_pipeline_stage_sh: scripts/ci/ci_pipeline_stage.sh
+  ci_lock_sh: scripts/ci/ci-lock.sh
+  node_install_sh: scripts/ci/node-install.sh
+  python_venv_sh: scripts/ci/python-venv.sh
   quality_tools_sh: scripts/ci/quality-tools.sh
   quality_tools_table: scripts/ci/quality-tools.tsv
   quality_sarif: scripts/ci/quality_sarif.py
