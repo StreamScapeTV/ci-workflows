@@ -1,39 +1,15 @@
 name: Install the quality tools
 description: >-
   The common analyzers of the quality stage (scripts/ci/quality-common.sh) on a GitHub-hosted runner, which has none of
-  them: lizard, PMD (CPD), osv-scanner and gitleaks, at fixed versions, into a tools folder put on PATH. A machine of the
-  owner has them installed already, so only the hosted runner needs this.
+  them: lizard, PMD (CPD), osv-scanner and gitleaks, at the versions and checksums of scripts/ci/quality-tools.tsv, with
+  the same installer a developer machine uses (scripts/ci/quality-tools.sh). One that cannot be installed is skipped by
+  the stage with a note.
 
 runs:
   using: composite
   steps:
     - name: Install lizard, PMD, osv-scanner and gitleaks
       shell: bash
-      env:
-        LIZARD_VERSION: "1.26.2"
-        PMD_VERSION: "7.30.0"
-        OSV_VERSION: "2.8.1"
-        GITLEAKS_VERSION: "8.30.1"
       run: |
         set -Eeuo pipefail
-        bin="${RUNNER_TEMP}/quality-tools/bin"
-        mkdir -p "${bin}"
-        case "${RUNNER_OS}-${RUNNER_ARCH}" in
-          Linux-X64) osv=linux_amd64; leaks=linux_x64 ;;
-          Linux-ARM64) osv=linux_arm64; leaks=linux_arm64 ;;
-          macOS-ARM64) osv=darwin_arm64; leaks=darwin_arm64 ;;
-          macOS-X64) osv=darwin_amd64; leaks=darwin_x64 ;;
-          *) echo "quality tools: no build for ${RUNNER_OS}-${RUNNER_ARCH}; the stage skips them"; exit 0 ;;
-        esac
-        get() { curl -fsSL --retry 3 -o "$2" "$1"; }
-        python3 -m venv "${RUNNER_TEMP}/quality-tools/venv"
-        "${RUNNER_TEMP}/quality-tools/venv/bin/pip" install --quiet "lizard==${LIZARD_VERSION}"
-        ln -sf "${RUNNER_TEMP}/quality-tools/venv/bin/lizard" "${bin}/lizard"
-        get "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_${osv}" "${bin}/osv-scanner"
-        get "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${leaks}.tar.gz" "${RUNNER_TEMP}/gitleaks.tgz"
-        tar -xzf "${RUNNER_TEMP}/gitleaks.tgz" -C "${bin}" gitleaks
-        get "https://github.com/pmd/pmd/releases/download/pmd_releases%2F${PMD_VERSION}/pmd-dist-${PMD_VERSION}-bin.zip" "${RUNNER_TEMP}/pmd.zip"
-        unzip -q "${RUNNER_TEMP}/pmd.zip" -d "${RUNNER_TEMP}/quality-tools"
-        ln -sf "${RUNNER_TEMP}/quality-tools/pmd-bin-${PMD_VERSION}/bin/pmd" "${bin}/pmd"
-        chmod +x "${bin}"/*
-        echo "${bin}" >> "${GITHUB_PATH}"
+        bash "${GITHUB_ACTION_PATH}/../../scripts/ci/quality-tools.sh" install lizard pmd osv-scanner gitleaks >> "${GITHUB_PATH}"

@@ -1,0 +1,16 @@
+# Pinned downloads of the quality tools (quality-tools.sh). Columns, tab separated: tool, version, platform
+# (linux|darwin _ amd64|arm64, or any), kind (file: the binary itself; tgz: tar.gz holding <tool>; zip: PMD; wheel: a
+# pip wheel, installed with its dependencies into a venv), url, sha256 of the downloaded file. A new version changes
+# the version and every sha256 together (the sha256 is from the release's own checksum file or PyPI).
+osv-scanner	2.8.1	linux_amd64	file	https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64	57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+osv-scanner	2.8.1	linux_arm64	file	https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_arm64	883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc
+osv-scanner	2.8.1	darwin_amd64	file	https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_darwin_amd64	a4c9f489224ef5e0696fb7bb4d85bacdf24b668107af0c072f91298d68662c45
+osv-scanner	2.8.1	darwin_arm64	file	https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_darwin_arm64	93c32a5854767fe0d99a5065ee082d9d9f62a20499b3dae2d0d7d21e62d84fe5
+gitleaks	8.30.1	linux_amd64	tgz	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz	551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+gitleaks	8.30.1	linux_arm64	tgz	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz	e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+gitleaks	8.30.1	darwin_amd64	tgz	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_x64.tar.gz	dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709
+gitleaks	8.30.1	darwin_arm64	tgz	https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz	b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
+lizard	1.26.2	any	wheel	https://files.pythonhosted.org/packages/2c/d7/964eefbc48f7656596f7498d5ab83ece97a402a86967fb65b7c1da5b13b6/lizard-1.26.2-py2.py3-none-any.whl	0c479896a9042a016dbc6696532ccb14a4c9331be2378eb8bea5f1d2f0cef182
+lizard	1.26.2	any	wheel	https://files.pythonhosted.org/packages/1e/69/7571ad1e4f4bc84a53d917d18e4cf0b75c2c71b2ee5baeb44637a91c47f6/pygments-2.21.1-py3-none-any.whl	25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6
+lizard	1.26.2	any	wheel	https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl	a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189
+pmd	7.30.0	any	zip	https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.30.0/pmd-dist-7.30.0-bin.zip	14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e
