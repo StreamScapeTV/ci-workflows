@@ -1,20 +1,99 @@
 name: Set up Flutter
 description: >-
-  Installs the Flutter SDK named by ./source/.flutter-version (a version tag or channel), else the stable channel,
-  under $RUNNER_TEMP and puts it on PATH.
+  Installs the Flutter SDK named by ./source/.flutter-version (a version tag or channel), else the `flutter` field of
+  ./source/.fvmrc, else the stable channel, under $RUNNER_TEMP and puts it on PATH; sets PUB_CACHE.
+  With a token (ci-workflows #1297) both come from the GitHub cache (actions/ci-cache): the SDK of a pinned version is
+  one entry per version, OS and architecture that every Flutter project on that version shares; the pub cache is keyed by
+  the repository's pubspec.lock files. Only an integration-branch run (develop, or main without develop) saves the SDK,
+  right after `flutter --version` and before any project script runs in it; the caller saves the pub cache after its
+  stage (actions/ci-cache phase save, kind flutter-pub). Central must be checked out at ./central-ci and the repository
+  at ./source.
+
+inputs:
+  repository:
+    description: The source repository (<owner>/<name>); with ref, is_tag and token it enables the GitHub cache
+    required: false
+    default: ""
+  ref:
+    required: false
+    default: ""
+  is_tag:
+    required: false
+    default: "false"
+  token:
+    description: Read-only source token (ci-setup's output token); empty = no cache
+    required: false
+    default: ""
+  save:
+    description: "'false' restores only (a release never saves a cache)"
+    required: false
+    default: "true"
+
+outputs:
+  sdk_exact_hit:
+    description: true when the Flutter SDK came from the cache
+    value: ${{ steps.sdk_cache.outputs.exact_hit }}
 
 runs:
   using: composite
   steps:
+    - name: Restore the Flutter SDK
+      id: sdk_cache
+      if: ${{ inputs.token != '' }}
+      uses: ./central-ci/actions/ci-cache
+      with:
+        phase: restore
+        kind: flutter-sdk
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        is_tag: ${{ inputs.is_tag }}
+        home: ${{ runner.temp }}
+        token: ${{ inputs.token }}
+
+    - name: Restore the pub cache
+      id: pub_cache
+      if: ${{ inputs.token != '' }}
+      uses: ./central-ci/actions/ci-cache
+      with:
+        phase: restore
+        kind: flutter-pub
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        is_tag: ${{ inputs.is_tag }}
+        home: ${{ runner.temp }}
+        token: ${{ inputs.token }}
+
     - name: Install the Flutter SDK
       shell: bash
+      env:
+        # The cached SDK directory of a pinned version (empty for a channel or without a token).
+        SDK_DIR: ${{ steps.sdk_cache.outputs.paths }}
       run: |
         set -Eeuo pipefail
-        version=stable
-        if test -f source/.flutter-version && ! test -L source/.flutter-version; then
-          version="$(head -c 64 source/.flutter-version | tr -d ' \t\r\n')"
+        version="$(python3 central-ci/scripts/ci/ci_cache.py flutter-version --source source)"
+        dir="${SDK_DIR:-${RUNNER_TEMP}/flutter}"
+        if test -x "${dir}/bin/flutter" && ! test -L "${dir}" \
+           && test "$(git -C "${dir}" describe --tags --exact-match HEAD 2>/dev/null || true)" = "${version}"; then
+          echo "Flutter ${version}: from the cache"
+        else
+          rm -rf -- "${dir}"
+          mkdir -p "$(dirname "${dir}")"
+          git clone --quiet --depth 1 --branch "${version}" https://github.com/flutter/flutter.git "${dir}"
         fi
-        [[ "${version}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "invalid .flutter-version" >&2; exit 2; }
-        git clone --quiet --depth 1 --branch "${version}" https://github.com/flutter/flutter.git "${RUNNER_TEMP}/flutter"
-        echo "${RUNNER_TEMP}/flutter/bin" >> "${GITHUB_PATH}"
-        "${RUNNER_TEMP}/flutter/bin/flutter" --version
+        echo "${dir}/bin" >> "${GITHUB_PATH}"
+        "${dir}/bin/flutter" --version
+        # Pub packages go to the cached directory (the stage script's HOME is the credential home, not the runner's).
+        echo "PUB_CACHE=${RUNNER_TEMP}/pub-cache" >> "${GITHUB_ENV}"
+
+    - name: Save the Flutter SDK (integration branch only)
+      if: ${{ inputs.token != '' && inputs.save != 'false' && steps.sdk_cache.outputs.save_allowed == 'true' && steps.sdk_cache.outputs.exact_hit != 'true' }}
+      uses: ./central-ci/actions/ci-cache
+      with:
+        phase: save
+        kind: flutter-sdk
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.ref }}
+        is_tag: ${{ inputs.is_tag }}
+        home: ${{ runner.temp }}
+        token: ${{ inputs.token }}
+        save_partial: "false"

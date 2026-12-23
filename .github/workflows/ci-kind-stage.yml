@@ -202,9 +202,40 @@ jobs:
           distribution: temurin
           java-version: ${{ fromJSON(inputs.options).java_version || '25' }}
 
-      - name: Set up Flutter (source .flutter-version, else stable)
+      # The Flutter SDK and the pub cache come from the GitHub cache (docs/convention-ci.md, "GitHub Actions cache budget").
+      - name: Set up Flutter (source .flutter-version, else .fvmrc, else stable)
         if: ${{ inputs.kind == 'flutter' }}
         uses: ./central-ci/actions/setup-flutter
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          token: ${{ steps.setup.outputs.token }}
+
+      # The Xcode compilation cache (CAS) of the stages that compile; scripts/ci/xcode passes CI_COMPILATION_CACHE_DIR to
+      # xcodebuild. Saved after a passing stage of the integration branch only.
+      - name: Restore the Xcode compilation cache
+        id: xcode_cache
+        if: ${{ inputs.kind == 'xcode' && contains(fromJSON('["build","test","ui-test"]'), inputs.stage) }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: restore
+          kind: xcode-compilation
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}
+          token: ${{ steps.setup.outputs.token }}
+
+      - name: Point xcodebuild at the compilation cache
+        if: ${{ steps.xcode_cache.outputs.enabled == 'true' }}
+        shell: bash
+        env:
+          CACHE_DIR: ${{ steps.xcode_cache.outputs.paths }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "${CACHE_DIR}"
+          echo "CI_COMPILATION_CACHE_DIR=${CACHE_DIR}" >> "${GITHUB_ENV}"
 
       - name: Install the Flutter Linux desktop toolchain
         if: ${{ inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'linux' && (inputs.stage == 'build' || inputs.stage == 'ui-test') && runner.environment == 'github-hosted' }}
@@ -250,6 +281,34 @@ jobs:
           repository: ${{ inputs.repository }}
           request_id: ${{ inputs.request_id }}
           stage: ${{ inputs.stage }}
+
+      # Caches the stage filled: only after it passed, only on the integration branch, only when the exact key is new.
+      - name: Save the pub cache (integration branch only)
+        if: ${{ always() && inputs.kind == 'flutter' && steps.run.outputs.result == 'passed' }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: save
+          kind: flutter-pub
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}
+          token: ${{ steps.setup.outputs.token }}
+          save_partial: "false"
+          secrets_to_guard: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+
+      - name: Save the Xcode compilation cache (integration branch only)
+        if: ${{ always() && steps.xcode_cache.outputs.save_allowed == 'true' && steps.run.outputs.result == 'passed' }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: save
+          kind: xcode-compilation
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}
+          token: ${{ steps.setup.outputs.token }}
+          save_partial: "false"
 
       # The quality stage's findings are data (docs/convention-ci.md, "Quality stage"): one SARIF file per analyzer and
       # summary.json, kept as an artifact for the Agent State import, also when an analyzer crashed.

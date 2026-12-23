@@ -26,6 +26,19 @@ restores only, the exact key first and then, for the two package caches, a repos
 restores the exact key only, so an entry never accumulates packages of earlier lockfiles. Each kind has a hard size cap
 that ``guard`` enforces before a save.
 
+The convention workflows (ci-kind-stage.yml, ci-kind-release.yml; ci-workflows #1297, owner 23 Dec 2026) add three kinds
+with the same trust rules. ``home`` is the cache root directory (the runner's temporary directory):
+
+* ``flutter-sdk``: the pinned Flutter SDK (``flutter_version``), keyed by the version, runner OS and architecture only,
+  so every Flutter project on that version shares one entry. A channel (``stable``) moves and gets no cache. The
+  saving run saves the SDK right after ``flutter --version``, before any project script ran in it.
+* ``flutter-pub``: the pub cache (``PUB_CACHE``), keyed by the repository and its tracked pubspec.lock files. A run that
+  does not save falls back to the repository's newest entry, then to any Flutter project's entry, so it downloads only
+  the difference; the saving run restores the exact key only (one lockfile's packages per entry).
+* ``xcode-compilation``: the Xcode compilation cache (CAS; ``CI_COMPILATION_CACHE_DIR``), keyed by the repository, the
+  Xcode build version, the SwiftPM fingerprint and the day. The saving run falls back to the same month only, so the
+  content-addressed store starts fresh each month instead of growing without bound.
+
 ``guard`` refuses to save a cache directory that contains symlinks, is too large or contains a
 configured credential value.
 """
@@ -34,11 +47,13 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+from typing import Callable
 
 INTEGRATION_BRANCHES = ("develop", "main")
 COMPILATION_CACHE_RELATIVE = "Library/Caches/streamscape-ci-compilation-cache"
@@ -49,6 +64,13 @@ MAX_IDENTITY_FILES = 512
 MAX_IDENTITY_FILE_BYTES = 1024 * 1024
 MAX_IDENTITY_TOTAL_BYTES = 8 * 1024 * 1024
 DOTNET_KINDS = ("dotnet-image", "dotnet-nuget", "dotnet-pnpm")
+CONVENTION_KINDS = ("flutter-sdk", "flutter-pub", "xcode-compilation")
+FLUTTER_SDK_RELATIVE = "streamscape-ci-flutter-sdk"  # the directory repository.yml uses too: the same cache entry
+# Hard caps (uncompressed) before a save: the Flutter SDK after `flutter --version` is about 0.9 GB (0.31 GB compressed,
+# Linux, 3.41.4); a pub cache about 0.4 GB (finance-hub); the old Swift compilation cache about 0.4 GB compressed.
+CONVENTION_MAX_BYTES = {"flutter-sdk": 2 * 1024 ** 3, "flutter-pub": 1024 ** 3, "xcode-compilation": 3 * 1024 ** 3}
+FLUTTER_VERSION = re.compile(r"[A-Za-z0-9._-]{1,64}")
+FLUTTER_RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+\.[0-9]+\.pre)?")
 # Hard caps on the bytes that are saved (guard walks the directory, so these are uncompressed sizes; actions/cache compresses
 # the NuGet and pnpm trees roughly 2-3x, the image is stored as an already compressed zstd file). Together at most ~1.2 GB.
 DOTNET_MAX_BYTES = {"dotnet-image": 500 * 1024 * 1024, "dotnet-nuget": 600 * 1024 * 1024, "dotnet-pnpm": 700 * 1024 * 1024}
@@ -154,6 +176,87 @@ def swiftpm_fingerprint(root: Path):
     return digest.hexdigest()
 
 
+def flutter_version(root: Path) -> str:
+    """The Flutter SDK a project pins: ./.flutter-version (a version tag or channel), else the `flutter` field of
+    ./.fvmrc, else the stable channel. actions/setup-flutter installs exactly this."""
+    pin = root / ".flutter-version"
+    fvmrc = root / ".fvmrc"
+    version = "stable"
+    if pin.is_file() and not pin.is_symlink():
+        version = "".join(pin.read_text(encoding="utf-8", errors="replace")[:64].split())
+    elif fvmrc.is_file() and not fvmrc.is_symlink():
+        try:
+            value = json.loads(fvmrc.read_text(encoding="utf-8")[:4096]).get("flutter")
+        except (ValueError, AttributeError):
+            value = None
+        if isinstance(value, str) and value.strip():
+            version = value.strip()
+    if FLUTTER_VERSION.fullmatch(version) is None:
+        raise SystemExit("invalid Flutter version pin")
+    return version
+
+
+def pub_fingerprint(root: Path):
+    """Content hash of the repository's tracked pubspec.lock files, or None when it has none."""
+    selected = [r for r in _tracked(root) if PurePosixPath(r).name == "pubspec.lock"]
+    if not selected:
+        return None
+    return _digest(root, sorted(selected), b"ci-flutter-pub-v1")
+
+
+def xcode_build_version():
+    """The selected Xcode's build version (for example 17A400), or None when xcodebuild is unavailable."""
+    try:
+        output = subprocess.run(["xcodebuild", "-version"], check=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"^Build version ([A-Za-z0-9]{1,16})$", output, re.M)
+    return match.group(1) if match else None
+
+
+def convention_identity(kind: str, root: Path, repo: str, osname: str, arch: str, home: Path,
+                        today: datetime.date, trust: str, xcode_build) -> dict:
+    trusted = trust == "trusted"
+    if kind == "flutter-sdk":
+        version = flutter_version(root)
+        if FLUTTER_RELEASE.fullmatch(version) is None:
+            return {"enabled": "false"}  # a channel name moves: never a cache key
+        fingerprint = version
+        key = f"flutter-sdk-v1-{osname}-{arch}-{version}"
+        restore_keys = ""  # another version is another SDK
+        path = home / FLUTTER_SDK_RELATIVE / version
+    elif kind == "flutter-pub":
+        full = pub_fingerprint(root)
+        if full is None:
+            return {"enabled": "false"}
+        fingerprint = full[:32]
+        shared = f"ci-flutter-pub-v1-{osname}-{arch}-"
+        key = f"{shared}{repo}-{fingerprint}"
+        restore_keys = "" if trusted else f"{shared}{repo}-\n{shared}"
+        path = home / "pub-cache"
+    else:
+        if xcode_build is None:
+            return {"enabled": "false"}
+        fingerprint = (swiftpm_fingerprint(root) or hashlib.sha256(b"ci-xcode-compilation-v1\0").hexdigest())[:32]
+        prefix = f"ci-xcode-compilation-v1-{osname}-{arch}-{repo}-x{xcode_build}-"
+        key = f"{prefix}{fingerprint}-{today.strftime('%Y%m%d')}"
+        restore_keys = (f"{prefix}{fingerprint}-{today.strftime('%Y%m')}" if trusted
+                        else f"{prefix}{fingerprint}-\n{prefix}")
+        path = home / "xcode-compilation-cache"
+    return {
+        "enabled": "true",
+        "trust": trust,
+        "save_allowed": "true" if trusted else "false",
+        "fingerprint": fingerprint,
+        "key": key,
+        "restore_keys": restore_keys,
+        "exact_prefix": key,
+        "max_bytes": str(CONVENTION_MAX_BYTES[kind]),
+        "paths": path.as_posix(),
+    }
+
+
 def trust_of(ref: str, is_tag: str, integration_branch: str) -> str:
     # "none" = the integration branch could not be determined: fail closed, restore only.
     if integration_branch == "none":
@@ -165,7 +268,8 @@ def trust_of(ref: str, is_tag: str, integration_branch: str) -> str:
 
 def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runner_os: str,
              runner_arch: str, home: Path, today: datetime.date, integration_branch: str = "develop",
-             slot: str = "", profile_dockerfile: Path = DOTNET_PROFILE_DOCKERFILE) -> dict:
+             slot: str = "", profile_dockerfile: Path = DOTNET_PROFILE_DOCKERFILE,
+             xcode_build: Callable[[], object] = xcode_build_version) -> dict:
     if REPOSITORY.fullmatch(repository) is None:
         raise SystemExit("cache repository is outside the reviewed bound")
     if is_tag not in ("true", "false"):
@@ -176,6 +280,10 @@ def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runn
     repo = hashlib.sha256(repository.encode()).hexdigest()[:16]
     arch = re.sub(r"[^A-Za-z0-9]", "", runner_arch)
     osname = re.sub(r"[^A-Za-z0-9]", "", runner_os)
+    if kind in CONVENTION_KINDS:
+        return convention_identity(kind, root, repo, osname, arch, home, today,
+                                   trust_of(ref, is_tag, integration_branch),
+                                   xcode_build() if kind == "xcode-compilation" else None)
     if kind == "gradle":
         version = gradle_version(root)
         fingerprint = _digest(root, gradle_inputs(_tracked(root)), b"ci-gradle-v3")[:32]
@@ -284,13 +392,18 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     ident = sub.add_parser("identity")
-    ident.add_argument("--kind", required=True, choices=("gradle", "swiftpm", *DOTNET_KINDS))
+    ident.add_argument("--kind", required=True, choices=("gradle", "swiftpm", *DOTNET_KINDS, *CONVENTION_KINDS))
     ident.add_argument("--source", required=True)
-    ident.add_argument("--home", required=True, help="GRADLE_USER_HOME for gradle, the user HOME for swiftpm")
+    ident.add_argument("--home", required=True, help="GRADLE_USER_HOME for gradle, the user HOME for swiftpm, the cache root for the others")
+    version = sub.add_parser("flutter-version", help="print the Flutter SDK version or channel the source pins")
+    version.add_argument("--source", required=True)
     check = sub.add_parser("guard")
     check.add_argument("--path", action="append", required=True)
     check.add_argument("--max-bytes", type=int, default=MAX_CACHE_BYTES)
     args = parser.parse_args(argv)
+    if args.command == "flutter-version":
+        print(flutter_version(Path(args.source)))
+        return 0
     if args.command == "identity":
         values = identity(
             args.kind, Path(args.source), os.environ["SOURCE_REPOSITORY"], os.environ["SOURCE_REF"],

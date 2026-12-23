@@ -1,7 +1,9 @@
 name: Central CI toolchain cache
 description: >-
-  Restore or save one toolchain cache (Gradle, SwiftPM, or the .NET container's image, NuGet or pnpm caches) with narrow keys. Only the integration
-  branch (develop, or main when the repository has no develop) saves; every other ref, pull request
+  Restore or save one toolchain cache (Gradle, SwiftPM, the .NET container's image, NuGet or pnpm caches, the Flutter SDK,
+  the pub cache or the Xcode compilation cache) with narrow keys. Only the integration
+  branch (develop, or main when the repository has no develop) saves, and only from a run of ci-workflows' default branch
+  (a cache another ref saves is unreadable to the runs that follow); every other ref, pull request
   and tag restores only. Run phase restore before the stage and phase save after the stage, also after a failure, cancellation or
   timeout (always()); `complete` decides the exact or the partial key. Central must be checked out at ./central-ci and the repository checked out at ./source.
 
@@ -10,7 +12,7 @@ inputs:
     description: restore or save
     required: true
   kind:
-    description: gradle, swiftpm, dotnet-image, dotnet-nuget or dotnet-pnpm
+    description: gradle, swiftpm, dotnet-image, dotnet-nuget, dotnet-pnpm, flutter-sdk, flutter-pub or xcode-compilation
     required: true
   repository:
     required: true
@@ -19,7 +21,9 @@ inputs:
   is_tag:
     required: true
   home:
-    description: GRADLE_USER_HOME for gradle, the native user home for swiftpm, the cache root directory for the dotnet-* kinds
+    description: >-
+      GRADLE_USER_HOME for gradle, the native user home for swiftpm, the cache root directory for the dotnet-*, flutter-*
+      and xcode-compilation kinds
     required: true
   token:
     description: Read-only source token used to check whether the repository has a develop branch
@@ -62,6 +66,9 @@ outputs:
     description: >-
       true when the cache has an identity for this repository
     value: ${{ steps.identity.outputs.enabled }}
+  paths:
+    description: The cache directories (newline separated), for a step that fills or reads them
+    value: ${{ steps.identity.outputs.paths }}
 
 runs:
   using: composite
@@ -84,11 +91,16 @@ runs:
         CACHE_HOME: ${{ inputs.home }}
         CACHE_SLOT: ${{ inputs.slot }}
         GH_TOKEN: ${{ inputs.token }}
+        WORKFLOW_REF: ${{ github.ref }}
+        CENTRAL_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -Eeuo pipefail
         # develop if it exists, main only on an explicit 404, anything else fails closed (restore only).
         integration=none
-        if output="$(gh api "repos/${SOURCE_REPOSITORY}/git/ref/heads/develop" 2>&1)"; then
+        if test -n "${CENTRAL_DEFAULT_BRANCH}" && test "${WORKFLOW_REF}" != "refs/heads/${CENTRAL_DEFAULT_BRANCH}"; then
+          # GitHub scopes a cache to the ref of the workflow run: only the default branch's entries reach every run.
+          echo "::notice::this run is on ${WORKFLOW_REF}, not on the default branch of ci-workflows: it restores caches and saves none"
+        elif output="$(gh api "repos/${SOURCE_REPOSITORY}/git/ref/heads/develop" 2>&1)"; then
           integration=develop
         elif grep -q "HTTP 404" <<<"${output}"; then
           integration=main
