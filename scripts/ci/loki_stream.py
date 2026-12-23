@@ -56,6 +56,8 @@ ALLOY_URL = "https://github.com/grafana/alloy/releases/download/{version}/alloy-
 READY_TIMEOUT_SECONDS = 30
 FLUSH_TIMEOUT_SECONDS = 60
 BATCH_WAIT = "1s"
+CHECK_ATTEMPTS = 4
+CHECK_PAUSE_SECONDS = 3
 MIN_VARIANT_BYTES = 6
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
 SERVICE_NAME = "ci"
@@ -315,19 +317,29 @@ def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | Non
         time.sleep(max(poll, 0.5))
 
 
-def reachable(base_url: str, timeout: float = 8) -> bool:
+def reachable(base_url: str, timeout: float = 8) -> str:
+    """Empty when a TCP connection to Loki opens, else why it did not."""
     try:
         parsed = urllib.parse.urlsplit(base_url)
-    except ValueError:
-        return False
-    if not parsed.hostname:
-        return False
-    try:
+        if not parsed.hostname:
+            return "no host name"
         with socket.create_connection((parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)),
                                       timeout=timeout):
-            return True
-    except OSError:
-        return False
+            return ""
+    except (OSError, ValueError) as exc:
+        return str(exc) or type(exc).__name__
+
+
+def wait_reachable(base_url: str, attempts: int) -> str:
+    """Loki as `reachable`, tried again after a pause: a joined private network does not prove its route is ready yet
+    (actions/private-git probes git.faruqi.dev the same way)."""
+    for attempt in range(1, attempts + 1):
+        error = reachable(base_url)
+        if not error or attempt == attempts:
+            break
+        print(f"Loki not reachable yet (attempt {attempt}/{attempts}): {error}", file=sys.stderr)
+        time.sleep(CHECK_PAUSE_SECONDS)
+    return error
 
 
 def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None) -> int:
@@ -338,6 +350,8 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     for name in ("check", "stream"):
         command = sub.add_parser(name)
         command.add_argument("--loki-url", default=DEFAULT_URL)
+        if name == "check":
+            command.add_argument("--attempts", type=int, default=CHECK_ATTEMPTS)
         if name == "stream":
             command.add_argument("--repository", required=True)
             command.add_argument("--request-id", required=True)
@@ -359,9 +373,10 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         print(exc, file=sys.stderr)
         return 1
     if args.command == "check":
-        if not reachable(args.loki_url):
+        error = wait_reachable(args.loki_url, max(args.attempts, 1))
+        if error:
             print(f"Loki log push failed: {args.loki_url} is not reachable from this job "
-                  "(private network not joined or Loki down)", file=sys.stderr)
+                  f"(private network not joined or Loki down): {error}", file=sys.stderr)
             return 1
         return 0
     if args.secrets_stdin:
