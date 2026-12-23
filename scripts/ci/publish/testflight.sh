@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Upload the ipa (iOS) or pkg (macOS, CI_ALTOOL_TYPE=macos) in CI_OUT/dist to App Store Connect (TestFlight), unless App
+# Store Connect already has that version and build number. A pkg's version is read from the archive CI_OUT/*.xcarchive.
+# Env: APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64 (the .p8 file, base64).
+set -euo pipefail
+ipa="$(ls "${CI_OUT}"/dist/*.ipa "${CI_OUT}"/dist/*.pkg 2>/dev/null | head -n 1)"
+test -n "${ipa}" || { echo "no ipa or pkg in ${CI_OUT}/dist" >&2; exit 2; }
+for name in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8_BASE64; do
+  test -n "${!name:-}" || { echo "${name} is required" >&2; exit 2; }
+done
+keys="$(mktemp -d)"; trap 'rm -rf "${keys}"' EXIT
+key="${keys}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+(umask 077 && printf '%s' "${APP_STORE_CONNECT_API_KEY_P8_BASE64}" | tr -d ' \r\n' | openssl base64 -d -A > "${key}")
+b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+now="$(date +%s)"
+claims="$(printf '{"iss":"%s","iat":%s,"exp":%s,"aud":"appstoreconnect-v1"}' "${APP_STORE_CONNECT_ISSUER_ID}" "${now}" "$((now + 600))")"
+unsigned="$(printf '{"alg":"ES256","kid":"%s","typ":"JWT"}' "${APP_STORE_CONNECT_KEY_ID}" | b64).$(printf '%s' "${claims}" | b64)"
+signature="$(printf '%s' "${unsigned}" | openssl dgst -sha256 -sign "${key}" | openssl asn1parse -inform DER \
+  | awk -F: '/INTEGER/ { v = $NF; while (length(v) < 64) v = "0" v; printf "%s", substr(v, length(v) - 63) }' | xxd -r -p | b64)"
+asc() { curl -fsSg -H "Authorization: Bearer ${unsigned}.${signature}" "https://api.appstoreconnect.apple.com/v1/$1"; }
+case "${ipa}" in
+  *.ipa) unzip -p "${ipa}" 'Payload/*.app/Info.plist' > "${keys}/Info.plist" ;;
+  *) cp "$(ls "${CI_OUT}"/*.xcarchive/Products/Applications/*.app/Contents/Info.plist | head -n 1)" "${keys}/Info.plist" ;;
+esac
+bundle="$(plutil -extract CFBundleIdentifier raw "${keys}/Info.plist")"
+short="$(plutil -extract CFBundleShortVersionString raw "${keys}/Info.plist")"
+build="$(plutil -extract CFBundleVersion raw "${keys}/Info.plist")"
+app="$(asc "apps?filter[bundleId]=${bundle}" | jq -r '.data[0].id')"
+if test "$(asc "builds?filter[app]=${app}&filter[version]=${build}&filter[preReleaseVersion.version]=${short}&limit=1" | jq '.data | length')" != 0; then
+  echo "${bundle} ${short} (${build}) is already on App Store Connect: not uploaded again" >&2; exit 1
+fi
+API_PRIVATE_KEYS_DIR="${keys}" xcrun altool --upload-app --type "${CI_ALTOOL_TYPE:-ios}" --file "${ipa}" \
+  --apiKey "${APP_STORE_CONNECT_KEY_ID}" --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}"

@@ -9,8 +9,7 @@ person who uses the machine. Setup is done by hand by the owner; no repository s
 A self-hosted runner runs each job as the user it is installed for, with that user's files and credentials; GitHub
 isolates only its hosted runners. A macOS job's credentials must therefore never land in the owner's native files: since
 ci-workflows #1241 `scripts/ci/repository_macos_netrc.py` writes no `~/.netrc` and gives git the credential per job
-through environment variables, and `scripts/ci/macos_keychain_guard.py` puts the user keychain context back after each
-job (and after a job that was killed). Caches (Xcode DerivedData, SwiftPM, Gradle, Docker layers, simulator devices) live
+through environment variables, and no Central script changes the user keychain search list or default keychain. Caches (Xcode DerivedData, SwiftPM, Gradle, Docker layers, simulator devices) live
 in the runner user's home: they stay on the machine and persist between jobs, so jobs stay fast without the GitHub cache.
 One runner per machine runs one job at a time, so jobs never share a keychain or device concurrently.
 
@@ -59,16 +58,23 @@ steps into the runner user's home; nothing is read from the owner's home.
 - macOS: `launchctl bootout gui/$(id -u)/actions.runner.StreamScapeTV.runner1`, then `./config.sh remove --token <removal token>`.
 - Linux: `sudo ./svc.sh stop && sudo ./svc.sh uninstall`, then `./config.sh remove --token <removal token>` as `<runner-user>`.
 
-## Throwaway Apple development certificates (hosted TestFlight runs)
+## Throwaway Apple development certificates (TestFlight runs)
 
-Automatic signing (`-allowProvisioningUpdates`) makes Xcode create an "Apple Development: Created via API" certificate on
-every fresh github-hosted runner, and Apple caps the certificates of an account (a full account fails every archive with
-"Your account has reached the maximum number of certificates"). The `apple.yml` step "Revoke this run's throwaway Apple
-development certificates" runs `scripts/ci/apple_development_certificate_cleanup.py` after the product lane and before the
-App Store Connect key is deleted. It revokes only certificates that are named "Created via API", are DEVELOPMENT or
-IOS_DEVELOPMENT on App Store Connect and whose serial number is in this runner's own keychains, so another run's or the
-owner's certificates are never touched. It admits only github-hosted macOS, never fails the release (a fixed
-`APPLE_DEV_CERT_CLEANUP=WARNING` line) and prints no serial or id.
+Automatic signing (`-allowProvisioningUpdates`) makes Xcode create an "Apple Development: Created via API" certificate
+whose private key is soon lost: a github-hosted runner is thrown away, and on the owner's Mac the key lands in the run's
+temporary signing keychain (see `docs/apple-signing-keychain.md`; it is appended to the owner's search list for the job only), which is deleted afterwards. The next archive then
+fails ("your account already has an Apple Development signing certificate for this machine, but its private key is not
+installed", or the account's certificate limit). The `apple.yml` step "Revoke this run's throwaway Apple development
+certificates" runs `scripts/ci/apple_development_certificate_cleanup.py` after the product lane and before the App Store
+Connect key and the temporary keychain are deleted. Xcode may save the throwaway key in the owner's login keychain instead (only an explicit `--keychain` flag points it elsewhere); such a certificate is not in the temporary keychain and is not revoked. It revokes only certificates that are named "Created via API", are
+DEVELOPMENT or IOS_DEVELOPMENT on App Store Connect and whose certificate is in this run's keychains. On a self-hosted
+Mac it reads only the temporary distribution keychain, so the owner's certificates are never touched. It admits macOS
+only, never fails the release (a fixed `APPLE_DEV_CERT_CLEANUP=WARNING` line) and prints no serial or id.
+
+When the secrets `APPLE_DEVELOPMENT_P12_BASE64` and `APPLE_DEVELOPMENT_P12_PASSWORD` are set (the ones device tests use),
+`distribution-setup` also imports that permanent development identity into the run's keychain, so Xcode reuses it and
+creates nothing to revoke. The step prints `APPLE_DEVELOPMENT_SIGNING=PASS`, `FAILED` or `NOT_CONFIGURED`; the release goes
+on either way. That certificate must not be a "Created via API" one, which the cleanup step would revoke.
 
 ## Apple Distribution signing on the owner's Mac
 
@@ -77,4 +83,4 @@ owner's certificates are never touched. It admits only github-hosted macOS, neve
 whose resolved label (`CI_APPLE_RUNNER_LABEL`, set by `apple.yml` from `resolve_host`) is `macos-latest-xl`, the owner's
 Mac (ci-workflows #1274). Any other repository, OS, runner environment or label is refused. A refusal prints
 `PREFLIGHT_FAILED_CHECK=<check>` (`repository`, `runner_os`, `runner_environment`, `runner_label`), never a credential
-value. The runner user (the owner) has a default (login) keychain; the preflight records it and the search list, and restores both in cleanup, and refuses to start when there is no default keychain.
+value. The runner user (the owner) has a default (login) keychain; the signing step never changes it; it only appends the temporary keychain to the search list for the job and takes it out again.

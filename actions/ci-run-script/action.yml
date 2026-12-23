@@ -1,0 +1,72 @@
+name: Central CI run stage script
+description: >-
+  Runs ONE stage script in ./source: the project's own tracked executable .ci/<stage>.sh when it has one, else
+  central-ci/scripts/ci/<kind>/<stage>.sh. Its output goes only to $RUNNER_TEMP/ci-work/stage.log (streamed to Loki),
+  never to the Actions log. Options reach the script as environment variables. Exit 78 reports the stage skipped.
+
+inputs:
+  kind:
+    required: true
+  stage:
+    required: true
+  options:
+    required: false
+    default: "{}"
+  auth_home:
+    required: false
+    default: ""
+  git_config:
+    required: false
+    default: ""
+
+outputs:
+  result:
+    description: passed, failed or skipped
+    value: ${{ steps.run.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run the stage script
+      id: run
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        STAGE: ${{ inputs.stage }}
+        AUTH_HOME: ${{ inputs.auth_home }}
+        GIT_CONFIG_PATH: ${{ inputs.git_config }}
+        CI_OPTIONS_JSON: ${{ inputs.options }}
+        CI_PRODUCT_TARGET: ${{ fromJSON(inputs.options).product_target || '' }}
+        CI_BUILD_CONFIGURATION: ${{ fromJSON(inputs.options).build_configuration || '' }}
+        CI_SCHEME: ${{ fromJSON(inputs.options).scheme || '' }}
+        CI_DESTINATION: ${{ fromJSON(inputs.options).destination || (fromJSON(inputs.options).product_target == 'macos' && 'platform=macOS') || (fromJSON(inputs.options).product_target == 'tvos' && 'platform=tvOS Simulator,name=Apple TV') || 'platform=iOS Simulator,name=iPhone 16' }}
+        CI_TEST_PLAN: ${{ fromJSON(inputs.options).ui_test_plan || '' }}
+        CI_TEST_SELECTORS: ${{ join(fromJSON(inputs.options).test_selectors || fromJSON('[]'), ' ') }}
+        CI_DEVICE: ${{ fromJSON(inputs.options).device || '' }}
+        CI_VERSION: ${{ fromJSON(inputs.options).version || '' }}
+        CI_BUILD_NUMBER: ${{ fromJSON(inputs.options).build_number || fromJSON(inputs.options).build_identity || '' }}
+        CI_PLATFORM: ${{ fromJSON(inputs.options).product_target == 'tvos' && 'tvOS' || fromJSON(inputs.options).product_target == 'macos' && 'macOS' || 'iOS' }}
+      run: |
+        set -uo pipefail
+        mkdir -p "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out"
+        log="${RUNNER_TEMP}/ci-work/stage.log"
+        touch "${log}" && chmod 600 "${log}"
+        [[ "${KIND}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ && "${STAGE}" =~ ^(lint|build|test|ui-test|quality|release)$ ]] \
+          || { echo "unknown kind or stage" >&2; exit 2; }
+        script="${GITHUB_WORKSPACE}/central-ci/scripts/ci/${KIND}/${STAGE}.sh"
+        if git -C source ls-files -s -- ".ci/${STAGE}.sh" | grep -q '^100755 '; then
+          script="./.ci/${STAGE}.sh"
+          echo "the project's own .ci/${STAGE}.sh overrides the standard step" >> "${log}"
+        fi
+        export CI_OUT="${RUNNER_TEMP}/ci-out"
+        (
+          cd source
+          if test -n "${AUTH_HOME}"; then export HOME="${AUTH_HOME}"; fi
+          if test -n "${GIT_CONFIG_PATH}"; then export GIT_CONFIG_GLOBAL="${GIT_CONFIG_PATH}" GIT_TERMINAL_PROMPT=0; fi
+          export NSUnbufferedIO=YES
+          "${script}"
+        ) >> "${log}" 2>&1
+        code=$?
+        case "${code}" in 0) result=passed ;; 78) result=skipped ;; *) result=failed ;; esac
+        echo "${STAGE}: ${result} (exit ${code})"
+        echo "result=${result}" >> "${GITHUB_OUTPUT}"

@@ -19,18 +19,17 @@ import tempfile
 from datetime import datetime, timezone
 from typing import BinaryIO, Callable, NoReturn
 
+import apple_signing_keychain as keychain_step
+
 ENTRYPOINT = Path('.ci/device-test.sh')
 CONTEXT_NAME = 'central-apple-physical-device-context.json'
 SECRET_NAME = 'central-apple-physical-device-secrets.txt'
 INVENTORY_NAME = 'central-apple-physical-device-inventory.json'
-SIGNING_STATE_NAME = 'central-apple-development-signing-state.json'
-SIGNING_KEYCHAIN_NAME = 'central-apple-development-signing.keychain-db'
 SIGNING_BUNDLE_NAME = 'central-apple-development-identity.p12'
-SIGNING_STATE_SCHEMA = 'streamscape-central-apple-development-signing-v2'
+SIGNING_ENVIRONMENT: dict[str, str] = {}  # CI_SIGNING_KEYCHAIN and its password, set by setup_signing
 IDENTIFIER_RE = re.compile(r'[A-Za-z0-9-]{16,128}')
 IPHONE_MODEL_RE = re.compile(r'iPhone[0-9]+,[0-9]+')
 TEAM_RE = re.compile(r'[A-Z0-9]{10}')
-MAX_STATE_BYTES = 16384
 MAX_P12_BYTES = 128 * 1024
 MAX_P12_PASSWORD_BYTES = 1024
 MAX_IDENTITY_INVENTORY_BYTES = 32 * 1024
@@ -337,63 +336,9 @@ def _keychains(raw: bytes, label: str) -> list[str]:
     return result
 
 
-def _signing_paths(runner_temp: Path) -> tuple[Path, Path, Path]:
-    return (
-        runner_temp / SIGNING_STATE_NAME,
-        runner_temp / SIGNING_KEYCHAIN_NAME,
-        runner_temp / SIGNING_BUNDLE_NAME,
-    )
-
-
-def _write_signing_state(path: Path, document: dict[str, object], *, exclusive: bool = False) -> None:
-    if path.parent != _runner_temp() or path.name != SIGNING_STATE_NAME:
-        fail('Central Apple Development signing state path is invalid')
-    payload = (json.dumps(document, sort_keys=True, separators=(',', ':')) + '\n').encode('utf-8')
-    if len(payload) > MAX_STATE_BYTES:
-        fail('Central Apple Development signing state is oversized')
-    temporary = path.parent / f'.{path.name}.{os.getpid()}.tmp'
-    if temporary.exists() or temporary.is_symlink():
-        fail('Central Apple Development signing temporary state already exists')
-    write_private(temporary, payload, max_bytes=MAX_STATE_BYTES)
-    try:
-        if exclusive and (path.exists() or path.is_symlink()):
-            fail('Central Apple Development signing state already exists')
-        os.replace(temporary, path)
-        path.chmod(0o600)
-    finally:
-        if temporary.exists() or temporary.is_symlink():
-            temporary.unlink()
-
-
-def _read_signing_state(path: Path) -> dict[str, object]:
-    runner_temp = _runner_temp()
-    if path != runner_temp / SIGNING_STATE_NAME or path.is_symlink() or not path.is_file():
-        fail('Central Apple Development signing state is unavailable')
-    metadata = path.stat()
-    if metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) != 0o600 or metadata.st_size > MAX_STATE_BYTES:
-        fail('Central Apple Development signing state is invalid')
-    try:
-        value = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise DeviceError('Central Apple Development signing state is invalid') from exc
-    expected = {'schema', 'teamId', 'originalDefaultKeychain', 'originalSearchKeychains', 'managedKeychain'}
-    if not isinstance(value, dict) or set(value) != expected or value.get('schema') != SIGNING_STATE_SCHEMA:
-        fail('Central Apple Development signing state is invalid')
-    team_id = value.get('teamId')
-    default = value.get('originalDefaultKeychain')
-    search = value.get('originalSearchKeychains')
-    managed = value.get('managedKeychain')
-    if not isinstance(team_id, str) or TEAM_RE.fullmatch(team_id) is None:
-        fail('Central Apple Development signing state is invalid')
-    if not isinstance(default, str) or not default.startswith('/'):
-        fail('Central Apple Development signing state is invalid')
-    if not isinstance(search, list) or not search or len(search) != len(set(search)) or any(
-        not isinstance(item, str) or not item.startswith('/') or any(c in item for c in '\r\n\0') for item in search
-    ):
-        fail('Central Apple Development signing state is invalid')
-    if managed != str(runner_temp / SIGNING_KEYCHAIN_NAME):
-        fail('Central Apple Development signing state is invalid')
-    return value
+def _signing_paths(runner_temp: Path) -> tuple[Path, Path]:
+    """The static signing keychain (see apple_signing_keychain.py) and the transient PKCS12 file."""
+    return keychain_step.static_directory(runner_temp) / keychain_step.KEYCHAIN_NAME, runner_temp / SIGNING_BUNDLE_NAME
 
 
 def _p12_credentials() -> tuple[str, bytes, str]:
@@ -683,16 +628,12 @@ def _imported_certificate_trust_diagnostic(
 
 def _selected_signing_identity(keychain: Path, team_id: str) -> str:
     """Allow precisely one currently valid private-key-backed Apple Development identity."""
-    valid = _identity_records(_run_private([
-        'security', 'find-identity', '-v', '-p', 'codesigning', str(keychain),
-    ]))
+    valid = _identity_records(_run_private(keychain_step.identity_arguments(keychain)))
     if not valid:
         # Non-`-v` enumerates *key-backed* identities even when none pass
         # Security's trust/expiry validation. This distinguishes an absent
         # private key from an imported but invalid/untrusted identity.
-        all_key_backed = _identity_records(_run_private([
-            'security', 'find-identity', '-p', 'codesigning', str(keychain),
-        ]), valid_only=False)
+        all_key_backed = _identity_records(_run_private(keychain_step.identity_arguments(keychain, valid_only=False)), valid_only=False)
         if not all_key_backed:
             _identity_failure('no-key-backed-identity')
         if len(all_key_backed) != 1:
@@ -705,9 +646,7 @@ def _selected_signing_identity(keychain: Path, team_id: str) -> str:
             if signed_team != team_id:
                 _identity_failure('team-mismatch')
             import_pinned_wwdr_g3(keychain)
-            valid = _identity_records(_run_private([
-                'security', 'find-identity', '-v', '-p', 'codesigning', str(keychain),
-            ]))
+            valid = _identity_records(_run_private(keychain_step.identity_arguments(keychain)))
         if not valid:
             _identity_failure('no-valid-identity')
     if len(valid) != 1:
@@ -723,6 +662,7 @@ def _selected_signing_identity(keychain: Path, team_id: str) -> str:
 
 def _probe_signing_identity(runner_temp: Path, keychain: Path, team_id: str) -> str:
     fingerprint = _selected_signing_identity(keychain, team_id)
+    signing = keychain_step.SigningKeychain(keychain, _run_private)
     with tempfile.TemporaryDirectory(prefix='central-apple-signing-probe-', dir=runner_temp) as temporary:
         probe = Path(temporary)
         probe.chmod(0o700)
@@ -730,10 +670,10 @@ def _probe_signing_identity(runner_temp: Path, keychain: Path, team_id: str) -> 
         binary = probe / 'probe'
         source.write_text('int main(void) { return 0; }\n', encoding='ascii')
         _run_private(['xcrun', 'clang', str(source), '-o', str(binary)])
-        # Deliberately omit --keychain: prove codesign sees the same isolated default
-        # search context inherited by the repository-owned Xcode build.
+        # Same explicit keychain the repository-owned build receives as CI_SIGNING_KEYCHAIN.
         try:
-            _run_private(['codesign', '--force', '--sign', fingerprint, '--timestamp=none', str(binary)])
+            _run_private(['codesign', '--force', '--sign', fingerprint, *signing.codesign_flags(),
+                          '--timestamp=none', str(binary)])
         except DeviceError as exc:
             raise DeviceError('Central Apple Development signing probe failed (codesign)') from exc
         try:
@@ -745,8 +685,10 @@ def _probe_signing_identity(runner_temp: Path, keychain: Path, team_id: str) -> 
 
 
 def setup_signing(runner_temp: Path, secret_path: Path) -> tuple[bytes, ...]:
-    state_path, keychain, bundle_path = _signing_paths(runner_temp)
-    for path in (state_path, keychain, bundle_path):
+    """Create the static signing keychain and import the identity. The user's default keychain and search list are
+    never read or changed; the entrypoint gets the keychain as CI_SIGNING_KEYCHAIN."""
+    keychain, bundle_path = _signing_paths(runner_temp)
+    for path in (keychain.parent, bundle_path):
         if path.exists() or path.is_symlink():
             fail('Central Apple Development signing residue is present before setup')
     encoded = os.environ.get('CI_APPLE_DEVELOPMENT_P12_BASE64', '')
@@ -755,49 +697,29 @@ def setup_signing(runner_temp: Path, secret_path: Path) -> tuple[bytes, ...]:
     # the repository-owned entrypoint must never inherit the P12/password env.
     os.environ.pop('CI_APPLE_DEVELOPMENT_P12_BASE64', None)
     os.environ.pop('CI_APPLE_DEVELOPMENT_P12_PASSWORD', None)
-    original_search = _keychains(_run_private(['security', 'list-keychains', '-d', 'user']), 'Central Apple keychain search list')
-    original_default_rows = _keychains(_run_private(['security', 'default-keychain', '-d', 'user']), 'Central Apple default keychain')
-    if not original_search or len(original_default_rows) != 1:
-        fail('Central Apple signing keychain context is unavailable')
-    state: dict[str, object] = {
-        'schema': SIGNING_STATE_SCHEMA,
-        'teamId': team_id,
-        'originalDefaultKeychain': original_default_rows[0],
-        'originalSearchKeychains': original_search,
-        'managedKeychain': str(keychain),
-    }
-    # Durable private cleanup state precedes every potentially failing import step.
-    _write_signing_state(state_path, state, exclusive=True)
+    keychain.parent.mkdir(mode=0o700)
     _materialize_p12(runner_temp, bundle)
-    keychain_password = secrets.token_urlsafe(36)
-    _run_private(['security', 'create-keychain', '-p', keychain_password, str(keychain)])
-    _run_private(['security', 'unlock-keychain', '-p', keychain_password, str(keychain)])
-    _run_private(['security', 'set-keychain-settings', '-lut', '21600', str(keychain)])
-    _run_private(['security', 'import', str(bundle_path), '-k', str(keychain), '-P', p12_password,
-                  '-T', '/usr/bin/codesign', '-T', '/usr/bin/security'])
-    _run_private(['security', 'set-key-partition-list', '-S', 'apple-tool:,apple:', '-s', '-k',
-                  keychain_password, str(keychain)])
-    _run_private(['security', 'list-keychains', '-d', 'user', '-s', str(keychain)])
-    _run_private(['security', 'default-keychain', '-d', 'user', '-s', str(keychain)])
-    if _keychains(_run_private(['security', 'list-keychains', '-d', 'user']), 'Central Apple managed keychain search list') != [str(keychain)]:
-        fail('Central Apple Development signing keychain isolation failed')
-    if _keychains(_run_private(['security', 'default-keychain', '-d', 'user']), 'Central Apple managed default keychain') != [str(keychain)]:
-        fail('Central Apple Development signing keychain isolation failed')
+    signing = keychain_step.SigningKeychain(keychain, _run_private)
+    keychain_password = signing.create()
+    signing.import_p12(bundle_path, p12_password)
+    signing.allow_apple_tools()
     fingerprint = _probe_signing_identity(runner_temp, keychain, team_id)
-    append_dynamic_secrets(secret_path, (str(keychain), str(bundle_path), fingerprint))
+    environment = signing.environment()
+    SIGNING_ENVIRONMENT.clear()
+    SIGNING_ENVIRONMENT.update(environment)
+    append_dynamic_secrets(secret_path, (str(keychain), str(bundle_path), fingerprint, keychain_password))
     print('Central Apple Development signing probe succeeded')
     return tuple(value.encode('utf-8') for value in (
-        str(keychain), str(bundle_path), fingerprint,
+        str(keychain), str(bundle_path), fingerprint, keychain_password,
         encoded, p12_password,
     ) if value)
 
 
 def cleanup_signing(*, tolerate_absent: bool = True) -> None:
     runner_temp = _runner_temp()
-    state_path, keychain, bundle_path = _signing_paths(runner_temp)
+    keychain, bundle_path = _signing_paths(runner_temp)
     errors: list[str] = []
-    # Raw credential bytes are never needed to restore keychain context. Purge
-    # them before reading recovery state, including when that state is damaged.
+    # Raw credential bytes are purged first, including when the keychain cannot be deleted.
     try:
         if bundle_path.is_symlink():
             errors.append('pkcs12')
@@ -809,45 +731,22 @@ def cleanup_signing(*, tolerate_absent: bool = True) -> None:
             errors.append('pkcs12')
     except OSError:
         errors.append('pkcs12')
-    try:
-        if not state_path.exists() and not state_path.is_symlink():
-            if errors:
-                fail('Central Apple Development signing cleanup failed')
-            if keychain.exists() or keychain.is_symlink():
-                fail('Central Apple Development signing keychain exists without cleanup state')
-            if tolerate_absent:
-                return
-            fail('Central Apple Development signing state is unavailable')
-        state = _read_signing_state(state_path)
-    except (OSError, ValueError, TypeError):
-        raise DeviceError('Central Apple Development signing cleanup state is unavailable') from None
-    for command in (
-        ['security', 'list-keychains', '-d', 'user', '-s', *[str(item) for item in state['originalSearchKeychains']]],
-        ['security', 'default-keychain', '-d', 'user', '-s', str(state['originalDefaultKeychain'])],
-    ):
-        try:
-            _run_private(command)
-        except DeviceError:
-            errors.append('keychain-context')
+    present = keychain.exists() or keychain.is_symlink()
+    if not present and not keychain.parent.exists() and not tolerate_absent:
+        fail('Central Apple Development signing state is unavailable')
     try:
         if keychain.is_symlink():
             errors.append('keychain')
         elif keychain.exists():
-            _run_private(['security', 'delete-keychain', str(keychain)])
+            keychain_step.SigningKeychain(keychain, _run_private).delete()
         if keychain.exists() or keychain.is_symlink():
             errors.append('keychain')
+        elif keychain.parent.is_dir() and not keychain.parent.is_symlink():
+            keychain.parent.rmdir()
     except (DeviceError, OSError):
         errors.append('keychain')
     if errors:
         fail('Central Apple Development signing cleanup failed')
-    try:
-        state_path.unlink()
-        for path in (state_path, keychain, bundle_path):
-            if path.exists() or path.is_symlink():
-                fail('Central Apple Development signing cleanup left private residue')
-    except OSError:
-        raise DeviceError('Central Apple Development signing cleanup failed') from None
-
 
 
 def run_entrypoint(entrypoint: Path, source_root: Path, context_path: Path, identifier: str, signing_redactions: tuple[bytes, ...] = ()) -> int:
@@ -855,6 +754,7 @@ def run_entrypoint(entrypoint: Path, source_root: Path, context_path: Path, iden
     # Product scripts must never inherit the raw Central-owned signing bundle/password.
     environment.pop('CI_APPLE_DEVELOPMENT_P12_BASE64', None)
     environment.pop('CI_APPLE_DEVELOPMENT_P12_PASSWORD', None)
+    environment.update(SIGNING_ENVIRONMENT)
     environment['CI_DEVICE_CONTEXT_FILE'] = str(context_path)
     environment['CI_APPLE_PHYSICAL_DEVICE'] = 'true'
     process = subprocess.Popen(

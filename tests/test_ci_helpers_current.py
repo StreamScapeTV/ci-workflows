@@ -12,20 +12,9 @@ from tests import test_ci_helpers as _prior
 class CiHelperTests(_prior.CiHelperTests):
     """Current shared-helper contract while retaining the complete helper suite."""
 
-    def test_android_release_is_bounded_to_play_internal_draft(self) -> None:
+    def test_android_release_routes_to_play_internal_draft(self) -> None:
         dispatch_path = _prior.ROOT / ".github/workflows/central-ci-dispatch.yml"
         dispatch = yaml.safe_load(dispatch_path.read_text())
-        request_steps = dispatch["jobs"]["request"]["steps"]
-        request_by_name = {step.get("name"): step for step in request_steps if step.get("name")}
-        admission = request_by_name["Validate Android release request"]
-        self.assertEqual(admission["if"], "${{ steps.claim.outputs.workflow_key == 'release.android' }}")
-        script = admission["run"]
-        self.assertIn("release.android supports only the play profile", script)
-        self.assertIn('set(inputs) != {"build_number"}', script)
-        self.assertIn(r'[1-9][0-9]{0,9}', script)
-        self.assertIn("2100000000", script)
-        for forbidden in ("track", "status", "userFraction", "production"):
-            self.assertNotIn(f'inputs["{forbidden}"]', script)
 
         job = dispatch["jobs"]["android_release"]
         self.assertEqual(

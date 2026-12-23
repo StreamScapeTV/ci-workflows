@@ -1,8 +1,8 @@
 """Release routes take their runner from options.runner_label (ci-workflows #1240), like repository.yml and maven.yml.
 
-android.yml (Play), apple.yml (TestFlight), apple-swiftpm.yml and apple-binary.yml each have a hosted `resolve_host`
+android.yml (Play), apple.yml (TestFlight), and apple-swiftpm.yml each have a hosted `resolve_host`
 job that runs ci_execution_class.py runner-label for the route's OS; the release job runs on its result. The label
-comes from the agent runner; no workflow calls Agent State.
+comes from the agent runner; no workflow calls Agent State for it.
 """
 from __future__ import annotations
 
@@ -23,18 +23,15 @@ spec = importlib.util.spec_from_file_location("ci_execution_class", ROOT / "scri
 execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
 
-ORG = execution.ORGANIZATION
-LISTED = f"{ORG}/" + sorted(n for n, c in execution.REPOSITORY_CLASS.items() if c == execution.HIGH_CAPACITY)[0]
-OTHER = f"{ORG}/example-app"
+OTHER = "StreamScapeTV/example-app"
 
 # workflow -> (route job, host OS, the OS default a known label of the other OS gives, #1238).
 ROUTES = {
     "apple.yml": ("execute", "macos", "macos-latest"),
     "android.yml": ("ci", "linux", "ubuntu-latest"),
     "apple-swiftpm.yml": ("publish", "macos", "macos-latest"),
-    "apple-binary.yml": ("publish", "macos", "macos-latest"),
 }
-APPLE_RELEASE = ("apple.yml", "apple-swiftpm.yml", "apple-binary.yml")
+APPLE_RELEASE = ("apple.yml", "apple-swiftpm.yml")
 
 
 def workflow(name: str) -> dict:
@@ -126,9 +123,12 @@ class RouteRunnerTests(unittest.TestCase):
                 self.assertEqual(pick(name, {"runner_label": other}),
                                  (default, execution.LABEL_HOST[default][1], "other-os"))
 
-    def test_an_unknown_label_fails_the_route(self):
-        for name in ROUTES:
-            for value in ("self-hosted", "macos-latest-big", "", None, 7):
+    def test_any_other_label_is_used_as_sent(self):
+        for name, (_, host_os, _) in ROUTES.items():
+            for value in ("self-hosted", "macos-latest-big"):
+                with self.subTest(workflow=name, value=value):
+                    self.assertEqual(pick(name, {"runner_label": value}), (value, f"{host_os}-hosted", "options"))
+            for value in ("", None, 7):
                 with self.subTest(workflow=name, value=value), self.assertRaises(execution.RunnerLabelError):
                     pick(name, {"runner_label": value})
 

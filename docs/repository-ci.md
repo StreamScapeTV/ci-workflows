@@ -1,6 +1,6 @@
 # Repository-owned CI v1
 
-> AS#1225 (owner decisions 149 and 157): the pre-20 Nov workflows `central-ci-dispatch`, `repository-plan`, `repository`, `android`, `apple`, `apple-binary`, `apple-swiftpm`, `maven` and `library-package-release` are restored, without Agent State. The agent runner (via ci-broker) still dispatches only the four entry workflows. `ci-gradle` and `ci-xcode` hand every request to `central-ci-dispatch.yml` (a `workflow_call`); `scripts/ci/central_ci_request.py` derives the route from the request (lint, test, build, ui-test and quality go to `validation.repository`; a tag release goes to the repository's release route). The runner is `options.runner_label`, the label the agent runner reads from Agent State (`get_ci_runner_label`) and sends in the dispatch's `options`; `scripts/ci/ci_execution_class.py runner-label` requires the label and rejects an absent or unknown one (ci-workflows #1226, #1238). No workflow calls Agent State or the CI mirror, except the quality stage of `repository.yml`, which uploads its report to Agent State (below; ci-workflows #1291). There is no Agent State claim, lifecycle, project-state capability grant or progress relay: private access is the source GitHub app plus Tailscale, and sections below that mention Agent State admission or grants are historical. `ci-node` and `ci-python` check the same `options.runner_label` (Linux) in their `plan` job and run their stage and OCI release jobs on it (an `ubuntu-latest-xl` job asserts it landed on a self-hosted Linux runner); the release routes `android`, `apple`, `apple-swiftpm` and `apple-binary` run on the same `options.runner_label` (ci-workflows #1240); see [per-purpose-ci-workflows.md](per-purpose-ci-workflows.md).
+> AS#1225 (owner decisions 149 and 157): the pre-20 Nov workflows `central-ci-dispatch`, `repository-plan`, `repository`, `android`, `apple`, `apple-swiftpm`, `maven` and `library-package-release` are restored, without Agent State. The agent runner (via ci-broker) still dispatches only the four entry workflows. `ci-gradle` and `ci-xcode` hand every request to `central-ci-dispatch.yml` (a `workflow_call`); `scripts/ci/central_ci_request.py` derives the route from the request (lint, test, build, ui-test and quality go to `validation.repository`; a tag release goes to the repository's release route). The runner is `options.runner_label`, the label the agent runner reads from Agent State (`get_ci_runner_label`) and sends in the dispatch's `options`; `scripts/ci/ci_execution_class.py runner-label` requires the label and rejects an absent or unknown one (ci-workflows #1226, #1238). No workflow calls Agent State or the CI mirror, except the quality stage of `repository.yml`, which uploads its report to Agent State (below; ci-workflows #1291). There is no Agent State claim, lifecycle, project-state capability grant or progress relay: private access is the source GitHub app plus Tailscale, and sections below that mention Agent State admission or grants are historical. `ci-node` and `ci-python` check the same `options.runner_label` (Linux) in their `plan` job and run their stage and OCI release jobs on it (an `ubuntu-latest-xl` job asserts it landed on a self-hosted Linux runner); the release routes `android`, `apple`, `apple-swiftpm` and `apple-binary` run on the same `options.runner_label` (ci-workflows #1240); see [per-purpose-ci-workflows.md](per-purpose-ci-workflows.md).
 
 Central CI executes fixed tracked repository scripts and owns shared infrastructure. Repositories own toolchain and product commands.
 
@@ -233,8 +233,10 @@ and `system-images` the repository's `.ci` installs.
   every older entry with the same kind, repository and target-branch prefix and key shape on the same cache
   ref, and the repository's pre-#1219 full Gradle entries
   (`repository-gradle-v3-<OS>-<arch>-<owner>-<repo>-develop-<fingerprint>-<commit>`, restored by no key now).
-  The native Apple binary artifacts are not pruned: their key names no target branch and `apple.yml`'s release
-  saves the same kind; they are keyed by the SwiftPM fingerprint and rarely change.
+  The native Apple binary artifacts keep one entry per repository and machine (owner 22 Dec 2026): a new SwiftPM
+  fingerprint replaces the older entry, whichever workflow saved it, and a run that does not save restores the
+  repository's newest entry as a fallback. Workflow `ci-cache-budget.yml` sweeps the whole pool daily the same way;
+  see the cache budget in `docs/convention-ci.md`.
   It keeps the key just saved and any newer entry of a concurrent run, never touches another repository's,
   kind's or target's entry, and prunes nothing for a kind whose saved key it cannot list. It logs each deleted
   key and size and `GET /actions/cache/usage` before and after. The execute job passes the saved keys as job
@@ -253,7 +255,7 @@ Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-a
 | Gradle dependencies (`...-deps-<fingerprint>`) | 1 per repository and target | 1,288 MB |
 | Gradle build outputs (`...-outputs-<fingerprint>-<commit>`) | 1 per repository and target | 257 MB |
 | Swift compilation (`apple-compilation-v1-...`) | 1 per repository and target | 424 MB |
-| Apple binary artifacts (`apple-binary-artifacts-v1-...`, not pruned) | 1 per SwiftPM fingerprint and machine | 188 MB |
+| Apple binary artifacts (`apple-binary-artifacts-v1-...`) | 1 per repository and machine | 188 MB (kubepilot about 1 GB) |
 | Flutter SDK (`flutter-sdk-v1-...`, not pruned) | 1 per version and OS | about 350 MB |
 | Tailscale (not pruned here) | 1 | 68 MB |
 | Pre-#1219 Gradle full caches | 0 (deleted) | 0 |
@@ -455,6 +457,16 @@ The reset descriptor is lifecycle-only: it cannot change conformance expectation
 
 ## Release authorization boundary
 
+Release preparation is a plain job ([Preparing an Agent State release](../feature-specs/release.md#preparing-an-agent-state-release)).
+Agent State queues it and ci-broker dispatches `prepare-release.yml` with `operation=prepare`, the integration branch
+as `ref` and `options` `{version, tag, build_number?, kind?, runner_label?}`. In one job it checks out the branch with
+a read-only token, refuses an existing tag, runs `scripts/ci/set-version.sh` (the project's own `.ci/set-version.sh
+--version X.Y.Z [--build-number N]` wins; otherwise the standard version field of the kind) before the write token
+exists, commits `Prepare release <tag>` if anything changed and pushes the branch and the new tag in one non-forced
+atomic push. When the job passes, Agent State records the tag (the release version it asked for); the release job then
+checks out that tag. The entry workflows no longer
+take a `preparation` input.
+
 `.ci/release.sh` is still the only generic product release entrypoint, but execution is separately
 authorized by Central and requires an admitted immutable tag. The repository owns release commands,
 targets, package coordinates, store metadata and product semantics.
@@ -553,10 +565,11 @@ and actual noninteractive signature remain mandatory proof. These diagnostics
 do not otherwise relax certificate policy.
 Failure does not authorize a certificate/profile mutation or a further physical-device test. The job and
 its `always()` cleanup purge the transient P12/P8, probe and public certificate
-before attempting keychain restoration and deletion. Search-list and default
-keychain restoration are attempted independently. The separate cleanup stage
-preserves the credential results. After successful payload purge, restoration
-failures retain recovery metadata and any undeleted managed keychain for a retry;
+before attempting keychain deletion. The managed keychain is only ever addressed
+by its path (`docs/apple-signing-keychain.md`): no default keychain or search
+list is read, changed or restored. The separate cleanup stage
+preserves the credential results. After successful payload purge, a deletion
+failure retains any undeleted managed keychain for a retry;
 a filesystem purge failure remains a failed cleanup and must be resolved before
 reuse. Treat **only actual terminal run
 evidence**, not a green source self-check, as credential proof. Resolve a failed
@@ -622,7 +635,7 @@ The credentials are the GitHub secrets `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
 these key layouts:
 
 - `logs/<project>/<request_id>/<stage>/<file>` one-object logs of the restored workflows behind ci-xcode and
-  ci-gradle (`repository.yml`, `android.yml`, `apple.yml`, `apple-binary.yml`, `apple-swiftpm.yml`, `maven.yml`).
+  ci-gradle (`repository.yml`, `android.yml`, `apple.yml`, `apple-swiftpm.yml`, `maven.yml`).
   `<stage>` is the broker operation the entry workflow's `dispatch` job is named after (`lint`, `test`, `build`,
   `ui-test`, `release`), so `agent-runner ci logs <id> --stage <operation>` finds it. The text log is
   `final.log` when its job is the only log producer of the stage (a single-OS repository plan, the Android Play and

@@ -131,26 +131,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
             )
             return result, output.read_text(encoding="utf-8")
 
-    def run_dispatch_request(self, profile: str, inputs: dict):
-        steps = self.dispatch["jobs"]["request"]["steps"]
-        script = next(
-            step["run"]
-            for step in steps
-            if step.get("name") == "Validate generic repository-owned CI request"
-        )
-        return subprocess.run(
-            ["bash", "-c", script],
-            cwd=ROOT,
-            env={
-                **os.environ,
-                "TEST_PROFILE": profile,
-                "INPUTS_JSON": json.dumps(inputs),
-            },
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-
     def run_capability_resolver(
         self,
         *,
@@ -267,14 +247,10 @@ class RepositoryWorkflowTests(unittest.TestCase):
         result, output = self.run_repository_request(operation="lint", semantic={"product_target": "app"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("entrypoint=.ci/lint.sh\n", output)
-        accepted = self.run_dispatch_request("lint", {"host_os": "linux", "semantic_inputs": "{}"})
-        self.assertEqual(accepted.returncode, 0, accepted.stderr)
         for semantic in ({"test_selectors": ["Suite/Test"]}, {"command": "echo unsafe"},
                          {"build_configuration": "release"}, {"ui_mode": "capture"}):
             result, _ = self.run_repository_request(operation="lint", semantic=semantic)
             self.assertNotEqual(result.returncode, 0)
-            rejected = self.run_dispatch_request("lint", {"host_os": "linux", "semantic_inputs": json.dumps(semantic)})
-            self.assertNotEqual(rejected.returncode, 0)
 
     def test_contract_documents_fixed_entrypoints_hosts_and_versioned_environment(self) -> None:
         self.assertEqual(self.contract["schemaVersion"], 1)
@@ -517,11 +493,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 semantic={"product_target": "ios", "ui_mode": mode},
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            dispatched = self.run_dispatch_request("ui-test", {
-                "host_os": "macos",
-                "semantic_inputs": json.dumps({"product_target": "ios", "ui_mode": mode}),
-            })
-            self.assertEqual(dispatched.returncode, 0, dispatched.stderr)
             normalized = json.loads(next(
                 line.split("=", 1)[1] for line in output.splitlines()
                 if line.startswith("semantic_inputs_json=")
@@ -533,11 +504,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
                 semantic={"product_target": "ios", "ui_mode": mode},
             )
             self.assertNotEqual(result.returncode, 0, mode)
-            dispatched = self.run_dispatch_request("ui-test", {
-                "host_os": "macos",
-                "semantic_inputs": json.dumps({"product_target": "ios", "ui_mode": mode}),
-            })
-            self.assertNotEqual(dispatched.returncode, 0, mode)
 
     def test_release_configuration_semantic_stays_generic_and_unsigned(self) -> None:
         fields = self.contract["semanticInputs"]["fields"]
@@ -606,170 +572,11 @@ class RepositoryWorkflowTests(unittest.TestCase):
         # Central transports native syntax as data; repositories own framework parsing.
         for target, host in (("instrumentation", "linux"), ("jvm", "linux"), ("ios", "macos")):
             semantic = {"product_target": target, "test_selectors": selectors}
-            dispatched = self.run_dispatch_request("test", {"host_os": host,
-                "semantic_inputs": json.dumps(semantic)})
-            self.assertEqual(dispatched.returncode, 0, dispatched.stderr)
             result, output = self.run_repository_request(operation="test", host_os=host, semantic=semantic)
             self.assertEqual(result.returncode, 0, result.stderr)
             normalized = json.loads(next(line.split("=", 1)[1] for line in output.splitlines()
                 if line.startswith("semantic_inputs_json=")))
             self.assertEqual(normalized["inputs"]["test_selectors"], selectors)
-
-    def test_dispatch_validates_scalar_transport_and_nested_semantic_json(self) -> None:
-        valid = self.run_dispatch_request(
-            "test",
-            {
-                "host_os": "linux",
-                "semantic_inputs": json.dumps(
-                    {
-                        "product_target": "jvm",
-                        "test_selectors": ["pkg.Test/test_case"],
-                    }
-                ),
-            },
-        )
-        self.assertEqual(valid.returncode, 0, valid.stderr)
-
-        no_semantics = self.run_dispatch_request("test", {"host_os": "macos"})
-        self.assertEqual(no_semantics.returncode, 0, no_semantics.stderr)
-
-        ui_custom = self.run_dispatch_request(
-            "ui-test",
-            {
-                "host_os": "macos",
-                "semantic_inputs": json.dumps(
-                    {
-                        "product_target": "ios",
-                        "test_selectors": ["AppUITests/NavigationRegression/testCredentialFreeRoute"],
-                    }
-                ),
-            },
-        )
-        self.assertEqual(ui_custom.returncode, 0, ui_custom.stderr)
-
-        ui_injected = self.run_dispatch_request(
-            "ui-test",
-            {
-                "host_os": "macos",
-                "semantic_inputs": json.dumps({"test_selectors": ["-only-testing:Injected"]}),
-            },
-        )
-        self.assertNotEqual(ui_injected.returncode, 0)
-        self.assertIn("invalid selector", ui_injected.stderr)
-
-        physical = self.run_dispatch_request(
-            "device-test",
-            {
-                "host_os": "macos",
-                "semantic_inputs": json.dumps({"device_platform": "ios", "test_selectors": ["physical-core"]}),
-            },
-        )
-        self.assertEqual(physical.returncode, 0, physical.stderr)
-        physical_linux = self.run_dispatch_request(
-            "device-test",
-            {
-                "host_os": "linux",
-                "semantic_inputs": json.dumps({"device_platform": "ios", "test_selectors": ["physical-core"]}),
-            },
-        )
-        self.assertNotEqual(physical_linux.returncode, 0)
-        self.assertIn("device-test requires host_os=macos", physical_linux.stderr)
-
-        provider_operation_id = "provider_" + ("a" * 32)
-        replay_cases = (
-            (
-                "build",
-                {
-                    "host_os": "linux",
-                    "semantic_inputs": json.dumps({"product_target": "jvm"}),
-                    "provider_operation_id": provider_operation_id,
-                },
-            ),
-            (
-                "test",
-                {
-                    "host_os": "linux",
-                    "semantic_inputs": json.dumps(
-                        {"test_selectors": ["pkg.Test/test_case"]}
-                    ),
-                    "provider_operation_id": provider_operation_id,
-                },
-            ),
-            (
-                "build",
-                {
-                    "host_os": "macos",
-                    "provider_operation_id": provider_operation_id,
-                },
-            ),
-            (
-                "ui-test",
-                {
-                    "host_os": "macos",
-                    "semantic_inputs": json.dumps({"ui_mode": "smoke"}),
-                    "provider_operation_id": provider_operation_id,
-                },
-            ),
-        )
-        for profile, inputs in replay_cases:
-            with self.subTest(profile=profile):
-                replay_metadata = self.run_dispatch_request(profile, inputs)
-                self.assertEqual(
-                    replay_metadata.returncode,
-                    0,
-                    replay_metadata.stderr,
-                )
-
-        duplicate = self.run_dispatch_request(
-            "build",
-            {
-                "host_os": "linux",
-                "semantic_inputs": '{"product_target":"linux","product_target":"macos"}',
-            },
-        )
-        self.assertNotEqual(duplicate.returncode, 0)
-        self.assertIn("unambiguous JSON object", duplicate.stderr)
-
-        cases = (
-            ({"platform": "linux"}, "accepts only host_os and semantic_inputs"),
-            (
-                {
-                    "host_os": "linux",
-                    "provider_operation_id": "provider_" + ("A" * 32),
-                },
-                "provider_operation_id must match provider_<32 lowercase hex>",
-            ),
-            (
-                {
-                    "host_os": "linux",
-                    "provider_operation_id": "provider_" + ("a" * 32),
-                    "trace_id": "not-a-reviewed-metadata-field",
-                },
-                "accepts only host_os and semantic_inputs",
-            ),
-            ({"host_os": "ios"}, "host_os must be linux or macos"),
-            (
-                {"host_os": "linux", "semantic_inputs": json.dumps({"unknown": "x"})},
-                "unknown field",
-            ),
-            (
-                {"host_os": "linux", "semantic_inputs": "x" * 2049},
-                "bounded JSON string",
-            ),
-            (
-                {
-                    "host_os": "linux",
-                    "semantic_inputs": json.dumps(
-                        {"test_selectors": ["-danger"]}
-                    ),
-                },
-                "invalid selector",
-            ),
-        )
-        for inputs, message in cases:
-            result = self.run_dispatch_request("test", inputs)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(message, result.stderr)
 
     def test_source_ref_namespace_is_exact_for_same_named_branch_and_tag(self) -> None:
         resolver = self.steps_by_name["Resolve exact repository source ref"]

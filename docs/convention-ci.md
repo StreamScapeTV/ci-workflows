@@ -1,0 +1,238 @@
+# Convention-based CI (design, 22 Dec 2026)
+
+Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Python runner (`ci_run.py`, `ci_kind.py`; removed).
+
+**Goal:** a standard project (Flutter, Xcode, SwiftPM, Gradle, Node, Python, .NET) is linted, built, tested and released
+**without a `.ci/` directory**, and no stage repeats work another stage did.
+
+## Shape
+
+- **One workflow per kind and stage:** `.github/workflows/<kind>-<stage>.yml`, dispatchable and reusable:
+
+  | kind | lint | build | test | ui-test | quality | release |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare |
+  | xcode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ archive + TestFlight |
+  | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (stays on `library-package-release.yml`) |
+  | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
+  | node, python | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
+  | dotnet | ✓ | ✓ | ✓ | – | – | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
+
+  Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
+  `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
+  ci-broker reads.
+- **Each workflow is a thin wrapper around ONE short shell script**, `scripts/ci/<kind>/<stage>.sh`. A script holds the
+  tool commands only, for example `flutter pub get` + `flutter test`. Options reach it as environment variables
+  (`CI_PRODUCT_TARGET`, `CI_SCHEME`, `CI_DESTINATION`, `CI_TEST_PLAN`, `CI_TEST_SELECTORS`, `CI_VERSION`,
+  `CI_BUILD_NUMBER`, `CI_OUT`). Exit 78 reports a stage skipped. Everything shared stays in YAML and the composite
+  actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node), the Loki log
+  stream, and running the script with its log (`ci-run-script`). The two reusable workflows are `ci-kind-stage.yml`
+  (lint/build/test/ui-test/quality) and `ci-kind-release.yml`.
+- **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
+- **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
+
+## Quality stage
+
+`quality` reports findings; it never gates a merge or a release. It runs **nightly or on demand** (Agent State or
+agent-client dispatches `<kind>-quality`), never on a push. No SonarQube or other server: the results are files, and
+Agent State imports them and deduplicates findings by fingerprint. The same script runs on a developer or agent
+machine: in the project folder, `<ci-workflows copy>/scripts/ci/<kind>/quality.sh`.
+
+Every `scripts/ci/<kind>/quality.sh` sources `scripts/ci/quality-common.sh`, which runs over the tracked files
+(`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages),
+**osv-scanner** (known vulnerabilities of the dependencies) and **gitleaks** (secrets in the Git history, redacted).
+The kind adds its own analyzers, each with the project's own configuration file; an architecture tool runs only when
+the project has its configuration:
+
+| kind | analyzers added (analyzer name) | runs only with |
+| --- | --- | --- |
+| flutter | `dart analyze --format=machine` with `analysis_options.yaml` (`flutter-analyze`), custom_lint (`custom-lint`) | custom_lint: `custom_lint:` in `pubspec.yaml` |
+| xcode, swiftpm | SwiftLint `--reporter sarif` (`swiftlint`), Periphery (`periphery`) | Periphery: `.periphery.yml` |
+| gradle | detekt `--report sarif:` (`detekt`), with `detekt.yml` or `config/detekt/detekt.yml` when present | – |
+| node | the project's ESLint (`eslint`), knip (`knip`), dependency-cruiser (`dependency-cruiser`) | dependency-cruiser: `.dependency-cruiser.{js,cjs,mjs,json}` |
+| python | ruff `--output-format sarif` (`ruff`), vulture (`vulture`), import-linter (`import-linter`) | import-linter: `.importlinter`, or `[tool.importlinter]` / `[importlinter]` in `pyproject.toml` / `setup.cfg` |
+
+Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
+as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.
+
+### Output contract
+
+* Every analyzer that ran writes **one SARIF 2.1.0 file** to `${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif` in the
+  project folder. `<analyzer>` is a short stable name: `lizard`, `cpd`, `osv`, `gitleaks`, `flutter-analyze`,
+  `custom-lint`, `swiftlint`, `periphery`, `detekt`, `eslint`, `knip`, `dependency-cruiser`, `ruff`, `vulture`,
+  `import-linter`. Tools without SARIF output (lizard, `dart analyze`, custom_lint, CPD XML, the Code Climate JSON of
+  knip and Periphery, ESLint JSON, dependency-cruiser JSON, import-linter, vulture) are converted by
+  `scripts/ci/quality_sarif.py`; CPD runs once per language and the parts are merged into `cpd.sarif`.
+* Every result's paths are relative to the project folder, and every result carries
+  `partialFingerprints["qualityFingerprint/v1"]`: a hash of the analyzer, rule, paths and message with numbers
+  removed (a repeated equal finding gets an index). It survives a line move and a changed metric, so a nightly run
+  does not create duplicates.
+* `${CI_QUALITY_OUT:-.quality}/summary.json` (`schemaVersion` 1) lists every analyzer in `analyzers[]`:
+  `name`, `ran` (`true|false`), `version` (the tool's own version line, `null` when unknown), `complete` (`true` when
+  it covered the whole project without reporting files it could not analyze), `results`, `sarif` (file name, `null`
+  when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
+  names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
+* A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
+* The stage **exits 0 when the tools ran, even when they found problems**. It exits non-zero only when a tool crashed
+  (an exit code outside that analyzer's "ran" codes, or output that cannot be read). Findings are data, not a failure.
+* `${CI_QUALITY_OUT:-.quality}/report.json` is what Agent State records: a list of `{analyzer, run}`, one per
+  analyzer that ran, where `run` is exactly the `p_run` document of `report_quality_run` (`id`, `analyzer`, `scope`
+  `repository`, `branch`, `head`, `job`, `outcome`, `complete`, `observed_at`, `finished_at`, `metrics` and at most
+  5000 `findings`, worst first, each `rule`, `file`, `line`, `severity`, `message`). `scripts/ci/quality_runs.py` is
+  the one converter from SARIF to it, and it redacts every message with agent-client's rules (the same patterns), so a run
+  sent from GitHub is redacted as one sent from a machine; agent-client sends the file as written and only sets the
+  job, branch, head and `complete` after the job's exit. The `id` is `sha256("quality:<job>:<analyzer>:repository")`
+  as a UUID, so a resend is a repeat. `CI_QUALITY_JOB`, `CI_QUALITY_BRANCH`, `CI_QUALITY_HEAD` and
+  `CI_QUALITY_STARTED_AT` set the job, branch, head and start (default: the folder's branch and head, the start of the
+  script). Severity: a `security-severity` score first, else the SARIF level (error high, warning medium, note low,
+  none info); ruff marks every rule `error`, so a ruff style rule is medium and only its error classes (E9, F63, F7,
+  F82, PLE) stay high.
+* On GitHub the quality stage sends report.json itself (`quality_runs.py send`, after the tools): the runner is on the
+  private network through `ci-setup` (`setup-tailscale`, `tag:github-ci`), reads its Agent State job (the request id)
+  for the project, branch and commit, and posts each run to `${AGENT_STATE_URL}/rpc/report_quality_run` with the
+  repository secret `AGENT_STATE_KEY` (the variable `AGENT_STATE_URL` is the client's API URL, ending in `/rest/v1`).
+  A refused or unreachable call fails the step; a request id that is no Agent State job reports nothing.
+* `ci-kind-stage.yml` uploads `.quality/` (also `raw/`, the tools' own output) as the artifact
+  `quality-<request_id>`, also when the stage failed. Add `.quality/` to a project's `.gitignore` for local runs, or set
+  `CI_QUALITY_OUT` to a folder outside the project.
+
+
+## Shared infrastructure steps (composite actions)
+
+Each action does one thing; `ci-kind-stage.yml` and `ci-kind-release.yml` call them. Credentials are the existing org
+secrets (`TS_OAUTH_CLIENT_ID`/`TS_OAUTH_SECRET`, `FORGEJO_REGISTRY_USERNAME` + `CIW_MAVEN_PACKAGE_READ_TOKEN` for reads,
+`FORGEJO_REGISTRY_TOKEN` for OCI publishing) and are written only into the ephemeral auth home (`HOME` of the stage).
+
+| action | what it does | kinds |
+| --- | --- | --- |
+| `ci-setup` | source token + exact checkout, Tailscale (`setup-tailscale` → `private-git`), Git netrc/credential helper | all |
+| `loki-log-stream` | `start`: live stream of the stage log to Loki (labels project, `request_id`, stage); `stop` (`always()`): flush | all (both release jobs too) |
+| `registry-maven` | `~/.gradle/gradle.properties` for the private Maven registry (Gradle/Android libraries) | gradle, flutter |
+| `registry-swift` | SwiftPM registry config + netrc for git.faruqi.dev; private Git packages via `ci-setup` | xcode, swiftpm, flutter |
+| `registry-oci` | `~/.docker/config.json` (docker/buildah/podman pull) | node, python, dotnet |
+| `registry-helm` | Helm OCI registry config (`helm dependency build`, `helm pull oci://…`) | node, python, dotnet |
+| `setup-flutter` / setup-java / setup-node | toolchains | flutter / gradle, flutter / node |
+| `ci-run-script` | runs the one stage script, output to the Loki-streamed log | all |
+| `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release (`ci-oci-release-stage.yml`) |
+| `s3-upload` | transport bucket uploads (screenshots, release files) | per-purpose workflows only for now |
+
+Which registries a stage reads: the workflow input `registries`, else `options.registries`, else the kind default in
+the table (`maven,oci,helm,swift` comma separated, or `none`). No npm or pip private index exists yet (none is configured
+in the current setup); add `registry-npm` / `registry-pip` the same way when one does.
+
+## The project carries its configuration (owner, 22 Dec 2026)
+
+A stage script is only the standard tool commands (`flutter pub get`, `flutter test`, `flutter build appbundle`, `xcodebuild ...`,
+`./gradlew test`, `npm test`), at most about 10 lines. Everything project-specific lives in the project's own tool configuration:
+`pubspec.yaml` and `analysis_options.yaml`, the shared Xcode scheme and `ExportOptions.plist`, the Gradle build files, the
+`package.json` scripts, `pyproject.toml`, the `.csproj`. A project that needs more than the standard commands fixes its own
+configuration; a `.ci/<stage>.sh` override is the exception for a genuinely different stage, never a place to grow a build system.
+
+## No redundant work
+
+- Each stage builds only what it needs, in one job. xcode-test runs `build-for-testing` and then `test-without-building`
+  in the same job. flutter-test is `flutter test` (Dart VM, no app build). gradle-test runs the test tasks only. swiftpm
+  and dotnet tests let the tool build what the tests need.
+- **A release never runs lint, test or ui-test.** Agent State requests it only after those passed. `<kind>-release`
+  builds the signed artifact **once**. For xcode and gradle, a separate publish job in the same workflow gets that file
+  through upload-artifact/download-artifact and uploads it (`scripts/ci/publish/testflight.sh`, `play.sh`). It never
+  builds again. A flutter target's release is one job: `release.sh` builds the target once and uploads that file
+  (see "Flutter targets"), so the same script does the same on a machine.
+- **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
+  build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
+  exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or
+  Play already has. For OCI releases, the registry refuses an existing image or chart version.
+
+## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
+
+A Flutter project with the Agent State setting `ci_targets` gets one job per target for `build`, `ui-test` and
+`release`: its own dispatch of `flutter-<stage>.yml` (no matrix) with `options.product_target` (the script reads
+`CI_PRODUCT_TARGET`) and `options.runner_label`, on a machine of the target's OS or on that runner. lint, test and quality
+stay one job. Every step of `ci-kind-stage.yml` and `ci-kind-release.yml` is `shell: bash`, so GitHub's Windows runner runs
+them in Git Bash (a `python3` shim is added there for the shared steps).
+
+| target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
+| --- | --- | --- | --- | --- | --- |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own |
+| ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | simulator `CI_DEVICE` (else iPhone 16) | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with `ios/ExportOptions.plist`, both with `-allowProvisioningUpdates` and the App Store Connect API key → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`) |
+| macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios |
+| windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
+| linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `-d linux` (under `xvfb-run` without a display) | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
+| web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
+
+- **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
+  `<package>_<version>_amd64.deb`.
+- **The registry** is the owner's Forgejo package registry, addressed by `package_registry` (`options.package_registry`,
+  else the repository variable `PACKAGE_REGISTRY`): the owner's package root `https://<host>/api/packages/<owner>`. MSIX:
+  `PUT <root>/generic/<package>/<version>/<file>`; Debian: `PUT <root>/debian/pool/<distribution>/<component>/upload`
+  (`options.debian_distribution`, else `stable`; `options.debian_component`, else `main`). Credentials go through a netrc
+  file, never a command line.
+- **Cloudflare:** `cloudflare_project` / `cloudflare_domain` come from the options (or `CLOUDFLARE_PROJECT` /
+  `CLOUDFLARE_DOMAIN`); without both the web release fails with that message. A Pages deployment carries the commit
+  message `release <version>`, a Workers version the tag `<version>`; afterwards `https://<cloudflare_domain>/` must answer.
+- **Never twice, per target:** a version the destination already has is refused, never overwritten: the registry and
+  Cloudflare before the build (`--check`), Play and App Store Connect before the upload. `check-unpublished.sh` gets
+  `PRODUCT_TARGET` for a flutter release: a GitHub release of the version no longer refuses a target (other targets of the
+  version publish from the same tag), only a tag of the version other than the one the release is built from does.
+- **Secrets per target:** on GitHub the release job gets only its own target's names (the repository secrets above, passed
+  as the other release secrets are); on a machine agent-client gives the vault names of `job_secrets` (`release:<target>`).
+
+## GitHub Actions cache budget (owner, 22 Dec 2026)
+
+Every project's CI runs in ci-workflows, so all projects share **one 10 GB cache pool**. Once it is full GitHub evicts
+the least recently used entries and the stable caches go cold. The rules that keep it under the limit and warm:
+
+- **Bounded keys.** A key names the project (repository), the cache kind, the platform and a content fingerprint
+  (lockfile, toolchain, SwiftPM package declarations) or, for build outputs, the target-branch commit. It never names a
+  workflow run. Each family keeps **one entry per project, kind, platform and target branch** (the `ci-gradle` and
+  `ci-swiftpm` kinds of `actions/ci-cache`: one per slot).
+- **Restore falls back.** Every restore that is not the saving run also lists the family prefix as `restore-keys`, so a
+  dependency change on a branch starts from the project's newest entry and downloads only the difference. The saving
+  run of a content-hash cache (Apple binary artifacts, .NET packages) restores the exact key only, so its new entry
+  never accumulates earlier versions.
+- **Save only when it changed, only on the target branch.** A cache is saved only when its exact key was not restored
+  (`cache-hit` is not `true`, or `actions/ci-cache`'s lookup finds no entry), only by the project's cache target branch
+  (develop, or main without develop), never by a pull request, feature branch or tag, and only after a successful run.
+- **Superseded entries are deleted.** After a save, job `prune_cache` of `repository.yml` deletes the older entries of the
+  kinds it saved (`scripts/ci/ci_cache_prune.py`). Workflow `ci-cache-budget.yml` (daily at 03:41 UTC and on
+  dispatch, with a `dry_run` option) sweeps the whole pool the same way: per family, cache ref and group it keeps the
+  newest entry. Tool caches, the Flutter SDK and keys that match no family are never deleted. It logs each family's size
+  against the budget below and warns when a family or the pool passes it.
+- **Retired projects:** their entries are deleted by hand (`gh api -X DELETE repos/StreamScapeTV/ci-workflows/actions/caches/<id>`);
+  the iptv projects' caches were deleted on 22 Dec 2026.
+
+| Family | Key (prefix + varying part) | Kept | Budget |
+| --- | --- | --- | --- |
+| `apple-binary-artifacts` | `apple-binary-artifacts-v1-<sha256(repo)[:16]>-<machine>-` + SwiftPM fingerprint | 1 per project and machine | 2 GB |
+| `apple-compilation` | `apple-compilation-v1-<OS>-<arch>-<repo>-<target>-` + commit | 1 per project and target | 1 GB |
+| `gradle-deps` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-deps-` + fingerprint | 1 per project and target | 1.25 GB |
+| `gradle-outputs` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-outputs-` + fingerprint and commit | 1 per project and target | 0.5 GB |
+| `android-sdk` | `repository-android-sdk-v1-<OS>-<arch>-<repo>-<target>-` + fingerprint | 1 per project and target | 1 GB |
+| `ci-gradle` | `ci-gradle-v3-<OS>-<arch>-<repo hash>-` + Gradle version, fingerprint, day, slot | 1 per project and slot | 0.5 GB |
+| `ci-swiftpm` | `ci-swiftpm-v1-<OS>-<arch>-<repo hash>-` + fingerprint, day, slot | 1 per project and slot | 0.5 GB |
+| `ci-dotnet` | `ci-dotnet-{image,nuget,pnpm}-v1-...` + content hash | 1 per project and kind | 0.5 GB |
+| `flutter-sdk` | `flutter-sdk-v1-<OS>-<arch>-<version>` (never deleted) | 1 per version in use | 0.3 GB |
+| `tools` | `loki-alloy-...`, `action-setup-tailscale/...`, `setup-*-...` (never deleted) | 1 per version and platform | 0.45 GB |
+| **Pool** | | | **8 GB of 10 GB** |
+
+The budgets are compressed sizes as GitHub reports them, and the numbers in `BUDGETS` of `scripts/ci/ci_cache_prune.py`.
+Expected steady state on 22 Dec 2026 (kubepilot and directus-front Apple binary artifacts, about 1 GB each, plus the
+tool caches): about 2.4 GB.
+
+## Opt-in and what stays
+
+Projects opt in through the Agent State setting `ci_kind`. The existing entries (`ci-gradle`, `ci-xcode`, `ci-node`,
+`ci-python`, `ci-dotnet`, `central-ci-dispatch` → `repository.yml`) stay unchanged for every project without `ci_kind`,
+and always for iptv-apple, iptv-android and streamscape-media.
+
+## Other repositories
+
+- **Agent State:** the workflow name is `ci_kind + '-' + operation` (for example `flutter-test`). `remote_run` sends
+  `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and `build_number`.
+- **ci-broker:** add the `<kind>-<stage>` names to its workflow allow-list (for the quality stage:
+  `flutter-quality`, `xcode-quality`, `swiftpm-quality`, `gradle-quality`, `node-quality`, `python-quality`).
+- **Agent State (flutter targets):** a release job's options should carry `package_registry` (global) and the project's
+  `cloudflare_project` / `cloudflare_domain`; until they do, windows and linux use the variable `PACKAGE_REGISTRY` on
+  GitHub, and web fails with the script's message.
+- **agent-client:** when a project has no `.ci/<stage>.sh`, it runs `scripts/ci/<kind>/<stage>.sh` from its
+  ci-workflows cache at `ci_scripts_ref`, with the same environment variables.

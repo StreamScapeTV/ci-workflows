@@ -14,7 +14,7 @@ Central installs **no language toolchain** for this workflow. It runs the reposi
 | `release` | none: publishes what `.ci/release.json` declares, after the optional `.ci/production-backup-rehearsal.sh` gate | fails with the missing file named |
 
 The ladder is the runner hierarchy `lint < build < test` (ci-workflows #1234; `test` is the whole suite and there is no `full`, #1304): a request for `test` runs
-`lint`, `build` and `test` as stages, one after the other in ONE job (`dotnet / stages`). A failed `lint` is a warning
+`lint`, `build` and `test` as stages, one after the other in ONE job (`dotnet / dotnet / stages`). A failed `lint` is a warning
 (reported, never fails a `build`/`test` request); a failed `build` or `test` stops the later stages (reported
 `skipped`) and fails the request. A script must be a
 tracked regular file with mode `100755`; anything else fails closed. The script is executed as `./.ci/<name>.sh` without arguments
@@ -41,7 +41,7 @@ there (`--with-deps` stays for a local run as root or with sudo; the product cho
 
 ## Operation `release`
 
-`release` (ci-workflows #1302) never includes `ui-test`; it runs the whole ladder `lint`, `build` and `test` in `dotnet / stages` (the top for the
+`release` (ci-workflows #1302) never includes `ui-test`; it runs the whole ladder `lint`, `build` and `test` in `dotnet / dotnet / stages` (the top for the
 decision is `test`: a failed lint is only a warning; a missing `.ci/test.sh` fails the request, so a release is never
 published without the tests) and then, only when that job succeeded, the production-backup rehearsal gate (below) and then the same Central image+Helm release stage as
 `ci-node.yml` and `ci-python.yml` (`ci-oci-release-stage.yml`, `actions/ci-release`, `scripts/ci/ci_release.py`; job `release / release`).

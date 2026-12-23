@@ -18,6 +18,22 @@ inputs:
     required: true
   log_path:
     required: true
+  source_subdir:
+    description: Directory of the source that holds VERSION and .ci/release.json; empty is the repository root
+    required: false
+    default: ""
+  tag_prefix:
+    description: When set, the release is accepted only from the tag <tag_prefix><VERSION>
+    required: false
+    default: ""
+  artifact:
+    description: When set, the declaration may name only this one image and chart
+    required: false
+    default: ""
+  version:
+    description: options.version of the request (ci-broker); empty uses the root VERSION and its tag/main authority
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -29,12 +45,18 @@ runs:
         RELEASE_IS_TAG: ${{ inputs.is_tag }}
         RELEASE_WORK_DIR: ${{ inputs.work_dir }}
         RELEASE_LOG_PATH: ${{ inputs.log_path }}
+        RELEASE_SOURCE_SUBDIR: ${{ inputs.source_subdir }}
+        RELEASE_TAG_PREFIX: ${{ inputs.tag_prefix }}
+        RELEASE_ARTIFACT: ${{ inputs.artifact }}
+        RELEASE_VERSION: ${{ inputs.version }}
       run: |
         set -Eeuo pipefail
         case "${RELEASE_PHASE}" in
           build)
             python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/ci_release.py" build \
-              --source source --ref "${RELEASE_REF}" --is-tag "${RELEASE_IS_TAG}" \
+              --source "source${RELEASE_SOURCE_SUBDIR:+/${RELEASE_SOURCE_SUBDIR}}" \
+              --ref "${RELEASE_REF}" --is-tag "${RELEASE_IS_TAG}" \
+              --tag-prefix "${RELEASE_TAG_PREFIX}" --artifact "${RELEASE_ARTIFACT}" --version "${RELEASE_VERSION}" \
               --work-dir "${RELEASE_WORK_DIR}" --log-path "${RELEASE_LOG_PATH}"
             ;;
           publish)

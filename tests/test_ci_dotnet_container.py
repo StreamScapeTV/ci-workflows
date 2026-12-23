@@ -26,8 +26,7 @@ def workflow(name: str) -> dict:
 
 
 def request(operation: str, options: dict | None = None):
-    return validate.validate(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
-                             ref="main", is_tag="false", operation=operation, options_raw=json.dumps(options or {}))
+    return validate.validate(ecosystem="dotnet", is_tag="false", operation=operation, options_raw=json.dumps(options or {}))
 
 
 class ValidationTests(unittest.TestCase):
@@ -47,13 +46,11 @@ class ValidationTests(unittest.TestCase):
             self.assertNotIn("ui-test", request(operation)["stages"])
         self.assertEqual(request("ui-test", {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})["options"],
                          {"ui_mode": "smoke", "test_selectors": ["INT-UI-001"]})
-        for options in ({"build_configuration": "release"}, {"command": "ls"}):  # not allowed for ui-test
-            with self.assertRaises(SystemExit):
-                request("ui-test", options)
+        # an option the ui-test stage does not accept never reaches it
+        self.assertEqual(validate.stage_inputs(CONTRACT, "ui-test", request("ui-test", {"command": "ls"})["options"])["inputs"], {})
 
     def test_release_never_includes_ui_test_and_ui_test_is_never_a_release_path(self):
-        tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
-                   ref="1.2.3", is_tag="true", operation="release", options_raw="{}")
+        tag = dict(ecosystem="dotnet", is_tag="true", operation="release", options_raw="{}")
         self.assertNotIn("ui-test", validate.validate(**tag)["stages"])
         ui = validate.validate(**{**tag, "operation": "ui-test"})
         self.assertEqual(ui["stages"], ["ui-test"])
@@ -63,23 +60,19 @@ class ValidationTests(unittest.TestCase):
             validate.validate(**{**tag, "ecosystem": "node", "operation": "ui-test"})
 
     def test_release_runs_the_whole_ladder_then_release_from_a_tag_only(self):
-        tag = dict(contract=CONTRACT, ecosystem="dotnet", request_id="req-0123456789", repository="StreamScapeTV/example-app",
-                   ref="1.2.3", is_tag="true", operation="release", options_raw="{}")
+        tag = dict(ecosystem="dotnet", is_tag="true", operation="release", options_raw="{}")
         self.assertEqual(validate.validate(**tag)["stages"], ["lint", "build", "test", "release"])
         self.assertNotIn("release_options", validate.validate(**tag))
-        for refused in ({"is_tag": "false", "ref": "main"}, {"is_tag": "false", "ref": "1.2.3"}):
-            with self.assertRaises(SystemExit):
-                validate.validate(**{**tag, **refused})
+        with self.assertRaises(SystemExit):
+            validate.validate(**{**tag, "is_tag": "false"})
         # other ecosystems keep their own rules (a Node release from main is still accepted by plan)
-        node = {**tag, "ecosystem": "node", "is_tag": "false", "ref": "main"}
+        node = {**tag, "ecosystem": "node", "is_tag": "false"}
         self.assertEqual(validate.validate(**node)["stages"], ["lint", "build", "test", "release"])
 
-    def test_only_reviewed_semantic_options_are_accepted(self):
-        self.assertEqual(request("test", {"build_configuration": "release", "test_selectors": ["INT-API-001"]})["options"],
+    def test_each_stage_gets_only_the_options_its_contract_names(self):
+        options = request("test", {"build_configuration": "release", "test_selectors": ["INT-API-001"], "command": "ls"})["options"]
+        self.assertEqual(validate.stage_inputs(CONTRACT, "test", options)["inputs"],
                          {"build_configuration": "release", "test_selectors": ["INT-API-001"]})
-        for options in ({"command": "ls"}, {"image": "evil"}, {"env": {"A": "b"}}, {"secret_name": "X"}, {"scheme": "App"}):
-            with self.assertRaises(SystemExit):
-                request("test", options)
 
 
 class LadderTests(unittest.TestCase):
@@ -198,34 +191,13 @@ class DockerRunTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_entry_inputs_match_the_other_ecosystems_and_expose_no_command_surface(self):
-        entry = workflow("ci-dotnet.yml")
-        node = workflow("ci-node.yml")
-        on = entry.get("on") or entry[True]
-        self.assertEqual(set(on["workflow_dispatch"]["inputs"]), set((node.get("on") or node[True])["workflow_dispatch"]["inputs"]))
-        self.assertEqual(set(entry["jobs"]), {"plan", "dotnet", "rehearsal", "release"})
-        self.assertEqual(entry["jobs"]["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
-        self.assertIn("--ecosystem dotnet", (WORKFLOWS / "ci-dotnet.yml").read_text())
-        self.assertEqual(entry["jobs"]["dotnet"]["secrets"], {k: v for k, v in node["jobs"]["node"]["secrets"].items()})
-
-    def test_release_is_the_central_oci_stage_exactly_as_python_and_node_call_it(self):
-        entry, python = workflow("ci-dotnet.yml"), workflow("ci-python.yml")
-        release = entry["jobs"]["release"]
-        self.assertEqual(release["uses"], "./.github/workflows/ci-oci-release-stage.yml")
-        self.assertEqual(release["uses"], python["jobs"]["release"]["uses"])
-        self.assertEqual(release["with"], python["jobs"]["release"]["with"])
-        self.assertEqual(release["secrets"], python["jobs"]["release"]["secrets"])
-        self.assertEqual(release["needs"], ["plan", "dotnet", "rehearsal"])
-        self.assertIn("needs.dotnet.result == 'success'", release["if"])
-        self.assertIn("needs.rehearsal.result == 'success'", release["if"])
-        self.assertIn("'release'", release["if"])
-        self.assertIn("!cancelled()", release["if"])
-        # the stages job never receives the release stage, and a release decides on the test ladder
-        text = (WORKFLOWS / "ci-dotnet.yml").read_text()
-        self.assertIn('map(select(. != "release"))', text)
-        self.assertIn("inputs.operation == 'release' && 'test' || inputs.operation", text)
-        # the registry write credential exists only in the release job
-        self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(entry["jobs"]["dotnet"]))
+    def test_the_dotnet_jobs_of_the_shared_workflow(self):
+        jobs = workflow("ci-ecosystem.yml")["jobs"]
+        self.assertEqual(jobs["dotnet"]["uses"], "./.github/workflows/ci-dotnet-stage.yml")
+        self.assertEqual(jobs["dotnet"]["secrets"], jobs["stages"]["secrets"])
+        # a release decides on the test ladder; the registry write credential exists only in the release job
+        self.assertEqual(jobs["dotnet"]["with"]["top"], "${{ inputs.operation == 'release' && 'test' || inputs.operation }}")
+        self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(jobs["dotnet"]))
         self.assertNotIn("FORGEJO_REGISTRY_TOKEN", (WORKFLOWS / "ci-dotnet-stage.yml").read_text())
 
     def test_the_stage_workflow_installs_no_language_toolchain_and_never_inherits_secrets(self):
@@ -242,7 +214,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn(name, names)
         self.assertIn("always()", next(s for s in steps if s["name"].startswith("Stop live log"))["if"])
         stage_secrets = workflow("ci-dotnet-stage.yml")["on" if "on" in workflow("ci-dotnet-stage.yml") else True]["workflow_call"]["secrets"]
-        node_secrets = workflow("ci-node-stage.yml")["on" if "on" in workflow("ci-node-stage.yml") else True]["workflow_call"]["secrets"]
+        node_secrets = workflow("ci-stages.yml")["on" if "on" in workflow("ci-stages.yml") else True]["workflow_call"]["secrets"]
         self.assertEqual(stage_secrets, node_secrets)
 
     def test_the_toolchain_profile_is_pinned(self):
@@ -419,8 +391,6 @@ class ImageAndCacheMountTests(unittest.TestCase):
 
 class UiTestWorkflowTests(unittest.TestCase):
     def test_release_job_never_receives_ui_test_and_the_stage_job_keeps_its_credentials_rules(self):
-        text = (WORKFLOWS / "ci-dotnet.yml").read_text()
-        self.assertIn('map(select(. != "release"))', text)
         stage = workflow("ci-dotnet-stage.yml")["jobs"]["stages"]["steps"]
         run = next(step for step in stage if step.get("id") == "run")
         self.assertNotIn("FORGEJO_REGISTRY_TOKEN", yaml.safe_dump(run))

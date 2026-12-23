@@ -43,6 +43,10 @@ RELEASE_ROUTES = {
     "kubepilot": ("release.apple", "testflight"),
     "streamscape-media": ("release.library-package", "publish"),
 }
+# Image and chart releases of one component inside a repository whose other tags have another release route. Only the
+# tag <component>-<X.Y.Z> of that repository takes it; central-ci-dispatch.yml pins the directory and the artifact name.
+COMPONENT_RELEASES = {"directus-front": ("push-relay",)}
+COMPONENT_VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 # Targeted tests (ci-workflows #1298): test_selectors reach the stage's .ci script as CI_INPUTS_JSON and the repository
 # script turns them into its own test filter (Gradle --tests, Xcode -only-testing). Nothing may drop them silently, so a
 # selector the request cannot carry fails here with a named line instead of becoming a full run.
@@ -114,6 +118,9 @@ def resolve(*, ecosystem: str, repository: str, ref: str, is_tag: str, operation
         owner, _, name = repository.partition("/")
         route = RELEASE_ROUTES.get(name) if owner == ORGANIZATION else None
         workflow_key, test_profile = route or ("release.repository", host_os)
+        for component in COMPONENT_RELEASES.get(name, ()) if owner == ORGANIZATION else ():
+            if re.fullmatch(f"{re.escape(component)}-{COMPONENT_VERSION}", ref):
+                workflow_key, test_profile = "release.oci-component", component
         inputs = {}
     else:
         _fail(f"unsupported operation {operation!r}")

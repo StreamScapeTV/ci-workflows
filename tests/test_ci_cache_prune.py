@@ -84,8 +84,11 @@ class PrefixRuleTests(unittest.TestCase):
             self.assertIsNone(prune.classify(key, ANDROID, "main"), key)
         self.assertIsNone(prune.classify(f"{GRADLE}{FP1}-{SHA1}", ANDROID, "develop"))  # old format is never "saved"
         self.assertIsNone(prune.classify(f"{GRADLE}deps-{FP1}x", ANDROID, "develop"))
-        # Apple binary artifacts name no target branch and apple.yml's release saves them too: never pruned
-        self.assertIsNone(prune.classify(f"{BINARY}{'c' * 64}", APPLE, "develop"))
+        # Apple binary artifacts: one per repository and machine, whatever the target branch
+        match = prune.classify(f"{BINARY}{'c' * 64}", APPLE, "main")
+        self.assertEqual((match.kind.name, match.prefix, match.platform), ("apple-binary-artifacts", BINARY, "arm64"))
+        self.assertIsNone(prune.classify(f"{BINARY}{'c' * 64}", ANDROID, "develop"))  # another repository's hash
+        self.assertIsNone(prune.classify(f"{BINARY}{'c' * 40}", APPLE, "develop"))  # not a SwiftPM fingerprint
 
     def test_target_branch_with_a_slash_uses_the_key_slug(self):
         key = f"repository-gradle-v3-Linux-X64-StreamScapeTV-example-android-release-1-deps-{FP1}"
@@ -154,14 +157,17 @@ class PruneTests(unittest.TestCase):
         self.assertEqual(sorted(api.deleted), [1, 3])
         self.assertIn(f"{GRADLE}outputs-{FP1}-{SHA1}", api.keys())
 
-    def test_apple_binary_artifacts_are_never_pruned(self):
+    def test_a_new_swiftpm_fingerprint_replaces_the_repository_s_older_binary_artifacts(self):
+        other = f"apple-binary-artifacts-v1-{hashlib.sha256(ANDROID.encode()).hexdigest()[:16]}-arm64-"
         api = FakeApi([
             (f"{BINARY}{'c' * 64}", "01", 1),  # e.g. saved by the release workflow
             (f"{BINARY}{'d' * 64}", "02", 1),
+            (f"{BINARY}{'e' * 64}", "03", 1),
+            (f"{other}{'c' * 64}", "01", 1),  # another repository's entry
+            (f"apple-binary-artifacts-v1-{BINARY.split('-')[3]}-x86_64-{'c' * 64}", "01", 1),  # another machine
         ])
-        output = run(api, APPLE, [f"{BINARY}{'d' * 64}"])
-        self.assertEqual(api.deleted, [])
-        self.assertIn("not a known cache kind", output)
+        run(api, APPLE, [f"{BINARY}{'e' * 64}"])
+        self.assertEqual(sorted(api.deleted), [1, 2])
 
     def test_listing_follows_every_page(self):
         entries = [(f"{SWIFT}{index:040x}", "01", 1) for index in range(1, 6)] + [(f"{SWIFT}{SHA3}", "02", 1)]
@@ -181,6 +187,124 @@ class PruneTests(unittest.TestCase):
         output = run(api, ANDROID, ["tailscale-Linux-X64"])
         self.assertEqual(api.deleted, [])
         self.assertIn("not a known cache kind", output)
+
+
+def entries(rows: list[tuple[str, str, int]], ref: str = REF) -> list[dict]:
+    return [{"id": index + 1, "key": key, "ref": ref, "created_at": f"2026-12-{day}T10:00:00Z", "size_in_bytes": size}
+            for index, (key, day, size) in enumerate(rows)]
+
+
+class SweepTests(unittest.TestCase):
+    """Owner 22 Dec 2026: the whole pool keeps one entry per family member, newest wins, and stays under budget."""
+
+    def deleted(self, rows: list[tuple[str, str, int]]) -> list[str]:
+        return [entry["key"] for entry in prune.sweep_plan(entries(rows))]
+
+    def test_seven_per_fingerprint_binary_entries_shrink_to_one_per_repository_and_machine(self):
+        busy = "apple-binary-artifacts-v1-f12408d4030536e0-arm64-"
+        steady = "apple-binary-artifacts-v1-d821b04ec8c5545e-arm64-"
+        rows = [(f"{busy}{digit * 64}", day, 993_000_000) for digit, day in
+                (("1", "13"), ("2", "16"), ("3", "16"), ("4", "18"), ("5", "20"))]
+        rows.append((f"{steady}{'a' * 64}", "19", 993_000_000))
+        self.assertEqual(sorted(self.deleted(rows)), sorted(f"{busy}{digit * 64}" for digit in "1234"))
+
+    def test_each_family_keeps_its_newest_entry_per_repository_target_and_ref(self):
+        rows = [
+            (f"{GRADLE}deps-{FP1}", "01", 1), (f"{GRADLE}deps-{FP2}", "02", 1),
+            (f"{GRADLE}outputs-{FP1}-{SHA1}", "01", 1), (f"{GRADLE}outputs-{FP1}-{SHA2}", "02", 1),
+            (f"{SDK}{FP1}", "01", 1), (f"{SDK}{FP2}", "02", 1),
+            (f"{SWIFT}{SHA1}", "01", 1), (f"{SWIFT}{SHA2}", "02", 1),
+            (f"{SWIFT.replace('develop', 'main')}{SHA1}", "01", 1),  # another target branch
+            (f"{GRADLE.replace('example-android', 'other')}deps-{FP1}", "01", 1),  # another repository
+        ]
+        self.assertEqual(sorted(self.deleted(rows)), sorted([
+            f"{GRADLE}deps-{FP1}", f"{GRADLE}outputs-{FP1}-{SHA1}", f"{SDK}{FP1}", f"{SWIFT}{SHA1}"]))
+        other_ref = entries([(f"{SWIFT}{SHA1}", "01", 1)], ref="refs/heads/feature") + entries([(f"{SWIFT}{SHA2}", "02", 1)])
+        self.assertEqual(prune.sweep_plan(other_ref), [])
+
+    def test_ci_cache_day_keys_keep_one_complete_entry_per_slot(self):
+        prefix = f"ci-gradle-v3-Linux-X64-{'f' * 16}-g8.10-"
+        rows = [
+            (f"{prefix}{FP1}-20261201-build", "01", 1), (f"{prefix}{FP1}-20261202-build", "02", 1),
+            (f"{prefix}{FP2}-20261203-build-partial", "03", 1),  # newer partial stays as a fallback
+            (f"{prefix}{FP1}-20261201-lint", "01", 1),  # another slot
+            (f"{prefix}{FP1}-20261201-partial", "01", 1), (f"{prefix}{FP1}-20261202", "02", 1),  # no slot
+            (f"ci-dotnet-nuget-v1-Linux-X64-{'f' * 16}-{FP1}", "01", 1),
+            (f"ci-dotnet-nuget-v1-Linux-X64-{'f' * 16}-{FP2}", "02", 1),
+        ]
+        self.assertEqual(sorted(self.deleted(rows)), sorted([
+            f"{prefix}{FP1}-20261201-build", f"{prefix}{FP1}-20261201-partial",
+            f"ci-dotnet-nuget-v1-Linux-X64-{'f' * 16}-{FP1}"]))
+
+    def test_tool_flutter_and_unattributed_entries_are_never_deleted(self):
+        rows = [
+            ("loki-alloy-v1.22.0-macOS-ARM64", "01", 1), ("loki-alloy-v1.22.0-macOS-ARM64", "02", 1),
+            ("action-setup-tailscale/1.104.4/Linux-amd64", "01", 1),
+            ("setup-python-Linux-x64-26.04-Ubuntu-python-3.12.16-pip-" + "a" * 64, "01", 1),
+            ("flutter-sdk-v1-Linux-X64-3.24.0", "01", 1), ("flutter-sdk-v1-Linux-X64-3.27.0", "02", 1),
+            ("something-else-1", "01", 1), ("something-else-2", "02", 1),
+            (f"{GRADLE}{FP1}-{SHA1}", "01", 1), (f"{GRADLE}{FP2}-{SHA2}", "02", 1),  # pre-#1219: save-time prune only
+        ]
+        self.assertEqual(self.deleted(rows), [])
+
+    def test_a_group_with_an_entry_without_creation_time_is_left_alone(self):
+        rows = entries([(f"{SDK}{FP1}", "01", 1), (f"{SDK}{FP2}", "02", 1)])
+        rows[0]["created_at"] = None
+        self.assertEqual(prune.sweep_plan(rows), [])
+
+    def test_budgets_cover_every_prunable_family_and_stay_well_under_ten_gb(self):
+        names = {family.name for family in prune.FAMILIES}
+        self.assertEqual(set(prune.BUDGETS), names)
+        self.assertEqual(sum(prune.BUDGETS.values()), prune.POOL_BUDGET)
+        self.assertLessEqual(prune.POOL_BUDGET, 8 * 1000 ** 3)
+        doc = (ROOT / "docs/convention-ci.md").read_text(encoding="utf-8")
+        for name, budget in prune.BUDGETS.items():
+            self.assertIn(f"| `{name}` |", doc, name)
+            self.assertIn(f"{budget / 1000 ** 3:g} GB", doc, name)
+
+    def test_budget_report_warns_per_family_and_for_the_pool(self):
+        lines, warnings = prune.budget_report(entries([
+            ("apple-binary-artifacts-v1-f12408d4030536e0-arm64-" + "1" * 64, "01", 3 * 1000 ** 3),
+            ("unknown", "01", 6 * 1000 ** 3)]))
+        self.assertTrue(any("apple-binary-artifacts" in warning for warning in warnings))
+        self.assertTrue(any("pool" in warning for warning in warnings))
+        self.assertIn("cache budget: unattributed 6000000000 bytes", lines)
+
+    def test_sweep_deletes_only_the_plan_and_a_dry_run_deletes_nothing(self):
+        rows = [(f"{SDK}{FP1}", "01", 1), (f"{SDK}{FP2}", "02", 1), ("loki-alloy-v1-Linux-X64", "01", 1)]
+        for dry_run, expected in ((True, []), (False, [1])):
+            api = FakeApi(rows)
+            api.__class__ = SweepApi
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(prune.sweep(api, CACHE_REPOSITORY, dry_run), 1)
+            self.assertEqual(api.deleted, expected)
+            self.assertIn("would delete" if dry_run else "deleted", out.getvalue())
+
+
+class SweepApi(FakeApi):
+    def __call__(self, method: str, path: str) -> object:
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+        if method == "GET" and "key" not in query and "/actions/caches?" in path:
+            per_page, page = int(query["per_page"][0]), int(query["page"][0])
+            return {"total_count": len(self.entries), "actions_caches": self.entries[(page - 1) * per_page:page * per_page]}
+        return super().__call__(method, path)
+
+
+class SweepWorkflowTests(unittest.TestCase):
+    def test_sweep_runs_on_a_schedule_and_dispatch_with_only_the_helpers_checked_out(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci-cache-budget.yml").read_text(encoding="utf-8"))
+        self.assertIn("schedule", workflow["on"])
+        self.assertEqual(set(workflow["on"]["workflow_dispatch"]["inputs"]), {"dry_run"})
+        self.assertEqual(workflow["permissions"], {"contents": "read", "actions": "write"})
+        steps = workflow["jobs"]["sweep"]["steps"]
+        self.assertEqual(steps[0]["with"]["sparse-checkout"].split(), ["scripts/ci"])
+        self.assertFalse(steps[0]["with"]["persist-credentials"])
+        self.assertEqual(steps[1]["run"], "python3 central-ci/scripts/ci/ci_cache_prune.py sweep")
+        self.assertEqual(steps[1]["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+        self.assertNotIn("secrets.", yaml.safe_dump(workflow))
+        inventory = yaml.safe_load((ROOT / "INVENTORY.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(inventory["workflows"]["ci_cache_budget"], ".github/workflows/ci-cache-budget.yml")
 
 
 class PruneWorkflowTests(unittest.TestCase):
@@ -241,6 +365,7 @@ class PruneWorkflowTests(unittest.TestCase):
             "Save Gradle dependency cache": ("gradle_deps_cache_save", "steps.gradle_cache_identity.outputs.deps_key"),
             "Save Gradle build-output cache": ("gradle_outputs_cache_save", "steps.gradle_cache_identity.outputs.outputs_key"),
             "Save Android SDK packages": ("android_sdk_cache_save", "steps.android_sdk_cache_identity.outputs.cache_key"),
+            "Save native Apple binary artifacts": ("apple_binary_cache_save", "steps.apple_default_cache.outputs.key"),
         }
         env_values = set(collect["env"].values())
         for name, (step_id, key) in saves.items():
@@ -248,8 +373,9 @@ class PruneWorkflowTests(unittest.TestCase):
             self.assertEqual(step["id"], step_id)
             self.assertEqual(step["uses"], "actions/cache/save@v4")
             self.assertIn(f"${{{{ steps.{step_id}.outcome == 'success' && {key} || '' }}}}", env_values)
-        self.assertNotIn("APPLE_BINARY_KEY", collect["env"])
-        self.assertNotIn("apple_default_cache", collect["run"] + str(collect["env"]))
+        self.assertEqual(collect["env"]["APPLE_BINARY_KEY"], "${{ steps.apple_binary_cache_save.outcome == 'success' && "
+                                                       "steps.apple_default_cache.outputs.key || '' }}")
+        self.assertIn('"${APPLE_BINARY_KEY}"', collect["run"])
         names = list(self.steps)
         self.assertGreater(names.index("Collect saved CI cache keys"), max(names.index(name) for name in saves))
 
@@ -269,7 +395,7 @@ class PruneWorkflowTests(unittest.TestCase):
                                  f"{name}:{job}")
             for job_name, job in workflow["jobs"].items():
                 if job_name not in jobs:
-                    self.assertNotIn("actions", job.get("permissions") or {}, f"{name}:{job_name}")
+                    self.assertNotEqual((job.get("permissions") or {}).get("actions"), "write", f"{name}:{job_name}")
         # every path that reaches repository.yml is listed above
         reaching = {"repository.yml"}
         changed = True

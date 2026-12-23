@@ -101,3 +101,15 @@ When a simple SemVer lookup against the fixed private registry coordinate answer
 ## Compatibility with exact-source CI
 
 This specification does not weaken exact-source CI, review, merge, or source-snapshot protections. Those protections may use commit/tree SHAs to prove what source was validated or integrated. They are source-evidence mechanisms, not release-identity mechanisms.
+
+## Preparing an Agent State release
+
+For an automated release requested through Agent State, Agent State reserves the release version and any platform build number. This replaces step 1 above for these requests. CI Broker dispatches the existing release workflow. The caller needs neither a local hook nor a pre-existing tag.
+
+Preparation is its own plain job: Agent State queues it and CI Broker dispatches `prepare-release.yml` (operation `prepare`) for the integration branch with the reserved version, build number and tag. The workflow checks out the branch with a read-only token and refuses a tag that already exists. It then stamps the version with `scripts/ci/set-version.sh`: the project's own `.ci/set-version.sh --version VERSION [--build-number NUMBER]` when it has one, else the standard version field of its kind (`pubspec.yaml`, `package.json`, `pyproject.toml`, `gradle.properties`, `agvtool`, and a root `VERSION` file). A project with nothing to stamp is tagged as it is. The stamping runs before any write token exists, does not commit, push or tag, and may not change `.github` or `.ci`; its output goes only to the private log (Loki).
+
+If anything changed the workflow makes one commit `Prepare release <tag>`. It pushes the branch and the new tag in one non-forced atomic push, so a branch that moved or a tag that appeared meanwhile rejects both and nothing is overwritten. Never move a tag or rewrite its source. When the job passes, Agent State records the tag (the release version it asked for) and the release job checks out that tag; nothing is read back from the run.
+
+The resulting immutable tag selects the exact source for the ordinary validation, build and publication stages. Preserve native tag formats and existing publication gates. Ordinary test and build jobs and legacy tag-driven requests do not prepare releases.
+
+Verify with disposable repositories, including no change, the project's own script, a failing script, a concurrent push and an existing tag. Do not publish during verification.

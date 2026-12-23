@@ -75,8 +75,11 @@ def read_version(source: Path) -> str:
     return lines[0]
 
 
-def check_authority(version: str, ref: str, is_tag: str) -> None:
-    if is_tag == "true":
+def check_authority(version: str, ref: str, is_tag: str, tag_prefix: str = "") -> None:
+    if tag_prefix:
+        if is_tag != "true" or ref != tag_prefix + version:
+            fail(f"a component release is only accepted from the tag {tag_prefix}{version} (its prefix and VERSION), got {ref}")
+    elif is_tag == "true":
         if ref != version:
             fail(f"release tag {ref} must equal VERSION {version}")
     elif ref != "main":
@@ -95,14 +98,37 @@ def bounded(source: Path, relative: str, *, directory: bool) -> Path:
     return resolved
 
 
+def check_artifact(artifacts: list, only: str) -> None:
+    """With ``only``, the product declaration may name nothing but that one image and chart."""
+    if only and [(a["image"], a["chart"]) for a in artifacts] != [(only, only)]:
+        fail(f"this release route publishes only image {only} and chart {only}")
+
+
+def default_declaration(source: Path):
+    """Without .ci/release.json: one image from the root Dockerfile (or Containerfile) and the one chart
+    charts/<name>/Chart.yaml; image and chart are both named <name> (docs/convention-ci.md)."""
+    dockerfile = next((name for name in ("Dockerfile", "Containerfile") if tracked(source, name)), None)
+    listed = subprocess.run(["git", "-C", str(source), "ls-files", "--", "charts/*/Chart.yaml"],
+                            capture_output=True, text=True).stdout.split()
+    charts = [path for path in listed if path.count("/") == 2]
+    if dockerfile is None or len(charts) != 1:
+        return None
+    name = charts[0].split("/")[1]
+    return {"schemaVersion": 1, "artifacts": [{"image": name, "chart": name, "chart_path": f"charts/{name}",
+                                               "dockerfile": dockerfile, "context": "."}]}
+
+
 def load_artifacts(source: Path) -> list:
     declaration = source / DECLARATION
     if declaration.is_symlink() or not declaration.is_file() or not tracked(source, DECLARATION):
-        fail(f"release needs the tracked declaration {DECLARATION} (see docs/ci-conventions/node.md)")
-    try:
-        document = json.loads(declaration.read_text(encoding="utf-8"))
-    except ValueError:
-        fail(f"{DECLARATION} is not valid JSON")
+        document = default_declaration(source)
+        if document is None:
+            fail(f"release needs a root Dockerfile and one charts/<name>/Chart.yaml, or the tracked declaration {DECLARATION}")
+    else:
+        try:
+            document = json.loads(declaration.read_text(encoding="utf-8"))
+        except ValueError:
+            fail(f"{DECLARATION} is not valid JSON")
     items = document.get("artifacts") if isinstance(document, dict) else None
     if document.get("schemaVersion") != 1 or not isinstance(items, list) or not 1 <= len(items) <= MAX_ARTIFACTS:
         fail(f"{DECLARATION} must have schemaVersion 1 and 1 to {MAX_ARTIFACTS} artifacts")
@@ -187,11 +213,23 @@ class Runner:
         self.log.close()
 
 
+def release_version(source: Path, args) -> str:
+    """options.version when the request names it (ci-broker decided the release), else the root VERSION, which must
+    match the tag or main."""
+    if getattr(args, "version", ""):
+        if SEMVER.fullmatch(args.version) is None:
+            fail("options.version must be release SemVer without build metadata (it is also the image tag)")
+        return args.version
+    version = read_version(source)
+    check_authority(version, args.ref, args.is_tag, args.tag_prefix)
+    return version
+
+
 def command_plan(args) -> int:
     source = Path(args.source).resolve()
-    version = read_version(source)
-    check_authority(version, args.ref, args.is_tag)
+    version = release_version(source, args)
     artifacts = load_artifacts(source)
+    check_artifact(artifacts, args.artifact)
     print(json.dumps({"version": version, "artifacts": artifacts}, sort_keys=True))
     return 0
 
@@ -199,9 +237,9 @@ def command_plan(args) -> int:
 def command_build(args) -> int:
     source = Path(args.source).resolve()
     work = Path(args.work_dir).resolve()
-    version = read_version(source)
-    check_authority(version, args.ref, args.is_tag)
+    version = release_version(source, args)
     artifacts = load_artifacts(source)
+    check_artifact(artifacts, args.artifact)
     packages = work / "packages"
     packages.mkdir(parents=True, exist_ok=True, mode=0o700)
     runner = Runner(Path(args.log_path), dict(os.environ))
@@ -306,8 +344,17 @@ def main(argv=None) -> int:
             item.add_argument("--source", default="source")
             item.add_argument("--ref", required=True)
             item.add_argument("--is-tag", required=True, choices=("true", "false"))
+            item.add_argument("--tag-prefix", default="")
+            item.add_argument("--artifact", default="")
+            item.add_argument("--version", default="", help="options.version: the release version (else VERSION)")
     args = parser.parse_args(argv)
-    return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)
+    try:
+        return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)
+    except SystemExit as stop:
+        if isinstance(stop.code, str) and args.log_path:  # the reason also goes to the stage log that Loki receives
+            with open(args.log_path, "a", encoding="utf-8") as log:
+                log.write(f"error: release {args.command} failed: {stop.code}\n")
+        raise
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
         pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
         calls = iter([type("R", (), {"stdout": pem.encode()})(), type("R", (), {"stdout": b"serial=0ABC12\n"})()])
         with patch.object(cleanup.subprocess, "run", side_effect=lambda *a, **k: next(calls)):
-            self.assertEqual(cleanup.local_serials(), ["ABC12"])
+            self.assertEqual(cleanup.local_serials([]), ["ABC12"])
 
     def _root(self, with_key=True):
         root = Path(tempfile.mkdtemp())
@@ -56,9 +56,9 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
                 return listing(identifier="OURS") if "AA" in url else listing(kind="DISTRIBUTION", identifier="DIST")
             return 204, b""
 
-        env = {"CI_APPLE_TESTFLIGHT_KEY_ID": "K" * 10, "CI_APPLE_TESTFLIGHT_ISSUER_ID": "x"}
+        env = {"CI_APPLE_TESTFLIGHT_KEY_ID": "K" * 10, "CI_APPLE_TESTFLIGHT_ISSUER_ID": "x", "RUNNER_ENVIRONMENT": "github-hosted"}
         with patch.dict(os.environ, env):
-            result = cleanup.run(root, serials=lambda: ["AA", "BB"], request=request, make_jwt=lambda *a: "jwt")
+            result = cleanup.run(root, serials=lambda search: ["AA", "BB"], request=request, make_jwt=lambda *a: "jwt")
         self.assertEqual(result, (1, 0))
         self.assertEqual([c for c in calls if c[0] == "DELETE"], [("DELETE", cleanup.API_URL + "/OURS")])
         self.assertEqual(list(root.glob("central-apple-devcert-*")), [], "the private key copy is removed")
@@ -66,23 +66,23 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
     def test_a_failed_revoke_is_counted_not_raised(self) -> None:
         root = self._root()
         request = lambda m, u, j: listing() if m == "GET" else (500, b"")
-        env = {"CI_APPLE_TESTFLIGHT_KEY_ID": "K" * 10, "CI_APPLE_TESTFLIGHT_ISSUER_ID": "x"}
+        env = {"CI_APPLE_TESTFLIGHT_KEY_ID": "K" * 10, "CI_APPLE_TESTFLIGHT_ISSUER_ID": "x", "RUNNER_ENVIRONMENT": "github-hosted"}
         with patch.dict(os.environ, env):
-            self.assertEqual(cleanup.run(root, serials=lambda: ["AA"], request=request, make_jwt=lambda *a: "j"), (0, 1))
+            self.assertEqual(cleanup.run(root, serials=lambda search: ["AA"], request=request, make_jwt=lambda *a: "j"), (0, 1))
 
     def test_nothing_happens_without_key_credentials_or_local_certificates(self) -> None:
         def boom(*a, **k):
             raise AssertionError("must not be called")
-        env = {"CI_APPLE_TESTFLIGHT_KEY_ID": "K" * 10, "CI_APPLE_TESTFLIGHT_ISSUER_ID": "x"}
+        env = {"CI_APPLE_TESTFLIGHT_KEY_ID": "K" * 10, "CI_APPLE_TESTFLIGHT_ISSUER_ID": "x", "RUNNER_ENVIRONMENT": "github-hosted"}
         with patch.dict(os.environ, env):
             self.assertEqual(cleanup.run(self._root(False), serials=boom, request=boom, make_jwt=boom), (0, 0))
-            self.assertEqual(cleanup.run(self._root(), serials=lambda: [], request=boom, make_jwt=boom), (0, 0))
+            self.assertEqual(cleanup.run(self._root(), serials=lambda search: [], request=boom, make_jwt=boom), (0, 0))
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(cleanup.run(self._root(), serials=boom, request=boom, make_jwt=boom), (0, 0))
 
-    def test_only_github_hosted_macos_is_admitted_and_failures_never_fail_the_release(self) -> None:
+    def test_only_macos_is_admitted_and_failures_never_fail_the_release(self) -> None:
         out = io.StringIO()
-        with patch.dict(os.environ, {"RUNNER_OS": "macOS", "RUNNER_ENVIRONMENT": "self-hosted"}), redirect_stdout(out):
+        with patch.dict(os.environ, {"RUNNER_OS": "Linux", "RUNNER_ENVIRONMENT": "self-hosted"}), redirect_stdout(out):
             self.assertEqual(cleanup.main(), 0)
         self.assertIn("SKIPPED", out.getvalue())
         out = io.StringIO()
@@ -91,6 +91,17 @@ class DevelopmentCertificateCleanupTests(unittest.TestCase):
                 redirect_stdout(out):
             self.assertEqual(cleanup.main(), 0)
         self.assertEqual(out.getvalue().strip(), "APPLE_DEV_CERT_CLEANUP=WARNING")
+
+    def test_a_self_hosted_mac_reads_only_the_runs_temporary_keychain(self) -> None:
+        root = self._root()
+        with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "self-hosted"}):
+            self.assertIsNone(cleanup.keychains(root), "without the temporary keychain nothing is read")
+            keychain = root / "central-apple-signing-v1" / "signing.keychain-db"
+            keychain.parent.mkdir()
+            keychain.write_text("")
+            self.assertEqual(cleanup.keychains(root), [str(keychain)])
+        with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}):
+            self.assertEqual(cleanup.keychains(root), [])
 
     def test_workflow_step_runs_always_after_the_lane_and_before_the_key_is_deleted(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/apple.yml").read_text())

@@ -2,32 +2,68 @@ version: 1
 repository: StreamScapeTV/ci-workflows
 workflows:
   ci_gradle: .github/workflows/ci-gradle.yml
-  ci_gradle_stage: .github/workflows/ci-gradle-stage.yml
-  ci_gradle_release_stage: .github/workflows/ci-gradle-release-stage.yml
   ci_xcode: .github/workflows/ci-xcode.yml
-  ci_xcode_stage: .github/workflows/ci-xcode-stage.yml
-  ci_xcode_release_stage: .github/workflows/ci-xcode-release-stage.yml
   central_ci_dispatch: .github/workflows/central-ci-dispatch.yml
   repository_plan: .github/workflows/repository-plan.yml
   repository: .github/workflows/repository.yml
   android: .github/workflows/android.yml
   apple: .github/workflows/apple.yml
-  apple_binary: .github/workflows/apple-binary.yml
   apple_swiftpm: .github/workflows/apple-swiftpm.yml
   maven: .github/workflows/maven.yml
   library_package_release: .github/workflows/library-package-release.yml
   gradle_develop_warmup: .github/workflows/gradle-develop-warmup.yml
+  ci_cache_budget: .github/workflows/ci-cache-budget.yml
   ci_node: .github/workflows/ci-node.yml
-  ci_node_stage: .github/workflows/ci-node-stage.yml
+  ci_ecosystem: .github/workflows/ci-ecosystem.yml
+  ci_stages: .github/workflows/ci-stages.yml
   ci_python: .github/workflows/ci-python.yml
-  ci_python_stage: .github/workflows/ci-python-stage.yml
   ci_dotnet: .github/workflows/ci-dotnet.yml
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
-  apple_credential_preflight: .github/workflows/apple-credential-preflight.yml
   github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
+  vault_sync: .github/workflows/vault-sync.yml
   self_check: .github/workflows/self-check.yml
+  prepare_release: .github/workflows/prepare-release.yml
+  ci_kind_release: .github/workflows/ci-kind-release.yml
+  ci_kind_stage: .github/workflows/ci-kind-stage.yml
+  dotnet_build: .github/workflows/dotnet-build.yml
+  dotnet_lint: .github/workflows/dotnet-lint.yml
+  dotnet_release: .github/workflows/dotnet-release.yml
+  dotnet_test: .github/workflows/dotnet-test.yml
+  flutter_build: .github/workflows/flutter-build.yml
+  flutter_lint: .github/workflows/flutter-lint.yml
+  flutter_release: .github/workflows/flutter-release.yml
+  flutter_test: .github/workflows/flutter-test.yml
+  flutter_ui_test: .github/workflows/flutter-ui-test.yml
+  gradle_build: .github/workflows/gradle-build.yml
+  gradle_develop_warmup: .github/workflows/gradle-develop-warmup.yml
+  gradle_lint: .github/workflows/gradle-lint.yml
+  gradle_release: .github/workflows/gradle-release.yml
+  gradle_test: .github/workflows/gradle-test.yml
+  gradle_ui_test: .github/workflows/gradle-ui-test.yml
+  node_build: .github/workflows/node-build.yml
+  node_lint: .github/workflows/node-lint.yml
+  node_release: .github/workflows/node-release.yml
+  node_test: .github/workflows/node-test.yml
+  python_build: .github/workflows/python-build.yml
+  python_lint: .github/workflows/python-lint.yml
+  python_release: .github/workflows/python-release.yml
+  python_test: .github/workflows/python-test.yml
+  swiftpm_build: .github/workflows/swiftpm-build.yml
+  swiftpm_lint: .github/workflows/swiftpm-lint.yml
+  swiftpm_test: .github/workflows/swiftpm-test.yml
+  xcode_build: .github/workflows/xcode-build.yml
+  xcode_lint: .github/workflows/xcode-lint.yml
+  xcode_release: .github/workflows/xcode-release.yml
+  xcode_test: .github/workflows/xcode-test.yml
+  xcode_ui_test: .github/workflows/xcode-ui-test.yml
+  flutter_quality: .github/workflows/flutter-quality.yml
+  gradle_quality: .github/workflows/gradle-quality.yml
+  node_quality: .github/workflows/node-quality.yml
+  python_quality: .github/workflows/python-quality.yml
+  swiftpm_quality: .github/workflows/swiftpm-quality.yml
+  xcode_quality: .github/workflows/xcode-quality.yml
 actions:
   ci_setup: actions/ci-setup/action.yml
   ci_cache: actions/ci-cache/action.yml
@@ -36,16 +72,17 @@ actions:
   ci_failure_summary_action: actions/ci-failure-summary/action.yml
   private_git: actions/private-git/action.yml
   setup_tailscale: actions/setup-tailscale/action.yml
+  quality_tools: actions/quality-tools/action.yml
   s3_upload: actions/s3-upload/action.yml
   loki_log_stream: actions/loki-log-stream/action.yml
   dockerhub_read: actions/dockerhub-read/action.yml
+  ci_run_script: actions/ci-run-script/action.yml
+  setup_flutter: actions/setup-flutter/action.yml
 scripts:
   hosted_macos_dns: actions/private-git/macos_dns.py
   ci_validate_inputs: scripts/ci/ci_validate_inputs.py
   ci_stage: scripts/ci/ci_stage.py
   ci_run_stage: scripts/ci/ci_run_stage.py
-  ci_run_gradle_job: scripts/ci/ci_run_gradle_job.py
-  ci_run_xcode_job: scripts/ci/ci_run_xcode_job.py
   ci_run_job: scripts/ci/ci_run_job.py
   ci_run_container_job: scripts/ci/ci_run_container_job.py
   ci_run_dotnet_rehearsal: scripts/ci/ci_run_dotnet_rehearsal.py
@@ -53,11 +90,12 @@ scripts:
   ci_cache: scripts/ci/ci_cache.py
   ci_cache_prune: scripts/ci/ci_cache_prune.py
   ci_execution_class: scripts/ci/ci_execution_class.py
-  macos_keychain_guard: scripts/ci/macos_keychain_guard.py
+  apple_signing_keychain: scripts/ci/apple_signing_keychain.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
+  set_version: scripts/ci/set-version.sh
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
@@ -79,8 +117,50 @@ scripts:
   repository_log_capture: scripts/ci/repository_log_capture.py
   repository_log_checkpoint: scripts/ci/repository_log_checkpoint.py
   repository_log_timeline: scripts/ci/repository_log_timeline.py
-  repository_progress_relay: scripts/ci/repository_progress_relay.py
   repository_runtime_probe: scripts/ci/repository_runtime_probe.py
   swiftpm_binary: scripts/ci/swiftpm_binary.py
+  dotnet_build_sh: scripts/ci/dotnet/build.sh
+  dotnet_lint_sh: scripts/ci/dotnet/lint.sh
+  dotnet_test_sh: scripts/ci/dotnet/test.sh
+  flutter_build_sh: scripts/ci/flutter/build.sh
+  flutter_lint_sh: scripts/ci/flutter/lint.sh
+  flutter_package_deb_sh: scripts/ci/flutter/package-deb.sh
+  flutter_release_sh: scripts/ci/flutter/release.sh
+  flutter_test_sh: scripts/ci/flutter/test.sh
+  flutter_ui_test_sh: scripts/ci/flutter/ui-test.sh
+  gradle_build_sh: scripts/ci/gradle/build.sh
+  gradle_lint_sh: scripts/ci/gradle/lint.sh
+  gradle_release_sh: scripts/ci/gradle/release.sh
+  gradle_test_sh: scripts/ci/gradle/test.sh
+  gradle_ui_test_sh: scripts/ci/gradle/ui-test.sh
+  node_build_sh: scripts/ci/node/build.sh
+  node_lint_sh: scripts/ci/node/lint.sh
+  node_test_sh: scripts/ci/node/test.sh
+  publish_check_unpublished_sh: scripts/ci/publish/check-unpublished.sh
+  publish_play_sh: scripts/ci/publish/play.sh
+  publish_registry_sh: scripts/ci/publish/registry.sh
+  publish_cloudflare_sh: scripts/ci/publish/cloudflare.sh
+  publish_testflight_sh: scripts/ci/publish/testflight.sh
+  python_build_sh: scripts/ci/python/build.sh
+  python_lint_sh: scripts/ci/python/lint.sh
+  python_test_sh: scripts/ci/python/test.sh
+  swiftpm_build_sh: scripts/ci/swiftpm/build.sh
+  swiftpm_lint_sh: scripts/ci/swiftpm/lint.sh
+  swiftpm_test_sh: scripts/ci/swiftpm/test.sh
+  xcode_build_sh: scripts/ci/xcode/build.sh
+  xcode_lint_sh: scripts/ci/xcode/lint.sh
+  xcode_release_sh: scripts/ci/xcode/release.sh
+  xcode_test_sh: scripts/ci/xcode/test.sh
+  xcode_ui_test_sh: scripts/ci/xcode/ui-test.sh
+  flutter_quality_sh: scripts/ci/flutter/quality.sh
+  gradle_quality_sh: scripts/ci/gradle/quality.sh
+  node_quality_sh: scripts/ci/node/quality.sh
+  python_quality_sh: scripts/ci/python/quality.sh
+  swiftpm_quality_sh: scripts/ci/swiftpm/quality.sh
+  xcode_quality_sh: scripts/ci/xcode/quality.sh
+  quality_common_sh: scripts/ci/quality-common.sh
+  quality_sarif: scripts/ci/quality_sarif.py
+  quality_runs: scripts/ci/quality_runs.py
+  vault_sync: scripts/ci/vault_sync.py
 contracts:
   repository_ci_v1: contracts/repository-ci-v1.json

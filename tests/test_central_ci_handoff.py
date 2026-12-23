@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 RESTORED = (
     "central-ci-dispatch.yml", "repository-plan.yml", "repository.yml", "android.yml", "apple.yml",
-    "apple-binary.yml", "apple-swiftpm.yml", "maven.yml", "library-package-release.yml",
+    "apple-swiftpm.yml", "maven.yml", "library-package-release.yml",
 )
 SCRIPT = ROOT / "scripts/ci/central_ci_request.py"
 QUALITY_UPLOAD_SECRETS = {"AGENT_STATE_SUPABASE_URL": "AGENT_STATE_SUPABASE_URL",
@@ -65,6 +65,20 @@ class RequestMappingTests(unittest.TestCase):
             redaction = next(line for line in text.splitlines() if "CI_SECRET_" + key + ":" in line)
             self.assertIn(selector, redaction)
 
+
+    def test_directus_google_services_config_is_scoped_materialised_and_redacted(self):
+        document = workflow("android.yml")
+        name = "DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64"
+        self.assertIn(name, document["on"]["workflow_call"]["secrets"])
+        scoped = "inputs.repository == 'StreamScapeTV/directus-front' && secrets." + name + " || ''"
+        steps = {step.get("id"): step for job in document["jobs"].values() for step in job.get("steps", [])}
+        prepare = steps["play_prepare"]
+        self.assertIn(scoped, prepare["env"]["ANDROID_GOOGLE_SERVICES_JSON_BASE64"])
+        self.assertIn('google_services_path="${release_root}/google-services.json"', prepare["run"])
+        self.assertIn("CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH", steps["commands"]["env"])
+        text = (WORKFLOWS / "android.yml").read_text()
+        redaction = next(line for line in text.splitlines() if "CI_SECRET_" + name + ":" in line)
+        self.assertIn(scoped, redaction)
 
     def test_validation_operations_map_to_the_repository_route_with_the_ecosystem_host(self):
         for operation in ("lint", "build", "test", "ui-test", "quality"):
@@ -145,6 +159,40 @@ class RequestMappingTests(unittest.TestCase):
                              operation="release", options_raw='{"release_kind":"publish"}')
             self.assertEqual((result["workflow_key"], result["test_profile"]), (workflow_key, profile), repository)
             self.assertEqual(result["inputs_json"], "{}")
+
+    def test_only_a_push_relay_version_tag_of_directus_front_takes_the_component_route(self):
+        def route(repository, ref):
+            result = request.resolve(ecosystem="xcode", repository=repository, ref=ref, is_tag="true",
+                                     operation="release", options_raw="{}")
+            return result["workflow_key"], result["test_profile"]
+
+        self.assertEqual(route("StreamScapeTV/directus-front", "push-relay-0.1.0"), ("release.oci-component", "push-relay"))
+        for ref in ("1.4.0_57", "push-relay", "push-relay-0.1", "push-relay-0.1.0_2", "push-relay-0.1.0/x", "other-0.1.0"):
+            self.assertEqual(route("StreamScapeTV/directus-front", ref), ("release.mobile", "internal"), ref)
+        self.assertEqual(route("StreamScapeTV/iptv-apple", "push-relay-0.1.0"), ("release.apple", "testflight"))
+        self.assertEqual(route("Elsewhere/directus-front", "push-relay-0.1.0")[0], "release.repository")
+        with self.assertRaises(SystemExit):
+            request.resolve(ecosystem="xcode", repository="StreamScapeTV/directus-front", ref="push-relay-0.1.0",
+                            is_tag="false", operation="release", options_raw="{}")
+
+    def test_the_component_route_pins_directory_tag_and_artifact(self):
+        jobs = workflow("central-ci-dispatch.yml")["jobs"]
+        job = jobs["push_relay_release"]
+        self.assertEqual(job["uses"], "./.github/workflows/ci-oci-release-stage.yml")
+        self.assertEqual(
+            {key: job["with"][key] for key in ("source_subdir", "tag_prefix", "artifact")},
+            {"source_subdir": "services/push-relay",
+             "tag_prefix": "push-relay-", "artifact": "push-relay"})
+        gate = jobs["push_relay_host"]["if"]
+        self.assertIn("workflow_key == 'release.oci-component'", gate)
+        self.assertIn("test_profile == 'push-relay'", gate)
+        self.assertIn("push_relay_host", job["needs"])
+        steps = workflow("ci-oci-release-stage.yml")["jobs"]["stage"]["steps"]
+        names = [step["name"] for step in steps]
+        guard = names.index("Require the tagged commit to be on main")
+        self.assertLess(guard, names.index("Build images and charts (no registry credential)"))
+        self.assertLess(guard, names.index("Publish immutable images and charts"))
+        self.assertNotIn("FORGEJO", str(steps[guard]))
 
     def test_requests_outside_the_bound_fail_closed(self):
         for overrides in (

@@ -1,0 +1,36 @@
+name: Private Docker/OCI registry
+description: >-
+  Read access to container images at git.faruqi.dev: writes <auth_home>/.docker/config.json (docker, buildah and podman
+  read it) and exports DOCKER_CONFIG and REGISTRY_AUTH_FILE. No docker daemon is needed. Pass REGISTRY_USERNAME and
+  REGISTRY_READ_TOKEN in the env of the step. Publishing images stays in actions/ci-release (write token).
+
+inputs:
+  auth_home:
+    description: The ephemeral home from actions/ci-setup (outputs.auth_home)
+    required: true
+  registry:
+    required: false
+    default: git.faruqi.dev
+
+runs:
+  using: composite
+  steps:
+    - name: Write OCI registry credentials
+      shell: bash
+      env:
+        AUTH_HOME: ${{ inputs.auth_home }}
+        REGISTRY_HOST: ${{ inputs.registry }}
+      run: |
+        set -Eeuo pipefail
+        # One registry account (owner, 22 Dec 2026): its one token reads too, so the write token stands in for a missing read token.
+        REGISTRY_READ_TOKEN="${REGISTRY_READ_TOKEN:-${REGISTRY_WRITE_TOKEN:-}}"
+        test -n "${REGISTRY_USERNAME:-}" && test -n "${REGISTRY_READ_TOKEN:-}" || { echo "private OCI read credential is missing" >&2; exit 1; }
+        test -d "${AUTH_HOME}" || { echo "auth_home does not exist" >&2; exit 1; }
+        umask 077
+        mkdir -p "${AUTH_HOME}/.docker"
+        auth="$(printf '%s:%s' "${REGISTRY_USERNAME}" "${REGISTRY_READ_TOKEN}" | base64 | tr -d '\n')"
+        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "${REGISTRY_HOST}" "${auth}" > "${AUTH_HOME}/.docker/config.json"
+        {
+          echo "DOCKER_CONFIG=${AUTH_HOME}/.docker"
+          echo "REGISTRY_AUTH_FILE=${AUTH_HOME}/.docker/config.json"
+        } >> "${GITHUB_ENV}"

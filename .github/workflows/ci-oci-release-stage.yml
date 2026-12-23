@@ -1,7 +1,8 @@
 # The release stage of an ecosystem workflow: build the images and Helm charts declared in the
 # tracked .ci/release.json and publish them (immutable, VERSION from the root VERSION file) to the
 # private Forgejo registry. The registry write credential exists only in the publish step; lint,
-# test and build stages never receive it. Called by ci-node.yml (and later by other ecosystems).
+# test and build stages never receive it. Called by ci-ecosystem.yml and central-ci-dispatch.yml. ci-broker reads the stage
+# from the static "stage release ..." steps when the caller's job name is no operation name.
 name: Central CI release stage
 
 "on":
@@ -10,6 +11,10 @@ name: Central CI release stage
       request_id:
         type: string
         required: true
+      expected_source_sha:
+        type: string
+        required: false
+        default: ""
       repository:
         type: string
         required: true
@@ -22,10 +27,30 @@ name: Central CI release stage
       stage:
         type: string
         required: true
+      version:
+        description: options.version of the request (the <kind>-release.yml workflows); empty uses the root VERSION
+        type: string
+        required: false
+        default: ""
       runner_label:
         description: runs-on label from the entry workflow's plan job (Agent State get_ci_runner_label, ci-workflows #1226)
         type: string
         required: true
+      source_subdir:
+        description: Directory of the source that holds VERSION and .ci/release.json; empty is the repository root
+        type: string
+        required: false
+        default: ""
+      tag_prefix:
+        description: Component release. Accepted only from the tag <tag_prefix><VERSION>, and only for a commit that is on main
+        type: string
+        required: false
+        default: ""
+      artifact:
+        description: When set, the only image and chart name this call may publish
+        type: string
+        required: false
+        default: ""
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -63,24 +88,9 @@ jobs:
     env:
       HAS_DOCKERHUB_READ: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_READ_TOKEN != '' }}
     steps:
-      # As repository.yml: an ubuntu-latest-xl label must land on the self-hosted Linux high-capacity runner.
-      - name: Assert reviewed Linux high-capacity runner
-        if: ${{ inputs.runner_label == 'ubuntu-latest-xl' }}
+      - name: stage release requested
         shell: bash
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          RUNNER_OS: ${{ runner.os }}
-        run: |
-          set -Eeuo pipefail
-          test "${RUNNER_ENVIRONMENT}" = self-hosted || {
-            echo "linux-high-capacity must execute on a self-hosted runner" >&2
-            exit 1
-          }
-          test "${RUNNER_OS}" = Linux || {
-            echo "linux-high-capacity must execute on Linux" >&2
-            exit 1
-          }
-          echo "linux-high-capacity matched the reviewed ubuntu-latest-xl selector"
+        run: echo "release is part of this request"
 
       - name: Check out Central CI contract and helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -106,6 +116,45 @@ jobs:
           is_tag: ${{ inputs.is_tag }}
           app_id: ${{ secrets.SOURCE_APP_ID }}
           private_key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+
+      - name: Verify the prepared release tag source
+        if: ${{ inputs.expected_source_sha != '' }}
+        shell: bash
+        env:
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          OBSERVED_SOURCE_SHA: ${{ steps.setup.outputs.source_sha }}
+        run: test "${OBSERVED_SOURCE_SHA}" = "${EXPECTED_SOURCE_SHA}"
+
+      - name: Require the tagged commit to be on main
+        if: ${{ inputs.tag_prefix != '' }}
+        shell: bash
+        env:
+          SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          SOURCE_REPOSITORY: ${{ inputs.repository }}
+          SOURCE_SHA: ${{ steps.setup.outputs.source_sha }}
+        run: |
+          set -Eeuo pipefail
+          status="$(printf 'header = "Authorization: Bearer %s"\n' "${SOURCE_TOKEN}" \
+            | curl --fail --silent --show-error --config - -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/${SOURCE_REPOSITORY}/compare/${SOURCE_SHA}...main?per_page=1" \
+            | jq -r '.status')"
+          case "${status}" in
+            ahead|identical) echo "tagged commit ${SOURCE_SHA} is on main" ;;
+            *) echo "tagged commit ${SOURCE_SHA} is not on main (compare: ${status}); nothing is built or published" >&2; exit 1 ;;
+          esac
+
+      # options.version (a <kind>-release.yml request): never publish a version twice. A version whose GitHub release, or
+      # whose tag other than the tag this release is built from, exists fails here, before anything is built. The
+      # registry also refuses an image or chart version that already exists (ci_release.py publish).
+      - name: Refuse an already published version
+        if: ${{ inputs.version != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ inputs.version }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
 
       - name: Authenticate default Docker Hub image reads
         if: ${{ env.HAS_DOCKERHUB_READ == 'true' }}
@@ -150,6 +199,10 @@ jobs:
           CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
         with:
           phase: build
+          source_subdir: ${{ inputs.source_subdir }}
+          tag_prefix: ${{ inputs.tag_prefix }}
+          artifact: ${{ inputs.artifact }}
+          version: ${{ inputs.version }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work
@@ -200,3 +253,12 @@ jobs:
         run: |
           rm -rf -- "${RUNNER_TEMP}/central-registry-auth" "${RUNNER_TEMP}/ci-work" \
             "${GITHUB_WORKSPACE}/source"
+
+      - name: stage release passed
+        if: ${{ success() }}
+        shell: bash
+        run: echo "release passed"
+      - name: stage release failed
+        if: ${{ failure() }}
+        shell: bash
+        run: echo "release failed"

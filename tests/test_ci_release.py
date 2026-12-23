@@ -154,6 +154,25 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(release.chart_ref({"chart": "app-one"}), "oci://git.faruqi.dev/mimranfaruqi/helm-charts/app-one")
 
 
+class ComponentReleaseTests(unittest.TestCase):
+    def test_only_the_prefixed_tag_of_the_version_is_authority(self):
+        release.check_authority("0.1.0", "push-relay-0.1.0", "true", "push-relay-")
+        for ref, is_tag in (("0.1.0", "true"), ("push-relay-0.2.0", "true"), ("push-relay-0.1.0", "false"), ("main", "false")):
+            with self.subTest(ref=ref, is_tag=is_tag), self.assertRaises(SystemExit):
+                release.check_authority("0.1.0", ref, is_tag, "push-relay-")
+
+    def test_the_declaration_cannot_name_another_image_or_chart(self):
+        def artifact(image, chart):
+            return {"image": image, "chart": chart}
+
+        release.check_artifact([artifact("push-relay", "push-relay")], "push-relay")
+        release.check_artifact([artifact("anything", "else")], "")
+        for artifacts in ([artifact("ci-broker", "push-relay")], [artifact("push-relay", "ci-broker")],
+                          [artifact("push-relay", "push-relay"), artifact("ci-broker", "ci-broker")]):
+            with self.subTest(artifacts=artifacts), self.assertRaises(SystemExit):
+                release.check_artifact(artifacts, "push-relay")
+
+
 class PipelineTests(unittest.TestCase):
     def run_release(self, command, source, work, bin_dir, state, extra_env=None, ref="1.2.3", is_tag="true"):
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_STATE": str(state),

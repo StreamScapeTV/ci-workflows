@@ -28,6 +28,16 @@ PERIPHERY = json.dumps([{"location": "/src/A.swift:5:3", "name": "unusedThing", 
 
 
 class Normalize(unittest.TestCase):
+    def test_the_pmd_version_is_its_own_line_not_the_banner(self):
+        banner = "  ___  __  __  ___\n |_ _||  \\/  ||   \\\nPMD 7.9.0 (abc123, 2024-12-27T09:12:01Z)\nJava version: 21.0.5, vendor: Eclipse\n"
+        with mock.patch.object(q, "_run", return_value=(True, banner, "")):
+            self.assertEqual(q._version(["pmd", "--version"], Path("."), marker="PMD"), "PMD 7.9.0 (abc123, 2024-12-27T09:12:01Z)")
+            self.assertEqual(q._version(["tool", "--version"], Path(".")), "Java version: 21.0.5, vendor: Eclipse")
+        with mock.patch.object(q, "_run", return_value=(True, "no such line\n", "")):
+            self.assertEqual(q._version(["pmd", "--version"], Path("."), marker="PMD"), "unknown")
+        with mock.patch.object(q, "_run", return_value=(False, "", "boom")):
+            self.assertEqual(q._version(["pmd", "--version"], Path(".")), "unknown")
+
     def test_clone_group_with_several_locations(self):
         out = q.parse_cpd_xml(CPD, "7.9.0", Path("/src"))
         self.assertEqual(out["tool"]["status"], "complete")

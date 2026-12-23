@@ -6,11 +6,14 @@ Why: `xcodebuild archive -allowProvisioningUpdates` with automatic signing makes
 dies with the runner. Apple caps the certificates of an account, so after enough releases every archive fails with
 "Your account has reached the maximum number of certificates".
 
+A self-hosted Mac has the same problem: the release job makes its temporary signing keychain the only one, so Xcode
+puts the new private key there, and it is deleted with that keychain.
+
 What this revokes, and nothing else: a certificate that (1) is in this runner's own keychains (the private key that
 Xcode generated is here), (2) is named "Created via API" and (3) is a DEVELOPMENT / IOS_DEVELOPMENT certificate
 on the App Store Connect side. A certificate of the owner, or one that another run created on another runner, is not
-in this runner's keychains and is never looked at. Only github-hosted runners are admitted (a self-hosted runner
-keeps its keychain between runs). A failure never fails the release: it prints one fixed warning line.
+in this runner's keychains and is never looked at. On a self-hosted Mac only this run's temporary signing keychain is
+read, never the owner's own keychains; without it nothing is revoked. A failure never fails the release: it prints one fixed warning line.
 
 No key, serial, certificate id or provider text is ever printed: only the fixed counts below.
 """
@@ -29,6 +32,7 @@ import urllib.parse
 import urllib.request
 
 import apple_credential_preflight as preflight
+import apple_signing_keychain as keychain_step
 import repository_apple_physical_device as signing
 
 API_URL = preflight.API_URL
@@ -42,18 +46,28 @@ class NotAdmitted(RuntimeError):
 
 
 def admission() -> Path:
-    if os.environ.get("RUNNER_OS") != "macOS" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
-        raise NotAdmitted("not a github-hosted macOS runner")
+    if os.environ.get("RUNNER_OS") != "macOS" or os.environ.get("RUNNER_ENVIRONMENT") not in ("github-hosted", "self-hosted"):
+        raise NotAdmitted("not a macOS runner")
     root = Path(os.environ.get("RUNNER_TEMP", ""))
     if not root.is_absolute() or not root.is_dir() or root.is_symlink():
         raise NotAdmitted("runner temp invalid")
     return root
 
 
-def local_serials() -> list[str]:
-    """Serial numbers of the 'Created via API' certificates in this runner's keychains."""
+def keychains(root: Path) -> list[str] | None:
+    """The keychains to read: [] for the runner's own search list, None when nothing may be read."""
+    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+        return []
+    keychain = keychain_step.static_directory(root) / keychain_step.KEYCHAIN_NAME
+    if not keychain.is_file() or keychain.is_symlink():
+        return None
+    return [str(keychain)]
+
+
+def local_serials(search: list[str]) -> list[str]:
+    """Serial numbers of the 'Created via API' certificates in these keychains."""
     pem = subprocess.run(
-        ["security", "find-certificate", "-a", "-c", THROWAWAY_NAME, "-p"],
+        ["security", "find-certificate", "-a", "-c", THROWAWAY_NAME, "-p", *search],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45, check=False,
     ).stdout.decode("ascii", "ignore")
     serials: list[str] = []
@@ -117,7 +131,10 @@ def run(root: Path, *, serials=local_serials, request=_request, make_jwt=preflig
     issuer = os.environ.get("CI_APPLE_TESTFLIGHT_ISSUER_ID", "")
     if not key_path.is_file() or key_path.is_symlink() or not key_id or not issuer:
         return 0, 0
-    found = serials()
+    search = keychains(root)
+    if search is None:
+        return 0, 0
+    found = serials(search)
     if not found:
         return 0, 0
     work = Path(tempfile.mkdtemp(prefix="central-apple-devcert-", dir=root))

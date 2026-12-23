@@ -1,0 +1,35 @@
+name: Private Helm OCI chart registry
+description: >-
+  Read access to Helm charts stored as OCI artifacts at git.faruqi.dev (oci://git.faruqi.dev/mimranfaruqi/helm-charts):
+  writes <auth_home>/.config/helm/registry/config.json and exports HELM_REGISTRY_CONFIG, so `helm dependency build` and
+  `helm pull oci://...` work without `helm registry login`. Pass REGISTRY_USERNAME and REGISTRY_READ_TOKEN (or REGISTRY_WRITE_TOKEN) in the env of
+  the step. Publishing charts stays in actions/ci-release (write token).
+
+inputs:
+  auth_home:
+    description: The ephemeral home from actions/ci-setup (outputs.auth_home)
+    required: true
+  registry:
+    required: false
+    default: git.faruqi.dev
+
+runs:
+  using: composite
+  steps:
+    - name: Write Helm registry credentials
+      shell: bash
+      env:
+        AUTH_HOME: ${{ inputs.auth_home }}
+        REGISTRY_HOST: ${{ inputs.registry }}
+      run: |
+        set -Eeuo pipefail
+        # One registry account (owner, 22 Dec 2026): its one token reads too, so the write token stands in for a missing read token.
+        REGISTRY_READ_TOKEN="${REGISTRY_READ_TOKEN:-${REGISTRY_WRITE_TOKEN:-}}"
+        test -n "${REGISTRY_USERNAME:-}" && test -n "${REGISTRY_READ_TOKEN:-}" || { echo "private Helm read credential is missing" >&2; exit 1; }
+        test -d "${AUTH_HOME}" || { echo "auth_home does not exist" >&2; exit 1; }
+        umask 077
+        dir="${AUTH_HOME}/.config/helm/registry"
+        mkdir -p "${dir}"
+        auth="$(printf '%s:%s' "${REGISTRY_USERNAME}" "${REGISTRY_READ_TOKEN}" | base64 | tr -d '\n')"
+        printf '{"auths":{"%s":{"auth":"%s"}}}\n' "${REGISTRY_HOST}" "${auth}" > "${dir}/config.json"
+        echo "HELM_REGISTRY_CONFIG=${dir}/config.json" >> "${GITHUB_ENV}"

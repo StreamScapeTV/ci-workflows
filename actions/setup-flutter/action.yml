@@ -1,0 +1,20 @@
+name: Set up Flutter
+description: >-
+  Installs the Flutter SDK named by ./source/.flutter-version (a version tag or channel), else the stable channel,
+  under $RUNNER_TEMP and puts it on PATH.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the Flutter SDK
+      shell: bash
+      run: |
+        set -Eeuo pipefail
+        version=stable
+        if test -f source/.flutter-version && ! test -L source/.flutter-version; then
+          version="$(head -c 64 source/.flutter-version | tr -d ' \t\r\n')"
+        fi
+        [[ "${version}" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || { echo "invalid .flutter-version" >&2; exit 2; }
+        git clone --quiet --depth 1 --branch "${version}" https://github.com/flutter/flutter.git "${RUNNER_TEMP}/flutter"
+        echo "${RUNNER_TEMP}/flutter/bin" >> "${GITHUB_PATH}"
+        "${RUNNER_TEMP}/flutter/bin/flutter" --version

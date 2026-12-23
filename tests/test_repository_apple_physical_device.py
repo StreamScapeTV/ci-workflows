@@ -337,42 +337,27 @@ class RepositoryApplePhysicalDeviceTests(unittest.TestCase):
             "CI_APPLE_DEVELOPMENT_P12_PASSWORD": "fake-p12-password",
         }
 
-    def prepare_cleanup_state(self, root: Path) -> tuple[Path, Path, Path]:
-        state, keychain, bundle = device._signing_paths(root)
-        original = '/synthetic/login.keychain-db'
-        device._write_signing_state(state, {
-            'schema': device.SIGNING_STATE_SCHEMA, 'teamId': 'ABCDE12345',
-            'originalDefaultKeychain': original, 'originalSearchKeychains': [original],
-            'managedKeychain': str(keychain),
-        })
+    def prepare_cleanup_state(self, root: Path) -> tuple[Path, Path]:
+        keychain, bundle = device._signing_paths(root)
+        keychain.parent.mkdir(mode=0o700)
         keychain.write_bytes(b'synthetic-keychain')
         bundle.write_bytes(b'synthetic-p12')
-        return state, keychain, bundle
+        return keychain, bundle
 
-    def test_signing_setup_imports_owner_p12_and_proves_same_isolated_keychain(self) -> None:
+    def test_signing_setup_uses_one_explicit_keychain_and_never_touches_the_user_lists(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             runner_temp = Path(td)
             secret_path = runner_temp / device.SECRET_NAME
             secret_path.write_text("device-secret\n", encoding="utf-8")
             secret_path.chmod(0o600)
-            original = "/Users/runner/Library/Keychains/login.keychain-db"
-            managed = str(runner_temp / device.SIGNING_KEYCHAIN_NAME)
+            managed = runner_temp / "central-apple-signing-v1" / "signing.keychain-db"
             fingerprint = SIGNING_CERT_FINGERPRINT
-            active = {"managed": False}
             calls: list[list[str]] = []
 
             def private_command(argv: list[str], **_kwargs):
                 self.assertNotIn("CI_APPLE_DEVELOPMENT_P12_BASE64", os.environ)
                 self.assertNotIn("CI_APPLE_DEVELOPMENT_P12_PASSWORD", os.environ)
                 calls.append(argv)
-                if argv[:4] == ["security", "list-keychains", "-d", "user"] and len(argv) == 4:
-                    return f'"{managed if active["managed"] else original}"\n'.encode()
-                if argv[:4] == ["security", "default-keychain", "-d", "user"] and len(argv) == 4:
-                    return f'"{managed if active["managed"] else original}"\n'.encode()
-                if argv[:5] == ["security", "list-keychains", "-d", "user", "-s"]:
-                    active["managed"] = argv[-1] == managed
-                if argv[:5] == ["security", "default-keychain", "-d", "user", "-s"]:
-                    active["managed"] = argv[-1] == managed
                 if argv[:2] == ["security", "create-keychain"]:
                     Path(argv[-1]).write_bytes(b"keychain")
                 if argv[:4] == ["security", "find-identity", "-v", "-p"]:
@@ -386,26 +371,44 @@ class RepositoryApplePhysicalDeviceTests(unittest.TestCase):
             env = self.signing_env(runner_temp)
             with patch.dict(os.environ, env, clear=True), patch.object(device, "_run_private", side_effect=private_command):
                 redactions = device.setup_signing(runner_temp, secret_path)
+                self.assertEqual(device.SIGNING_ENVIRONMENT["CI_SIGNING_KEYCHAIN"], str(managed))
                 self.assertEqual(
                     (runner_temp / device.SIGNING_BUNDLE_NAME).read_bytes(), b"\x30" + b"p" * 63,
                 )
                 self.assertEqual((runner_temp / device.SIGNING_BUNDLE_NAME).stat().st_mode & 0o777, 0o600)
                 device.cleanup_signing()
 
-            self.assertTrue(any(cmd[:2] == ["security", "import"] for cmd in calls))
+            for command in calls:
+                self.assertNotIn(command[:2], (["security", "default-keychain"], ["security", "list-keychains"]))
+            imports = [cmd for cmd in calls if cmd[:2] == ["security", "import"]]
+            self.assertEqual(len(imports), 1)
+            self.assertEqual(imports[0][imports[0].index("-k") + 1], str(managed))
+            signs = [cmd for cmd in calls if cmd[:3] == ["codesign", "--force", "--sign"]]
+            self.assertEqual(len(signs), 1)
+            self.assertEqual(signs[0][signs[0].index("--keychain") + 1], str(managed))
             self.assertTrue(any(cmd[:2] == ["security", "set-key-partition-list"] for cmd in calls))
-            self.assertTrue(any(cmd[:3] == ["codesign", "--force", "--sign"] for cmd in calls))
             self.assertTrue(any(cmd[:3] == ["codesign", "--verify", "--strict"] for cmd in calls))
             self.assertNotIn("openssl", [cmd[0] for cmd in calls])
-            self.assertNotIn("DELETE", [cmd[0] for cmd in calls])
-            self.assertEqual(active["managed"], False)
-            self.assertFalse((runner_temp / device.SIGNING_STATE_NAME).exists())
-            self.assertFalse((runner_temp / device.SIGNING_KEYCHAIN_NAME).exists())
+            self.assertFalse(managed.parent.exists())
             self.assertFalse((runner_temp / device.SIGNING_BUNDLE_NAME).exists())
             self.assertIn(env["CI_APPLE_DEVELOPMENT_P12_PASSWORD"].encode(), redactions)
             self.assertIn(env["CI_APPLE_DEVELOPMENT_P12_BASE64"].encode(), redactions)
-            self.assertIn(fingerprint.encode(), redactions)
+            self.assertIn(device.SIGNING_ENVIRONMENT["CI_SIGNING_KEYCHAIN_PASSWORD"].encode(), redactions)
             self.assertIn(fingerprint, secret_path.read_text())
+
+    def test_the_product_entrypoint_receives_the_keychain_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            entry = root / "device-test.sh"
+            entry.write_text(
+                "#!/usr/bin/env python3\nimport os, sys\n"
+                "sys.exit(0 if os.environ.get('CI_SIGNING_KEYCHAIN') == '/synthetic/signing.keychain-db' else 41)\n",
+                encoding="utf-8",
+            )
+            entry.chmod(0o755)
+            with (patch.dict(os.environ, self.signing_env(root), clear=True),
+                  patch.dict(device.SIGNING_ENVIRONMENT, {"CI_SIGNING_KEYCHAIN": "/synthetic/signing.keychain-db"})):
+                self.assertEqual(device.run_entrypoint(entry, root, root / "device-context", "device-identifier"), 0)
 
     def test_identity_is_rejected_if_non_development_mismatched_or_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -756,22 +759,17 @@ class RepositoryApplePhysicalDeviceTests(unittest.TestCase):
             with patch.dict(os.environ, good, clear=True):
                 self.assertEqual(device._p12_credentials()[0], "ABCDE12345")
 
-    def test_failed_import_retains_cleanup_state_and_does_not_revoke_certificate(self) -> None:
+    def test_failed_import_still_cleans_the_keychain_and_p12(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             runner_temp = Path(td)
-            state_path = runner_temp / device.SIGNING_STATE_NAME
-            keychain = runner_temp / device.SIGNING_KEYCHAIN_NAME
-            bundle = runner_temp / device.SIGNING_BUNDLE_NAME
+            keychain, bundle = device._signing_paths(runner_temp)
             secret_path = runner_temp / device.SECRET_NAME
             secret_path.write_text("device-secret\n", encoding="utf-8")
             secret_path.chmod(0o600)
-            original = "/Users/runner/login.keychain-db"
             commands: list[list[str]] = []
 
             def private_command(argv: list[str], **_kwargs):
                 commands.append(argv)
-                if argv[:4] in (["security", "list-keychains", "-d", "user"], ["security", "default-keychain", "-d", "user"]) and len(argv) == 4:
-                    return f'"{original}"\n'.encode()
                 if argv[:2] == ["security", "create-keychain"]:
                     Path(argv[-1]).write_bytes(b"keychain")
                 if argv[:2] == ["security", "import"]:
@@ -783,106 +781,54 @@ class RepositoryApplePhysicalDeviceTests(unittest.TestCase):
             with patch.dict(os.environ, self.signing_env(runner_temp), clear=True), patch.object(device, "_run_private", side_effect=private_command):
                 with self.assertRaisesRegex(device.DeviceError, "command failed"):
                     device.setup_signing(runner_temp, secret_path)
-                self.assertTrue(state_path.is_file())
                 self.assertTrue(bundle.is_file())
                 device.cleanup_signing()
-            self.assertFalse(state_path.exists())
             self.assertFalse(bundle.exists())
-            self.assertFalse(keychain.exists())
+            self.assertFalse(keychain.parent.exists())
             self.assertFalse(any(cmd[0] in ("openssl", "curl") for cmd in commands))
 
-    def test_failed_search_restore_still_restores_default_and_removes_p12(self) -> None:
+    def test_failed_keychain_delete_still_removes_p12_and_is_retried(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            state, keychain, bundle = device._signing_paths(root)
-            calls = []
-            fail_restore = True
+            keychain, bundle = self.prepare_cleanup_state(root)
+            fail_delete = True
             def command(args, **_kwargs):
-                calls.append(args)
-                if args[1] == 'list-keychains' and fail_restore:
-                    raise device.DeviceError('synthetic restore failure')
                 if args[1] == 'delete-keychain':
+                    if fail_delete:
+                        raise device.DeviceError('synthetic delete failure')
                     keychain.unlink()
                 return b''
             with patch.dict(os.environ, {'RUNNER_TEMP': td}), patch.object(device, '_run_private', side_effect=command):
-                self.prepare_cleanup_state(root)
                 with self.assertRaisesRegex(device.DeviceError, 'signing cleanup failed'):
                     device.cleanup_signing()
-                self.assertTrue(any(args[1] == 'default-keychain' for args in calls))
                 self.assertFalse(bundle.exists())
-                self.assertFalse(keychain.exists())
-                self.assertTrue(state.exists())
-                fail_restore = False
+                self.assertTrue(keychain.exists())
+                fail_delete = False
                 device.cleanup_signing()
-                self.assertFalse(state.exists())
+                self.assertEqual(list(root.iterdir()), [])
 
-    def test_missing_or_malformed_cleanup_state_cannot_retain_raw_p12(self) -> None:
-        for missing in (False, True):
-            with self.subTest(missing_state=missing), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
-                with patch.dict(os.environ, {'RUNNER_TEMP': td}), patch.object(device, '_run_private') as command:
-                    state, keychain, bundle = self.prepare_cleanup_state(root)
-                    if missing:
-                        state.unlink()
-                    else:
-                        state.write_text('{invalid-json')
-                    with self.assertRaises(device.DeviceError) as caught:
-                        device.cleanup_signing()
-                    self.assertFalse(bundle.exists())
-                    self.assertTrue(keychain.exists())
-                    self.assertEqual(state.exists(), not missing)
-                    command.assert_not_called()
-                self.assertNotIn(td, str(caught.exception))
-
-    def test_unreadable_cleanup_state_is_safe_after_raw_p12_purge(self) -> None:
+    def test_cleanup_unlink_errors_are_safe_and_do_not_stop_the_keychain_delete(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             with patch.dict(os.environ, {'RUNNER_TEMP': td}):
-                state, keychain, bundle = self.prepare_cleanup_state(root)
+                keychain, bundle = self.prepare_cleanup_state(root)
+                unlink = Path.unlink
+                def guarded_unlink(path, *args, **kwargs):
+                    if path == bundle:
+                        raise PermissionError(f'private-unlink-path:{path}')
+                    return unlink(path, *args, **kwargs)
+                def command(args, **_kwargs):
+                    if args[1] == 'delete-keychain':
+                        keychain.unlink()
+                    return b''
                 stderr = io.StringIO()
-                with (patch.object(device, '_read_signing_state', side_effect=PermissionError(f'private-state-path:{state}')),
-                      patch.object(device, '_run_private') as command, patch.object(device.sys, 'stderr', stderr)):
+                with (patch.object(Path, 'unlink', guarded_unlink),
+                      patch.object(device, '_run_private', side_effect=command),
+                      patch.object(device.sys, 'stderr', stderr)):
                     self.assertEqual(device.main(['cleanup']), 2)
-                self.assertEqual(stderr.getvalue(), 'Central Apple Development signing cleanup state is unavailable\n')
-                self.assertFalse(bundle.exists())
-                self.assertTrue(state.exists())
-                self.assertTrue(keychain.exists())
-                command.assert_not_called()
-
-    def test_cleanup_unlink_errors_are_safe_and_do_not_stop_independent_restoration(self) -> None:
-        for failed_file in ('bundle', 'state'):
-            with self.subTest(file=failed_file), tempfile.TemporaryDirectory() as td:
-                root = Path(td)
-                with patch.dict(os.environ, {'RUNNER_TEMP': td}):
-                    state, keychain, bundle = self.prepare_cleanup_state(root)
-                    failed_path = bundle if failed_file == 'bundle' else state
-                    unlink = Path.unlink
-                    events = []
-                    def guarded_unlink(path, *args, **kwargs):
-                        events.append(('unlink', path.name))
-                        if path == failed_path:
-                            raise PermissionError(f'private-unlink-path:{path}')
-                        return unlink(path, *args, **kwargs)
-                    def command(args, **_kwargs):
-                        events.append(('security', args[1]))
-                        if args[1] == 'delete-keychain':
-                            keychain.unlink()
-                        return b''
-                    stderr = io.StringIO()
-                    with (patch.object(Path, 'unlink', guarded_unlink),
-                          patch.object(device, '_run_private', side_effect=command),
-                          patch.object(device.sys, 'stderr', stderr)):
-                        self.assertEqual(device.main(['cleanup']), 2)
-                    self.assertEqual(stderr.getvalue(), 'Central Apple Development signing cleanup failed\n')
-                    self.assertEqual(events[0], ('unlink', bundle.name))
-                    self.assertIn(('security', 'list-keychains'), events)
-                    self.assertIn(('security', 'default-keychain'), events)
-                    self.assertFalse(keychain.exists())
-                    self.assertTrue(state.exists())
-                    self.assertEqual(bundle.exists(), failed_file == 'bundle')
-                    with patch.object(device, '_run_private', side_effect=command):
-                        device.cleanup_signing()
-                    self.assertEqual(list(root.iterdir()), [])
+                self.assertEqual(stderr.getvalue(), 'Central Apple Development signing cleanup failed\n')
+                self.assertFalse(keychain.exists())
+                self.assertTrue(bundle.exists())
 
     def test_p12_secrets_do_not_reach_product_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as td:
