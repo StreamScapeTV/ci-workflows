@@ -164,17 +164,6 @@ class RunnerLabelWiringTests(unittest.TestCase):
         for name in ("repository.yml", "maven.yml", "repository-plan.yml", "library-package-release.yml",
                      "central-ci-dispatch.yml", "ci-ecosystem.yml"):
             text = (WORKFLOWS / name).read_text()
-            if name == "repository.yml":
-                # ci-workflows #1291: only the two quality-gated secret expressions of the quality upload step.
-                for secret in ("AGENT_STATE_SUPABASE_URL", "AGENT_STATE_SUPABASE_SECRET_KEY"):
-                    expression = f"{secret}: ${{{{ inputs.operation == 'quality' && secrets.{secret} || '' }}}}"
-                    self.assertEqual(text.count(expression), 1, expression)
-                    text = text.replace(expression, "")
-                    declaration = f"      {secret}:\n        required: false\n"
-                    self.assertEqual(text.count(declaration), 1)
-                    document = workflow(name)
-                    self.assertEqual((document.get("on") or document[True])["workflow_call"]["secrets"][secret], {"required": False})
-                    text = text.replace(declaration, "")
             for forbidden in self.FORBIDDEN:
                 self.assertNotIn(forbidden, text, f"{name}: {forbidden}")
 

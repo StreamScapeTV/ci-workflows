@@ -676,7 +676,6 @@ def run(args: argparse.Namespace) -> int:
     child_env = os.environ.copy()
     for key in list(child_env):
         if key.startswith(("CI_SECRET_", "CHECKPOINT_S3_")) or key in {
-            "AGENT_STATE_SUPABASE_URL", "AGENT_STATE_SUPABASE_SECRET_KEY",
             "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY",
             "TS_OAUTH_CLIENT_ID", "TS_OAUTH_SECRET", "REGISTRY_USERNAME", "REGISTRY_READ_TOKEN", "REGISTRY_WRITE_TOKEN",
         }:
