@@ -91,6 +91,7 @@ scripts:
   ci_cache_prune: scripts/ci/ci_cache_prune.py
   ci_execution_class: scripts/ci/ci_execution_class.py
   apple_signing_keychain: scripts/ci/apple_signing_keychain.py
+  apple_manual_signing: scripts/ci/apple_manual_signing.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
   ci_step_log: scripts/ci/ci_step_log.py
