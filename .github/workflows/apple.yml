@@ -261,18 +261,16 @@ jobs:
         run: printf '\n===== apple-binary-cache =====\ncache_hit=%s\n' "${CACHE_HIT:-false}" >> "${CI_LOG}"
 
       - name: Connect to private Git service for Apple dependency materialization
-        if: >-
-          ${{ (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' }}
         uses: StreamScapeTV/ci-workflows/actions/private-git@main
         env:
           TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
 
-      # A product that resolves the Media package remotely (iptv-apple since 2.1.7, 18 Sep 2026) ships no bootstrap helper;
+      # A product that resolves the Media package remotely (since 2.1.7, 18 Sep 2026) ships no bootstrap helper;
       # only a source that still has one is materialized this way (ci-workflows #1227).
       - name: Materialize fixed Streamscape Media Apple dependency
         if: >-
-          ${{ (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') != '' }}
+          ${{ hashFiles('scripts/bootstrap-streamscape-media-binary.sh') != '' }}
         shell: bash
         env:
           CI_APPLE_BINARY_PACKAGE_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
@@ -309,7 +307,7 @@ jobs:
       # tag that still ships the helper keeps its materialization above and never gets both.
       - name: Prepare private package credentials for native Xcode package resolution
         if: >-
-          ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
+          ${{ inputs.test_profile == 'testflight' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
         shell: bash
         env:
           GITHUB_SOURCE_TOKEN: ${{ steps.source.outputs.token || github.token }}
@@ -334,7 +332,7 @@ jobs:
 
       - name: Expose private package credentials to native Xcode package resolution
         if: >-
-          ${{ inputs.test_profile == 'testflight' && (inputs.repository || github.repository) == 'StreamScapeTV/iptv-apple' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
+          ${{ inputs.test_profile == 'testflight' && hashFiles('scripts/bootstrap-streamscape-media-binary.sh') == '' }}
         shell: bash
         run: |
           source "${CI_STEP_LOG_SH}" apple "Expose private package credentials to native Xcode package resolution"

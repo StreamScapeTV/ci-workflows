@@ -78,21 +78,11 @@ name: Android CI
         required: false
       ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
         required: false
-      DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
-        required: false
       ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:
-        required: false
-      DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:
         required: false
       ANDROID_PLAY_UPLOAD_KEY_ALIAS:
         required: false
-      DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS:
-        required: false
       ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
-        required: false
-      DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
-        required: false
-      DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64:
         required: false
       STREAMSCAPE_API_BASE:
         required: false
@@ -157,7 +147,7 @@ jobs:
           BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -Eeuo pipefail
-          test "$SOURCE_REPOSITORY" = StreamScapeTV/iptv-android || { echo "Android physical-performance is bounded to StreamScapeTV/iptv-android" >&2; exit 2; }
+          case "$SOURCE_REPOSITORY" in StreamScapeTV/*) ;; *) echo "Android physical-performance is bounded to the StreamScapeTV organization" >&2; exit 2;; esac
           test -n "$SOURCE_REF" || { echo "Android physical-performance requires an explicit product ref" >&2; exit 2; }
           test "$TEST_SELECTORS" = '[]' || { echo "Android physical-performance does not accept test_selectors" >&2; exit 2; }
           test -z "$RELEASE_VERSION" || { echo "Android physical-performance does not accept release_version" >&2; exit 2; }
@@ -174,7 +164,7 @@ jobs:
       - name: Check out exact Android physical-performance source
         uses: actions/checkout@v4
         with:
-          repository: StreamScapeTV/iptv-android
+          repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref }}
           token: ${{ steps.source.outputs.token }}
           path: physical-performance-source
@@ -288,7 +278,7 @@ jobs:
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
-          repository: StreamScapeTV/iptv-android
+          repository: ${{ inputs.repository || github.repository }}
           id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage }}
           file_path: ${{ runner.temp }}/central-android-physical-performance.log
@@ -307,7 +297,7 @@ jobs:
         uses: StreamScapeTV/ci-workflows/actions/s3-upload@main
         with:
           kind: logs
-          repository: StreamScapeTV/iptv-android
+          repository: ${{ inputs.repository || github.repository }}
           id: ${{ inputs.request_id || github.run_id }}
           stage: ${{ inputs.log_stage }}
           file_path: ${{ steps.evidence.outputs.archive }}
@@ -489,11 +479,11 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
           BUILD_NUMBER: ${{ inputs.build_number }}
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
-          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
-          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
-          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ inputs.repository == 'StreamScapeTV/directus-front' && secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '' }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ''
         run: |
           source "${CI_STEP_LOG_SH}" android "Prepare fixed Google Play draft release context"
           set -Eeuo pipefail
@@ -959,11 +949,10 @@ jobs:
           CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
           CI_SECRET_MAVEN_PACKAGE_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
           CI_SECRET_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.test_profile == 'play' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || '' }}
-          CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ inputs.test_profile == 'play' && secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] || '' }}
-          CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ inputs.test_profile == 'play' && secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] || '' }}
-          CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ inputs.test_profile == 'play' && secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] || '' }}
-          CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ inputs.test_profile == 'play' && secrets[inputs.repository == 'StreamScapeTV/directus-front' && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] || '' }}
-          CI_SECRET_DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ inputs.test_profile == 'play' && inputs.repository == 'StreamScapeTV/directus-front' && secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ inputs.test_profile == 'play' && secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ inputs.test_profile == 'play' && secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ inputs.test_profile == 'play' && secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ inputs.test_profile == 'play' && secrets.ANDROID_PLAY_UPLOAD_KEY_PASSWORD || '' }}
           CI_SECRET_TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           CI_SECRET_TAILSCALE_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
         run: |

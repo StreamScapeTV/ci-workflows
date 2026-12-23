@@ -216,7 +216,7 @@ the least recently used entries and the stable caches go cold. The rules that ke
   newest entry. Tool caches, the Flutter SDK and keys that match no family are never deleted. It logs each family's size
   against the budget below and warns when a family or the pool passes it.
 - **Retired projects:** their entries are deleted by hand (`gh api -X DELETE repos/StreamScapeTV/ci-workflows/actions/caches/<id>`);
-  the iptv projects' caches were deleted on 22 Dec 2026.
+  the caches of the retired projects were deleted on 22 Dec 2026.
 
 | Family | Key (prefix + varying part) | Kept | Budget |
 | --- | --- | --- | --- |
@@ -235,7 +235,7 @@ the least recently used entries and the stable caches go cold. The rules that ke
 | **Pool** | | | **8 GB of 10 GB** |
 
 The budgets are compressed sizes as GitHub reports them, and the numbers in `BUDGETS` of `scripts/ci/ci_cache_prune.py`.
-The `repository.yml` families (`apple-compilation`, `gradle-*`, `android-sdk`) only served the retired iptv projects;
+The `repository.yml` families (`apple-compilation`, `gradle-*`, `android-sdk`) only served retired projects;
 their budget went to the convention caches below (23 Dec 2026).
 
 ### Convention caches: Flutter SDK, pub cache, Xcode compilation cache (ci-workflows #1297)
@@ -304,8 +304,8 @@ Dispatch (ci-broker): workflow file `ci-pipeline.yml`, inputs `request_id`, `rep
 ## Opt-in and what stays
 
 Projects opt in through the Agent State setting `ci_kind`. The existing entries (`ci-gradle`, `ci-xcode`, `ci-node`,
-`ci-python`, `ci-dotnet`, `central-ci-dispatch` → `repository.yml`) stay unchanged for every project without `ci_kind`,
-and always for iptv-apple, iptv-android and streamscape-media.
+`ci-python`, `ci-dotnet`, `central-ci-dispatch` → `repository.yml`) stay unchanged for every project without `ci_kind`.
+A release through them takes one route by ecosystem (`release.repository`), never by repository name.
 
 ## Other repositories
 

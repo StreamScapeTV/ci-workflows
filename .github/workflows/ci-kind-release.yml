@@ -89,6 +89,8 @@ name: Central CI kind release
         required: false
       DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
         required: false
+      DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64:
+        required: false
       FORGEJO_REGISTRY_TOKEN:
         description: The package registry write token (windows and linux targets)
         required: false
@@ -284,6 +286,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '' }}
         run: |
           set -Eeuo pipefail
           for name in ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD ANDROID_PLAY_UPLOAD_KEY_ALIAS ANDROID_PLAY_UPLOAD_KEY_PASSWORD; do
@@ -294,7 +297,15 @@ jobs:
           (umask 077 && printf '%s' "${ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64}" | base64 --decode > "${root}/upload-key.jks")
           test -s "${root}/upload-key.jks"
           keytool -list -keystore "${root}/upload-key.jks" -storepass "${ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD}" -alias "${ANDROID_PLAY_UPLOAD_KEY_ALIAS}" >/dev/null
+          # Optional Firebase client configuration (a repository of the same variable list); the project's release script reads it.
+          google_services_path=""
+          if test -n "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}"; then
+            google_services_path="${root}/google-services.json"
+            (umask 077 && printf '%s' "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}" | base64 --decode > "${google_services_path}")
+            test -s "${google_services_path}"
+          fi
           {
+            printf 'CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH=%s\n' "${google_services_path}"
             printf 'CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH=%s\n' "${root}/upload-key.jks"
             printf 'CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD=%s\n' "${ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD}"
             printf 'CI_ANDROID_PLAY_UPLOAD_KEY_ALIAS=%s\n' "${ANDROID_PLAY_UPLOAD_KEY_ALIAS}"

@@ -194,7 +194,7 @@ def prune(api: Api, repository: str, ref: str, source_repository: str, target_br
 GB = 1000 ** 3
 # Size budget per cache family in bytes, as GitHub reports them (compressed). docs/convention-ci.md lists the same
 # numbers; together they stay at POOL_BUDGET, 2 GB under GitHub's 10 GB limit.
-# The repository.yml families (apple-compilation, gradle-*, android-sdk) only served the retired iptv projects (their
+# The repository.yml families (apple-compilation, gradle-*, android-sdk) only served retired projects (their
 # entries were deleted on 22 Dec 2026); their budget went to the convention caches of ci-workflows #1297.
 BUDGETS = {
     "apple-binary-artifacts": int(2.0 * GB),

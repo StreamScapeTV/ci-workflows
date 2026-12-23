@@ -5,11 +5,11 @@
 (``architecture.schemaVersion`` 1). Adapters read build manifests and the repository's own architecture rules; this
 module invents no layers and no rules.
 
-* swift (iptv-apple): ``Packages/*/Package.swift`` targets and dependencies (declared edges), ``import`` statements of
+* swift: ``Packages/*/Package.swift`` targets and dependencies (declared edges), ``import`` statements of
   target sources (observed edges), rules from ``scripts/spm/allowed-dependencies.json`` and
   ``scripts/spm/test-support-import-baseline.txt`` (exceptions), ``APP_TARGET_IMPORTS`` of
   ``scripts/check-package-dependencies.py``.
-* kotlin (iptv-android): ``settings.gradle.kts`` ``include(...)`` and ``project(":x")`` dependencies of every module
+* kotlin: ``settings.gradle.kts`` ``include(...)`` and ``project(":x")`` dependencies of every module
   build file (declared edges), test-support rule constants of ``scripts/guards/check_no_test_support_in_production.py``.
   No observed edges: Gradle does not tie a source package to a module, and inferring that would be a guess.
 

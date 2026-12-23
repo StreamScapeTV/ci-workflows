@@ -850,7 +850,7 @@ jobs:
         run: python3 central-ci/scripts/ci/repository_macos_netrc.py install
 
       # The cache target branch (ci-workflows #1219, owner decision 131) is the source repository's configured
-      # default branch: develop for iptv-apple and iptv-android, main for streamscape-media. Only a non-tag run
+      # default branch: the repository's own (develop or main). Only a non-tag run
       # of that branch saves the CI caches; every other branch and pull request restores them. Every dispatch
       # runs on ci-workflows main, so github.ref says nothing about the source. An unreadable default branch
       # fails closed: nothing saves, and the caches whose key names the target branch are not restored.
@@ -1758,8 +1758,7 @@ jobs:
           set -Eeuo pipefail
           python3 central-ci/scripts/ci/repository_apple_physical_device.py cleanup
 
-      # Only the source's cache target branch saves (its default branch: develop for iptv-apple, main for
-      # streamscape-media; owner decision 131, ci-workflows #1219): every dispatch runs on ci-workflows main, so
+      # Only the source's cache target branch saves (its default branch; owner decision 131, ci-workflows #1219): every dispatch runs on ci-workflows main, so
       # github.ref says nothing about the source branch, and a feature branch restores the target-branch cache,
       # never replaces it. Dependency cache: saved only when its fingerprint key does not exist yet.
       - name: Save native Apple binary artifacts

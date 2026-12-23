@@ -435,6 +435,8 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
             expression = keystore[f"ANDROID_PLAY_UPLOAD_{name}"]
             self.assertIn("vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)", expression)
             self.assertIn(f"'DIRECTUS_ANDROID_PLAY_UPLOAD_{name}' || 'ANDROID_PLAY_UPLOAD_{name}'", expression)
+        self.assertIn("secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64", keystore["ANDROID_GOOGLE_SERVICES_JSON_BASE64"])
+        self.assertIn("vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES", keystore["ANDROID_GOOGLE_SERVICES_JSON_BASE64"])
         identity = steps[names.index("Prepare ephemeral Apple Distribution signing identity")]["env"]
         for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
             self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
