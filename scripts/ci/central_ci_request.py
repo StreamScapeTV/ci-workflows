@@ -13,10 +13,8 @@ unchanged.
   profile and ``{host_os, semantic_inputs}``; ``host_os`` is ``linux`` for Gradle and ``macos``
   for Xcode, ``semantic_inputs`` carries the request options the repository scripts accepted
   before (``product_target``, ``test_selectors``, ``ui_mode``, ``device_platform``).
-* ``release`` (a tag only) -> the release route each repository had: iptv-android
-  ``release.android/play``, iptv-apple and kubepilot ``release.apple/testflight``, streamscape-media
-  ``release.library-package/publish``, every other repository ``release.repository/<host_os>``.
-  Directus Front uses ``release.mobile/internal`` to run both store workflows.
+* ``release`` (a tag only) -> ``release.repository/<host_os>`` for every repository: the route depends on the ecosystem,
+  never on the repository name (apps release through ci-pipeline.yml / ci-kind-release.yml by kind and target).
   Its inputs stay empty: the dispatch derives the release identity from the tag.
 
 Writes ``repository``, ``ref``, ``is_tag``, ``workflow_key``, ``test_profile`` and
@@ -35,18 +33,6 @@ ECOSYSTEM_HOST_OS = {"gradle": "linux", "xcode": "macos"}
 VALIDATION_OPERATIONS = ("lint", "build", "test", "ui-test", "quality")
 # Request options the pre-20 Nov repository scripts accepted (validation.repository semantic_inputs).
 SEMANTIC_OPTIONS = ("product_target", "test_selectors", "ui_mode", "device_platform")
-# Release route of each repository before 20 Nov (workflow_key, test_profile); others: release.repository.
-RELEASE_ROUTES = {
-    "directus-front": ("release.mobile", "internal"),
-    "iptv-android": ("release.android", "play"),
-    "iptv-apple": ("release.apple", "testflight"),
-    "kubepilot": ("release.apple", "testflight"),
-    "streamscape-media": ("release.library-package", "publish"),
-}
-# Image and chart releases of one component inside a repository whose other tags have another release route. Only the
-# tag <component>-<X.Y.Z> of that repository takes it; central-ci-dispatch.yml pins the directory and the artifact name.
-COMPONENT_RELEASES = {"directus-front": ("push-relay",)}
-COMPONENT_VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 # Targeted tests (ci-workflows #1298): test_selectors reach the stage's .ci script as CI_INPUTS_JSON and the repository
 # script turns them into its own test filter (Gradle --tests, Xcode -only-testing). Nothing may drop them silently, so a
 # selector the request cannot carry fails here with a named line instead of becoming a full run.
@@ -115,12 +101,7 @@ def resolve(*, ecosystem: str, repository: str, ref: str, is_tag: str, operation
     elif operation == "release":
         if is_tag != "true":
             _fail("a release runs only from an immutable tag (is_tag true)")
-        owner, _, name = repository.partition("/")
-        route = RELEASE_ROUTES.get(name) if owner == ORGANIZATION else None
-        workflow_key, test_profile = route or ("release.repository", host_os)
-        for component in COMPONENT_RELEASES.get(name, ()) if owner == ORGANIZATION else ():
-            if re.fullmatch(f"{re.escape(component)}-{COMPONENT_VERSION}", ref):
-                workflow_key, test_profile = "release.oci-component", component
+        workflow_key, test_profile = "release.repository", host_os
         inputs = {}
     else:
         _fail(f"unsupported operation {operation!r}")

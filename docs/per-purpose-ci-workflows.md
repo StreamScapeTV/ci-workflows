@@ -77,7 +77,7 @@ same: an absent label fails, a known label of the other OS uses this OS's defaul
 is used as sent. Not reached by the label: the Android `physical_performance` job (owner-
 attached device on the owner's Mac; no caller starts it) keeps `macos-latest-xl`.
 
-**Apple TestFlight and the Media package** (ci-workflows #1227). iptv-apple has resolved the Streamscape Media package
+**Apple TestFlight and the Media package** (ci-workflows #1227). A product resolves the Streamscape Media package
 remotely since 18 Sep 2026 (`.github/dependencies/streamscape-media.json`, policy `.github/scripts/streamscape_media_dependency.py`,
 `scripts/ci/run-apple-testflight.sh`) and ships no `scripts/bootstrap-streamscape-media-binary.sh`. `apple.yml` therefore
 runs the step "Materialize fixed Streamscape Media Apple dependency" only for a source that still has that helper
@@ -101,7 +101,7 @@ nothing is written to the native `~/.netrc`. The private network adds no state o
 on the persistent Mac they only probe reachability.
 
 The App Store Connect
-credentials reach `apple.yml` (iptv-apple TestFlight) and every macOS `repository.yml` child, through
+credentials reach `apple.yml` (TestFlight) and every macOS `repository.yml` child, through
 `central-ci-dispatch.yml` jobs `repository` and `repository_release` and `repository-plan.yml`. Only
 `library-package-release.yml` receives none.
 
@@ -173,10 +173,10 @@ restored on a hit. Metric for the first real runs: the `== gradle-cache: exact_h
 from cache`, compared with the same repository's legacy run time.
 A cache-warm entry per toolchain (runs a stage on `develop` to seed the keys) is a follow-up PR.
 
-### Proposal (not applied): DerivedData reuse in iptv-apple
+### Proposal (not applied): DerivedData reuse in an Apple product
 
 `.ci/lib.sh` refuses a pre-existing derived path, so DerivedData cannot be restored. Proposed diff
-(`iptv-apple/.ci/lib.sh`, `ci_prepare_output`):
+(the product's `.ci/lib.sh`, `ci_prepare_output`):
 
 ```diff
  ci_prepare_output() {

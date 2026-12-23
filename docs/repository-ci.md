@@ -186,7 +186,7 @@ and `system-images` the repository's `.ci` installs.
 
 - **The target branch writes, every ref restores** (ci-workflows #1219, owner decision 131). The cache target
   branch is the source repository's default branch, read in step `Resolve the cache target branch`: `develop`
-  for iptv-apple and iptv-android, `main` for streamscape-media. Only a non-tag run of that branch saves; feature
+  or `main`, whichever the repository configures. Only a non-tag run of that branch saves; feature
   branches, pull requests, tags, a lint request and the lint lane only restore. Every production dispatch runs on
   ci-workflows `main`, so the workflow's own ref says nothing about the source. A run of this workflow on any
   other ci-workflows ref (a feature branch or pull request that tries a change with a develop build) only
@@ -247,7 +247,7 @@ and `system-images` the repository's `.ci` installs.
   called workflow gets at most its caller's permissions). The job and its prune step are `continue-on-error`: a prune error, checkout failure or runner outage is a
   warning and never fails the run.
 
-Steady-state cache budget (sizes measured 1 Dec 2026 for iptv-android and iptv-apple, `develop`):
+Steady-state cache budget (sizes measured 1 Dec 2026 for two mobile projects, `develop`):
 
 | Entry | Kept | Size |
 | --- | --- | --- |

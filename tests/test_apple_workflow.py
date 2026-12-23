@@ -120,15 +120,15 @@ class AppleWorkflowTests(unittest.TestCase):
     def test_remote_media_package_gets_the_private_git_connection_and_native_netrc(self) -> None:
         names = [s.get("name") for s in self.workflow["jobs"]["execute"]["steps"]]
         connect = self.execute_steps["Connect to private Git service for Apple dependency materialization"]
-        self.assertIn("inputs.repository || github.repository", connect["if"])
+        self.assertNotIn("if", connect)  # one generic step for any repository, never a repository name
         prepare = self.execute_steps["Prepare private package credentials for native Xcode package resolution"]
         expose = self.execute_steps["Expose private package credentials to native Xcode package resolution"]
         helper_file = "hashFiles('scripts/bootstrap-streamscape-media-binary.sh')"
         materialize = self.execute_steps["Materialize fixed Streamscape Media Apple dependency"]
         for step in (prepare, expose):
-            # gated to the product, TestFlight, and only when the retired helper is absent (never both with the helper step)
+            # gated to TestFlight, and only when the retired helper is absent (never both with the helper step)
             self.assertIn("inputs.test_profile == 'testflight'", step["if"])
-            self.assertIn("(inputs.repository || github.repository) ==", step["if"])
+            self.assertNotIn("iptv", step["if"])
             self.assertIn(f"{helper_file} == ''", step["if"])
             self.assertNotIn("continue-on-error", step)
             self.assertNotIn("id", step)
