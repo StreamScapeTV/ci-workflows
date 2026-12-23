@@ -274,7 +274,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev dpkg-dev
 
-      # The upload keystore as android.yml has it: written from the repository secrets under RUNNER_TEMP, and the project's
+      # The upload keystore as the retired android.yml had it: written from the repository secrets under RUNNER_TEMP, and the project's
       # Gradle build reads CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH / _PASSWORD / _KEY_ALIAS / _KEY_PASSWORD. A machine keeps its own.
       # A repository listed in the variable DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES (comma separated, no spaces) signs
       # with the DIRECTUS_ANDROID_PLAY_UPLOAD_* upload key.
@@ -312,7 +312,7 @@ jobs:
             printf 'CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD=%s\n' "${ANDROID_PLAY_UPLOAD_KEY_PASSWORD}"
           } >> "${GITHUB_ENV}"
 
-      # The Apple Distribution identity as apple.yml has it (docs/apple-signing-keychain.md), on GitHub's macOS runners only.
+      # The Apple Distribution identity as the retired apple.yml had it (docs/apple-signing-keychain.md), on GitHub's macOS runners only.
       - name: Prepare ephemeral Apple Distribution signing identity
         if: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' }}
         shell: bash

@@ -4,7 +4,7 @@
 
 - **Bug or regression:** [open a bug report](https://github.com/StreamScapeTV/ci-workflows/issues/new/choose) with the affected current source, intended behavior, sanitized reproduction and relevant workflow/operation. Do not attach private CI logs or credentials.
 - **Feature or simplification request:** [open a feature request](https://github.com/StreamScapeTV/ci-workflows/issues/new/choose) and explain the current consumer, trust boundary and why existing generic Repository CI cannot handle it. Use [#1076](https://github.com/StreamScapeTV/ci-workflows/issues/1076) for the established workflow-graph reduction roadmap.
-- **Contributor setup:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Repository CI guide](docs/repository-ci.md). Where GitHub Discussions is enabled, it can be used for general questions.
+- **Contributor setup:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/convention-ci.md](docs/convention-ci.md). Where GitHub Discussions is enabled, it can be used for general questions.
 - **Security concern:** Follow [SECURITY.md](SECURITY.md); don't submit vulnerabilities or sensitive data as public support requests.
 
 ## Expectations

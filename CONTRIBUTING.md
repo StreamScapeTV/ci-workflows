@@ -4,7 +4,7 @@ Thanks for improving `ci-workflows`. Contributions should make shared CI easier 
 
 ## Before opening a change
 
-1. Read [README.md](README.md), [AGENTS.md](AGENTS.md) and the relevant [Repository CI guide](docs/repository-ci.md). Workflow YAML owns executable interfaces within the constraints of [feature specifications](feature-specs/README.md).
+1. Read [README.md](README.md), [AGENTS.md](AGENTS.md) and [docs/convention-ci.md](docs/convention-ci.md). Workflow YAML owns executable interfaces within the constraints of [feature specifications](feature-specs/README.md).
 2. Search [existing issues](https://github.com/StreamScapeTV/ci-workflows/issues) and pull requests. For architectural simplification, use [#1076](https://github.com/StreamScapeTV/ci-workflows/issues/1076) rather than duplicating its roadmap.
 3. Open a bounded proposal describing the observed problem, affected consumers, trust boundary, intended behavior and evidence required. Use the existing implementation issue form for a change requiring owner/Agent State coordination.
 4. Check ownership. Product commands belong in the consuming repository's tracked `.ci/` files, not inside Central workflow-specific script branches. Do not change `feature-specs/**` without explicit owner authorization.

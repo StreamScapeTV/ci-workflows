@@ -1,4 +1,4 @@
-# Central fixed toolchain profile of the .NET container workflow (ci-dotnet.yml, ci-workflows #1302).
+# Central fixed toolchain profile of the .NET container (the dotnet kind, ci-workflows #1302).
 # Not a repository input: a repository's tracked .ci/<stage>.sh runs inside this image and owns every product
 # command; the image only makes the toolchain those scripts check for (dotnet, node/corepack, helm, python3, git)
 # available. Everything is pinned: the .NET SDK image by digest, Node, Helm and the Docker CLI by version and SHA-256.
@@ -7,7 +7,7 @@
 # The Playwright system libraries of Chromium (ui-test, #1303) are installed here as root, because a stage runs as the runner uid
 # without sudo and `playwright install --with-deps` cannot install packages there; the Chromium binary itself is downloaded by the
 # repository's own .ci/test-ui.sh at run time into the ephemeral home (no browser is baked into the image).
-# Change a pin here (reviewed) and in docs/ci-conventions/dotnet.md together.
+# Change a pin here (reviewed) and in docs/convention-ci.md (dotnet) together.
 FROM mcr.microsoft.com/dotnet/sdk@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
 
 ARG NODE_VERSION=22.23.2

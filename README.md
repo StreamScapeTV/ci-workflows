@@ -6,25 +6,14 @@ The goal is a **small, predictable, product-neutral CI layer**. Each consuming r
 
 > **Availability:** The source is MIT-licensed, but some execution paths depend on organization-operated Agent State, private GitHub/registry permissions, macOS devices, or other owner-configured services. The repository is not a plug-and-play hosted CI service. Contributors do not need access to those services to propose source or documentation changes.
 
-## How repository-owned CI works
-
-For ordinary validation, a project checks in executable entrypoints under its own `.ci/` directory:
-
-| Operation | Tracked product-owned entrypoint |
-| --- | --- |
-| Build | `.ci/build.sh` |
-| Focused tests | `.ci/test.sh` |
-| UI validation | `.ci/test-ui.sh` |
-| Authorized release | `.ci/release.sh` |
-| Authorized physical device testing, where supported | `.ci/device-test.sh` |
-
-The normal `validation.repository` route executes a reviewed operation, not an arbitrary caller-provided command. A tracked `.ci/execution-plan.json` can select a finite approved OS set when one operation needs Linux and macOS. Central chooses the actual runner class and injects only capabilities authorized by trusted configuration. Product repositories do not choose runner labels, secret names, raw shell commands, or credential mappings.
-
-See [Repository CI documentation](docs/repository-ci.md) for the exact consumer contract. The workflow YAML and [machine-readable contract](contracts/repository-ci-v1.json) define the current runtime behavior; this README is orientation, not a competing API catalogue.
-
 ## How CI runs
 
-CI runs only when an agent requests it: the agent runner (via ci-broker) dispatches one of the five ecosystem entry workflows, [`ci-gradle`](.github/workflows/ci-gradle.yml), [`ci-xcode`](.github/workflows/ci-xcode.yml), [`ci-node`](.github/workflows/ci-node.yml), [`ci-python`](.github/workflows/ci-python.yml) or [`ci-dotnet`](.github/workflows/ci-dotnet.yml) (the repository's own `.ci` scripts in a Central-fixed Linux container, [docs/ci-conventions/dotnet.md](docs/ci-conventions/dotnet.md)). `ci-gradle` and `ci-xcode` hand every request to the restored pre-20 Nov workflows through [`central-ci-dispatch`](.github/workflows/central-ci-dispatch.yml) (AS#1225): `repository-plan`/`repository` run the repository's `.ci` script for lint, test, build and ui-test, and a tag release takes the repository's release route (`android`, `apple`, `library-package-release`, or `repository`). The runner is `options.runner_label`, the label the agent runner reads from Agent State (`get_ci_runner_label`) and sends in the dispatch's `options`; `scripts/ci/ci_execution_class.py runner-label` requires the label and uses it as sent (ci-workflows #1226, #1238). No workflow calls Agent State or the CI mirror, and there is no Agent State lifecycle. `ci-node`, `ci-python` and `ci-dotnet` call the one shared [`ci-ecosystem`](.github/workflows/ci-ecosystem.yml) with their ecosystem; it runs all requested stages in one job, write the tool output only to S3 and show only status lines in the Actions log. Details: [docs/repository-ci.md](docs/repository-ci.md), [docs/per-purpose-ci-workflows.md](docs/per-purpose-ci-workflows.md).
+CI runs only when an agent requests it. The agent runner (via ci-broker) dispatches one of two kinds of workflow, chosen by Agent State from the project's `ci_kind` (flutter, xcode, swiftpm, gradle, node, python, dotnet):
+
+- [`ci-pipeline.yml`](.github/workflows/ci-pipeline.yml), the generic pipeline: the stages of a request (`lint`, `build`, `test`, `release`) in one run and one workspace, with the `kind` and the `stages` as inputs.
+- `<kind>-<stage>.yml` (for example `flutter-test`, `xcode-ui-test`, `node-quality`, `python-release`): one stage of one kind, a thin caller of [`ci-kind-stage.yml`](.github/workflows/ci-kind-stage.yml), [`ci-kind-release.yml`](.github/workflows/ci-kind-release.yml) or [`ci-oci-release-stage.yml`](.github/workflows/ci-oci-release-stage.yml).
+
+A project checks in executable entrypoints under its own `.ci/` directory (`.ci/lint.sh`, `.ci/build.sh`, `.ci/test.sh`, `.ci/test-ui.sh`, `.ci/release.sh`); without one, the kind's own script under `scripts/ci/<kind>/` runs. The conventions, the cache budget and the stage list of each kind are in [docs/convention-ci.md](docs/convention-ci.md). Product repositories do not choose runner labels, secret names, raw shell commands, or credential mappings. The per-ecosystem entry workflows (`ci-gradle`, `ci-xcode`, `ci-node`, `ci-python`, `ci-dotnet`) and the repository route behind them (`central-ci-dispatch`, `repository-plan`, `repository`, `android`, `apple`, `apple-swiftpm`, `maven`, `library-package-release`) are retired (owner, 23 Dec 2026, ASS#837).
 
 Separately governed paths that remain have a genuinely different trust, platform, or release boundary:
 
@@ -44,7 +33,6 @@ The authoritative **path inventory** is [`INVENTORY.yaml`](INVENTORY.yaml). We i
 | `.github/workflows/` | GitHub-required dispatcher, callable workflows, and distinct event/permission boundaries |
 | `actions/` | Reusable Central actions where repeated mechanics justify them |
 | `scripts/ci/` | Source validation, bounded CI helpers, private evidence and lifecycle mechanics |
-| `contracts/` | Reviewed machine-readable consumer contracts |
 | `tests/` | Source, workflow, security and regression checks |
 | `docs/` | Consumer guidance and capability audits |
 | `feature-specs/` | Owner-controlled canonical feature specifications |
@@ -55,7 +43,7 @@ The authoritative **path inventory** is [`INVENTORY.yaml`](INVENTORY.yaml). We i
 You can inspect workflows and run focused checks without connecting to private StreamScapeTV services. For example, with the Python in `.python-version` (the script installs `requirements-test.txt` into its own venv):
 
 ```bash
-python3 scripts/ci/run_tests.py tests.test_repository_workflow tests.test_repository_execution_plan
+python3 scripts/ci/run_tests.py tests.test_ci_pipeline tests.test_kind_stage_workflows
 ```
 
 GitHub's [CI workflows self-check](.github/workflows/self-check.yml) runs the broader source and contract suite. A passing source check does **not** prove a real device, registry publication, private-network path, or deployed application.

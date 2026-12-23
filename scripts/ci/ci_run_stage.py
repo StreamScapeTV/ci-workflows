@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared library of the stage runners (ci_run_job.py, ci_run_container_job.py, ci_run_dotnet_rehearsal.py, ci_release.py).
+"""Shared library of the stage runners (ci_release.py).
 
 * The product process never receives ``CI_SECRET_*`` values; it only sees credential *files* under
   the ephemeral home. Those values are used here to redact its output.

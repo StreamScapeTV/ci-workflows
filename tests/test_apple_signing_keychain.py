@@ -122,12 +122,5 @@ class NoUserKeychainListChangeTests(unittest.TestCase):
         self.assertFalse(SETS_USER_LIST.search('security default-keychain \\\n  -d user\nsecurity find-identity -s'))
         self.assertFalse(SETS_USER_LIST.search("setup_ci_helper"))
 
-    def test_the_repository_workflow_residue_check_covers_the_signing_directory(self) -> None:
-        text = (ROOT / ".github/workflows/repository.yml").read_text(encoding="utf-8")
-        loop = text[text.index("for private_device_path in"):text.index("repository CI physical-device private residue cleanup failed")]
-        self.assertIn('"${RUNNER_TEMP}/central-apple-signing-v1" \\\n', loop)
-        self.assertIn('"${RUNNER_TEMP}/central-apple-signing-v1/signing.keychain-db"', loop)
-
-
 if __name__ == "__main__":
     unittest.main()

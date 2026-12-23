@@ -1,8 +1,7 @@
 # CI cache budget sweep (owner 22 Dec 2026: "configured correctly so 10GB limit is never reached and do not have to be
 # warmed up again and again"). Every project's CI runs here, so all projects share ci-workflows' one 10 GB cache pool;
 # once it is full GitHub evicts the least recently used entries and the stable caches go cold.
-# repository.yml's prune_cache job already deletes the superseded entry of each kind it saves; this sweep applies the
-# same rule to the whole pool, also to entries saved by other workflows or left by a failed prune: per cache family,
+# This sweep keeps the pool under the limit by deleting superseded entries across the whole pool: per cache family,
 # cache ref and group it keeps the newest entry (scripts/ci/ci_cache_prune.py sweep). It reports each family's size
 # against its budget (docs/convention-ci.md) and warns when the pool passes 8 GB. Tool caches (Alloy, Tailscale,
 # setup-*), the Flutter SDK and keys that match no family are never deleted.

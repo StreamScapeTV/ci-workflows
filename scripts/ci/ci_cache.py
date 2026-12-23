@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cache identity and save guard for per-purpose CI workflows.
 
-``identity`` derives the actions/cache keys. Design rules (see docs/per-purpose-ci-workflows.md):
+``identity`` derives the actions/cache keys. Design rules (see docs/convention-ci.md, section Caching):
 
 * The key names the repository, OS/arch and the toolchain generation (Gradle version) plus a
   fingerprint of tracked dependency inputs and an month. It never names the commit, branch,
@@ -17,7 +17,7 @@
   later runs restore. The 10 GB budget is shared by the whole organization, so keys are narrow
   (one entry per repository, toolchain generation, dependency fingerprint and day).
 
-The ``dotnet-image``, ``dotnet-nuget`` and ``dotnet-pnpm`` kinds (ci-dotnet.yml, #1302) follow stricter rules because they
+The ``dotnet-image``, ``dotnet-nuget`` and ``dotnet-pnpm`` kinds (the dotnet kind, #1302) follow stricter rules because they
 share the one organization-wide 10 GB budget with every other cache (they may add at most ~1.2 GB together): the key is a
 pure content hash (the toolchain Dockerfile; the repository's NuGet/pnpm lock inputs), with no day, slot, commit or
 branch, so there is at most one entry per key and a lockfile change on the integration branch adds exactly one new entry.
@@ -65,7 +65,7 @@ MAX_IDENTITY_FILE_BYTES = 1024 * 1024
 MAX_IDENTITY_TOTAL_BYTES = 8 * 1024 * 1024
 DOTNET_KINDS = ("dotnet-image", "dotnet-nuget", "dotnet-pnpm")
 CONVENTION_KINDS = ("flutter-sdk", "flutter-pub", "xcode-compilation")
-FLUTTER_SDK_RELATIVE = "streamscape-ci-flutter-sdk"  # the directory repository.yml uses too: the same cache entry
+FLUTTER_SDK_RELATIVE = "streamscape-ci-flutter-sdk"  # the directory the retired repository.yml used too: the same cache entry
 # Hard caps (uncompressed) before a save: the Flutter SDK after `flutter --version` is about 0.9 GB (0.31 GB compressed,
 # Linux, 3.41.4); a pub cache about 0.4 GB (finance-hub); the old Swift compilation cache about 0.4 GB compressed.
 CONVENTION_MAX_BYTES = {"flutter-sdk": 2 * 1024 ** 3, "flutter-pub": 1024 ** 3, "xcode-compilation": 3 * 1024 ** 3}
