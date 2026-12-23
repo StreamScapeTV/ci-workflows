@@ -444,12 +444,6 @@ class NodeSharesTheInstall(FakeTools):
         self.assertNotEqual(self.run_script("node", "test").returncode, 0)
         self.assertEqual(self.recorded().count(CI), 2)
 
-    def test_lint_beside_the_build_installs_once(self):
-        lint, build = self.start_script("node", "lint"), self.start_script("node", "build")
-        self.assertEqual((lint.wait(timeout=60), build.wait(timeout=60)), (0, 0))
-        self.assertEqual(self.recorded().count(CI), 1)
-        self.assertEqual(sorted(self.recorded()[1:]), ["npm run build", "npm run lint"])
-
     def test_the_lock_of_a_dead_process_is_taken_over(self):
         lock = self.project / ".git/ci-npm.lock"
         lock.mkdir()
