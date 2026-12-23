@@ -23,6 +23,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -46,13 +47,14 @@ except ImportError:  # not on Windows; the lock is then skipped
 DEFAULT_URL = "https://loki.faruqi.dev"
 PUSH_PATH = "/loki/api/v1/push"
 ALLOY_VERSION = "v1.22.0"
-ALLOY_SHA256 = {  # alloy-<os>-<arch>.zip of the release's SHA256SUMS
+ALLOY_SHA256 = {  # alloy-<os>-<arch>.zip (Windows: .exe.zip) of the release's SHA256SUMS
     ("darwin", "amd64"): "6816ce05d140ff7ff1f96dfb1c2b7fa2078d9c916fc925ffb8137f393d7c138e",
     ("darwin", "arm64"): "f7d758226b3c6d3dc05623c2f805ae1c7910b8caa5ab6790c9234d663161b071",
     ("linux", "amd64"): "62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9",
     ("linux", "arm64"): "cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3",
+    ("windows", "amd64"): "ba0303f8aaa8f7b457015e1454aff509a18358ebe0b583b3b276c5652ca679a7",
 }
-ALLOY_URL = "https://github.com/grafana/alloy/releases/download/{version}/alloy-{os}-{arch}.zip"
+ALLOY_URL = "https://github.com/grafana/alloy/releases/download/{version}/{name}.zip"
 READY_TIMEOUT_SECONDS = 30
 FLUSH_TIMEOUT_SECONDS = 60
 BATCH_WAIT = "1s"
@@ -136,8 +138,8 @@ def build_config(*, loki_url: str, log_path: str, labels: Mapping[str, str], exp
 
 def platform_key(system: str | None = None, machine: str | None = None) -> tuple[str, str]:
     system = (system or sys.platform).lower()
-    machine = (machine or os.uname().machine).lower()
-    os_name = "darwin" if system.startswith("darwin") else "linux" if system.startswith("linux") else system
+    machine = (machine or platform.machine()).lower()
+    os_name = "darwin" if system.startswith("darwin") else "linux" if system.startswith("linux") else "windows" if system.startswith("win") else system
     arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(machine, machine)
     if (os_name, arch) not in ALLOY_SHA256:
         raise LokiError(f"no pinned Alloy release for {os_name}/{arch}")
@@ -161,7 +163,7 @@ def ensure_binary(environ: Mapping[str, str]) -> str:
         return given
     os_name, arch = platform_key()
     base = cache_root(environ) / f"alloy-{ALLOY_VERSION}-{os_name}-{arch}"
-    binary = base / f"alloy-{os_name}-{arch}"
+    binary = base / f"alloy-{os_name}-{arch}{'.exe' if os_name == 'windows' else ''}"
     if binary.is_file() and os.access(binary, os.X_OK):
         return str(binary)
     base.mkdir(parents=True, exist_ok=True)
@@ -173,7 +175,7 @@ def ensure_binary(environ: Mapping[str, str]) -> str:
         if binary.is_file() and os.access(binary, os.X_OK):
             return str(binary)
         archive = base / f"alloy.{os.getpid()}.zip"
-        url = ALLOY_URL.format(version=ALLOY_VERSION, os=os_name, arch=arch)
+        url = ALLOY_URL.format(version=ALLOY_VERSION, name=binary.name)
         digest = hashlib.sha256()
         try:
             with urllib.request.urlopen(url, timeout=60) as response, archive.open("wb") as output:
@@ -191,7 +193,11 @@ def ensure_binary(environ: Mapping[str, str]) -> str:
             with zipfile.ZipFile(archive) as bundle:
                 bundle.extract(binary.name, staging)
             (staging / binary.name).chmod(0o755)
-            os.replace(staging / binary.name, binary)  # the binary appears complete or not at all
+            try:
+                os.replace(staging / binary.name, binary)  # the binary appears complete or not at all
+            except PermissionError:  # Windows has no lock above and cannot replace a program another stream already runs
+                if not binary.is_file():
+                    raise
         finally:
             shutil.rmtree(staging, ignore_errors=True)
             archive.unlink(missing_ok=True)
@@ -233,7 +239,7 @@ def count_lines(log_path: Path | None) -> int:
     if log_path is None:
         return 0
     try:
-        return sum(1 for line in log_path.read_bytes().split(b"\n") if line)
+        return sum(1 for line in log_path.read_bytes().split(b"\n") if line.rstrip(b"\r"))
     except OSError:
         return 0
 
@@ -247,7 +253,7 @@ def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | Non
     config_path = work / "config.alloy"
     config_path.write_text(config, encoding="utf-8")
     config_path.chmod(0o600)
-    env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "SYSTEMROOT", "TEMP", "TMP") if key in os.environ}
     log = (work / "alloy.out").open("wb")
     process = subprocess.Popen([binary, "run", f"--storage.path={work}/data", f"--server.http.listen-addr=127.0.0.1:{port}",
                                 "--disable-reporting", str(config_path)], stdout=log, stderr=subprocess.STDOUT, env=env)

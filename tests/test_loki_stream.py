@@ -110,8 +110,31 @@ class BinaryTests(unittest.TestCase):
         self.assertEqual(loki_stream.platform_key("linux", "x86_64"), ("linux", "amd64"))
         self.assertEqual(loki_stream.platform_key("linux", "aarch64"), ("linux", "arm64"))
         self.assertEqual(loki_stream.platform_key("darwin", "arm64"), ("darwin", "arm64"))
+        self.assertEqual(loki_stream.platform_key("win32", "AMD64"), ("windows", "amd64"))
         with self.assertRaises(loki_stream.LokiError):
-            loki_stream.platform_key("win32", "x86_64")
+            loki_stream.platform_key("freebsd14", "x86_64")
+
+    def test_windows_downloads_and_unpacks_the_exe(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as bundle:
+            bundle.writestr("alloy-windows-amd64.exe", "MZ")
+        body, urls = buffer.getvalue(), []
+        def opener(url, **_):
+            urls.append(url)
+            return contextlib.closing(io.BytesIO(body))
+        real = os.replace
+        def replace(source, target):  # another stream was first and already runs its copy
+            real(source, target)
+            raise PermissionError("in use")
+        with tempfile.TemporaryDirectory() as cache, \
+             mock.patch.object(loki_stream, "platform_key", return_value=("windows", "amd64")), \
+             mock.patch.dict(loki_stream.ALLOY_SHA256, {("windows", "amd64"): hashlib.sha256(body).hexdigest()}), \
+             mock.patch.object(loki_stream.urllib.request, "urlopen", side_effect=opener), \
+             mock.patch.object(loki_stream.os, "replace", side_effect=replace):
+            path = loki_stream.ensure_binary({"LOKI_ALLOY_DIR": cache})
+            self.assertTrue(Path(path).is_file())
+        self.assertTrue(path.endswith("alloy-windows-amd64.exe"))
+        self.assertTrue(urls[0].endswith("/alloy-windows-amd64.exe.zip"), urls)
 
     def test_every_pinned_checksum_is_a_sha256(self):
         for key, digest in loki_stream.ALLOY_SHA256.items():
