@@ -52,6 +52,16 @@ the project has its configuration:
 | node | the project's ESLint (`eslint`), knip (`knip`), dependency-cruiser (`dependency-cruiser`) | dependency-cruiser: `.dependency-cruiser.{js,cjs,mjs,json}` |
 | python | ruff `--output-format sarif` (`ruff`), vulture (`vulture`), import-linter (`import-linter`) | import-linter: `.importlinter`, or `[tool.importlinter]` / `[importlinter]` in `pyproject.toml` / `setup.cfg` |
 
+Every analyzer reads only the repository's **tracked files**, never agent worktrees under `.worktrees/` or another
+git-ignored path, so a run in a project folder that holds agent worktrees reports the project alone.
+`quality-common.sh` keeps the one list (`git ls-files`; `quality_run_tracked` passes it): lizard and PMD CPD read it, vulture, SwiftLint
+(`--force-exclude`), detekt and dependency-cruiser are given the tracked files of their languages, and `dart analyze` the
+top-level folders that hold tracked Dart files (so the `analysis_options.yaml` excludes still apply). A tool that walks
+the folder skips the git-ignored paths: ESLint by `--ignore-pattern` from the same helper, ruff, knip and osv-scanner
+by themselves. gitleaks reads the history of the checked-out commit (`--log-opts=HEAD`), not the agent branches. A
+finding a tool still reports in a project file that is not tracked (custom_lint takes no paths) is dropped when the
+SARIF files are written; gitleaks findings are kept, as they may name a file deleted since.
+
 Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
 as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.
 
