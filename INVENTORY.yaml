@@ -96,6 +96,7 @@ scripts:
   ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   set_version: scripts/ci/set-version.sh
+  changelog: scripts/ci/changelog.py
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
