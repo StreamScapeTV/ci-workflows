@@ -204,18 +204,47 @@ the least recently used entries and the stable caches go cold. The rules that ke
 | Family | Key (prefix + varying part) | Kept | Budget |
 | --- | --- | --- | --- |
 | `apple-binary-artifacts` | `apple-binary-artifacts-v1-<sha256(repo)[:16]>-<machine>-` + SwiftPM fingerprint | 1 per project and machine | 2 GB |
-| `apple-compilation` | `apple-compilation-v1-<OS>-<arch>-<repo>-<target>-` + commit | 1 per project and target | 1 GB |
-| `gradle-deps` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-deps-` + fingerprint | 1 per project and target | 1.25 GB |
-| `gradle-outputs` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-outputs-` + fingerprint and commit | 1 per project and target | 0.5 GB |
-| `android-sdk` | `repository-android-sdk-v1-<OS>-<arch>-<repo>-<target>-` + fingerprint | 1 per project and target | 1 GB |
+| `apple-compilation` | `apple-compilation-v1-<OS>-<arch>-<repo>-<target>-` + commit | 1 per project and target | 0.25 GB |
+| `gradle-deps` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-deps-` + fingerprint | 1 per project and target | 0.25 GB |
+| `gradle-outputs` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-outputs-` + fingerprint and commit | 1 per project and target | 0.25 GB |
+| `android-sdk` | `repository-android-sdk-v1-<OS>-<arch>-<repo>-<target>-` + fingerprint | 1 per project and target | 0.25 GB |
 | `ci-gradle` | `ci-gradle-v3-<OS>-<arch>-<repo hash>-` + Gradle version, fingerprint, day, slot | 1 per project and slot | 0.5 GB |
 | `ci-swiftpm` | `ci-swiftpm-v1-<OS>-<arch>-<repo hash>-` + fingerprint, day, slot | 1 per project and slot | 0.5 GB |
 | `ci-dotnet` | `ci-dotnet-{image,nuget,pnpm}-v1-...` + content hash | 1 per project and kind | 0.5 GB |
-| `flutter-sdk` | `flutter-sdk-v1-<OS>-<arch>-<version>` (never deleted) | 1 per version in use | 0.3 GB |
+| `flutter-sdk` | `flutter-sdk-v1-<OS>-<arch>-<version>` (never deleted) | 1 per version and platform in use | 2 GB |
+| `flutter-pub` | `ci-flutter-pub-v1-<OS>-<arch>-<repo hash>-` + pubspec.lock fingerprint | 1 per project and platform | 0.55 GB |
+| `xcode-compilation` | `ci-xcode-compilation-v1-<OS>-<arch>-<repo hash>-` + Xcode build, SwiftPM fingerprint, day | 1 per project | 0.5 GB |
 | `tools` | `loki-alloy-...`, `action-setup-tailscale/...`, `setup-*-...` (never deleted) | 1 per version and platform | 0.45 GB |
 | **Pool** | | | **8 GB of 10 GB** |
 
 The budgets are compressed sizes as GitHub reports them, and the numbers in `BUDGETS` of `scripts/ci/ci_cache_prune.py`.
+The `repository.yml` families (`apple-compilation`, `gradle-*`, `android-sdk`) only served the retired iptv projects;
+their budget went to the convention caches below (23 Dec 2026).
+
+### Convention caches: Flutter SDK, pub cache, Xcode compilation cache (ci-workflows #1297)
+
+`ci-kind-stage.yml` and `ci-kind-release.yml` use `actions/ci-cache` (keys in `scripts/ci/ci_cache.py`) for three more
+caches, with the same save rule: only a run of the project's cache target branch (develop, or main without develop),
+dispatched on ci-workflows' default branch, saves, and only when the exact key is new. Feature branches, pull requests
+and tags (every release) restore only.
+
+- **Flutter SDK** (`actions/setup-flutter`): the version `.flutter-version` pins, else the `flutter` field of `.fvmrc`.
+  One entry per version, OS and architecture, shared by every Flutter project on that version (a channel such as
+  `stable` moves and is not cached). The saving run saves it right after `flutter --version`, before any project
+  script ran in it, so the entry holds the clean checkout of the tag and the Dart SDK (Linux, 3.41.4: 0.9 GB on disk,
+  0.31 GB compressed). The engine artifacts of a target (`flutter precache`) are still downloaded by the stage.
+- **Pub cache** (`PUB_CACHE=$RUNNER_TEMP/pub-cache`): keyed by the project and its tracked `pubspec.lock` files, saved
+  after a passing stage. Other runs fall back to the project's newest entry, then to any Flutter project's entry, so a
+  new project or a lockfile change downloads only the difference; the saving run restores the exact key only.
+  finance-hub: 0.41 GB on disk, 0.10 GB compressed.
+- **Xcode compilation cache** (xcode kind, stages build, test and ui-test; the release restores it):
+  `CI_COMPILATION_CACHE_DIR`, which `scripts/ci/xcode/*.sh` pass to xcodebuild as `COMPILATION_CACHE_ENABLE_CACHING=YES`
+  and `COMPILATION_CACHE_CAS_PATH`. Keyed by the project, the Xcode build version, the SwiftPM fingerprint and the day;
+  saved after a passing stage. The saving run falls back to the same month only, so the content-addressed store starts
+  fresh every month instead of growing; other runs fall back to the project's newest entry. `swift build` (swiftpm kind)
+  has no compilation cache setting and is not cached.
+
+Each step logs `== <kind>-cache: exact_hit=... matched_key=... ==` and its restore and save seconds in the Actions log.
 Expected steady state on 22 Dec 2026 (kubepilot and directus-front Apple binary artifacts, about 1 GB each, plus the
 tool caches): about 2.4 GB.
 

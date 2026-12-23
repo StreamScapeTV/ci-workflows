@@ -229,9 +229,40 @@ jobs:
           distribution: temurin
           java-version: ${{ fromJSON(inputs.options).java_version || '25' }}
 
-      - name: Set up Flutter (source .flutter-version, else stable)
+      # The Flutter SDK and the pub cache come from the GitHub cache; a release (a tag) restores only, it never saves.
+      - name: Set up Flutter (source .flutter-version, else .fvmrc, else stable)
         if: ${{ inputs.kind == 'flutter' }}
         uses: ./central-ci/actions/setup-flutter
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          token: ${{ steps.setup.outputs.token }}
+          save: "false"
+
+      # The Xcode compilation cache of the integration branch; the release restores it and never saves.
+      - name: Restore the Xcode compilation cache
+        id: xcode_cache
+        if: ${{ inputs.kind == 'xcode' }}
+        uses: ./central-ci/actions/ci-cache
+        with:
+          phase: restore
+          kind: xcode-compilation
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          home: ${{ runner.temp }}
+          token: ${{ steps.setup.outputs.token }}
+
+      - name: Point xcodebuild at the compilation cache
+        if: ${{ steps.xcode_cache.outputs.enabled == 'true' }}
+        shell: bash
+        env:
+          CACHE_DIR: ${{ steps.xcode_cache.outputs.paths }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "${CACHE_DIR}"
+          echo "CI_COMPILATION_CACHE_DIR=${CACHE_DIR}" >> "${GITHUB_ENV}"
 
       - name: Install the Flutter Linux desktop toolchain
         if: ${{ env.FLUTTER_TARGET == 'linux' && runner.environment == 'github-hosted' }}

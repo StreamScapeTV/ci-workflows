@@ -194,16 +194,20 @@ def prune(api: Api, repository: str, ref: str, source_repository: str, target_br
 GB = 1000 ** 3
 # Size budget per cache family in bytes, as GitHub reports them (compressed). docs/convention-ci.md lists the same
 # numbers; together they stay at POOL_BUDGET, 2 GB under GitHub's 10 GB limit.
+# The repository.yml families (apple-compilation, gradle-*, android-sdk) only served the retired iptv projects (their
+# entries were deleted on 22 Dec 2026); their budget went to the convention caches of ci-workflows #1297.
 BUDGETS = {
     "apple-binary-artifacts": int(2.0 * GB),
-    "apple-compilation": int(1.0 * GB),
-    "gradle-deps": int(1.25 * GB),
-    "gradle-outputs": int(0.5 * GB),
-    "android-sdk": int(1.0 * GB),
+    "apple-compilation": int(0.25 * GB),
+    "gradle-deps": int(0.25 * GB),
+    "gradle-outputs": int(0.25 * GB),
+    "android-sdk": int(0.25 * GB),
     "ci-gradle": int(0.5 * GB),
     "ci-swiftpm": int(0.5 * GB),
     "ci-dotnet": int(0.5 * GB),
-    "flutter-sdk": int(0.3 * GB),
+    "flutter-sdk": int(2.0 * GB),
+    "flutter-pub": int(0.55 * GB),
+    "xcode-compilation": int(0.5 * GB),
     "tools": int(0.45 * GB),
 }
 POOL_BUDGET = int(8 * GB)
@@ -229,6 +233,10 @@ FAMILIES = [
     Family("ci-swiftpm", rf"(?P<group>ci-swiftpm-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-[0-9a-f]{{16}}-){HEX32}-[0-9]{{8}}" + SLOT_TAIL),
     Family("ci-dotnet", rf"(?P<group>ci-dotnet-image-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-){HEX32}"),
     Family("ci-dotnet", rf"(?P<group>ci-dotnet-(?:nuget|pnpm)-v1-[A-Za-z0-9]+-[A-Za-z0-9]+-[0-9a-f]{{16}}-){HEX32}"),
+    # convention caches (ci-workflows #1297): one pub cache per project and platform, one compilation cache per project
+    Family("flutter-pub", rf"(?P<group>ci-flutter-pub-v1-{PART}-{PART}-[0-9a-f]{{16}}-){HEX32}"),
+    Family("xcode-compilation",
+           rf"(?P<group>ci-xcode-compilation-v1-{PART}-{PART}-[0-9a-f]{{16}}-)x[A-Za-z0-9]+-{HEX32}-[0-9]{{8}}"),
     # never deleted: a Flutter version another repository still pins must stay; tool caches are one per version
     Family("flutter-sdk", r"(?P<group>flutter-sdk-v1-.+)", prunable=False),
     Family("tools", r"(?P<group>(?:loki-alloy-|action-setup-tailscale/|setup-[a-z]+-).+)", prunable=False),
