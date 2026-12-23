@@ -111,6 +111,14 @@ jobs:
       # The flutter target this job releases (android when none is given); empty for the other kinds.
       FLUTTER_TARGET: ${{ inputs.kind == 'flutter' && (fromJSON(inputs.options).product_target || 'android') || '' }}
     steps:
+      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
+      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
+      - name: Select the newest stable Xcode
+        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+
       - name: stage release requested
         shell: bash
         run: echo "release is part of this request"
@@ -420,6 +428,14 @@ jobs:
     env:
       TARGET: ${{ inputs.kind == 'xcode' && 'testflight' || 'play' }}
     steps:
+      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
+      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
+      - name: Select the newest stable Xcode
+        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+
       - name: Check out Central CI scripts and actions
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
