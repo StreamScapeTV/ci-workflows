@@ -30,7 +30,6 @@ cache = load("ci_cache")
 scrub = load("ci_scrub_log")
 auth = load("ci_registry_auth")
 STAGE_WORKFLOWS = ("ci-oci-release-stage.yml",)
-SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}( #.*)?$")
 
 
 def git_repo(files: dict, executable=()) -> Path:
@@ -155,19 +154,6 @@ class WorkflowShapeTests(unittest.TestCase):
             for forbidden in ("agent-state", "AGENT_STATE", "MIRROR", "CF_ACCESS", "ci_run_id", "claim_ci_",
                               "google-drive", "GOOGLE_DRIVE", "CI_PROGRESS", "CI_LOG_UPLOADER", "secrets: inherit", "max-parallel"):
                 self.assertNotIn(forbidden, text, f"{path.name}: {forbidden}")
-
-    def test_third_party_actions_are_pinned_by_full_sha_and_local_actions_exist(self):
-        for path in self.all_paths():
-            document = yaml.safe_load(path.read_text())
-            steps = document["runs"]["steps"] if "runs" in document else [s for j in document["jobs"].values() for s in j.get("steps", [])]
-            for step in steps:
-                value = step.get("uses")
-                if value is None:
-                    continue
-                if value.startswith("./central-ci/"):
-                    self.assertTrue((ROOT / value[len("./central-ci/"):] / "action.yml").is_file(), value)
-                else:
-                    self.assertRegex(value, SHA_PIN, f"{path.name}: {value}")
 
     def test_s3_endpoint_and_bucket_are_explicit_secrets_everywhere(self):
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):

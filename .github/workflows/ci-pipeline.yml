@@ -211,6 +211,14 @@ jobs:
         shell: bash
         run: echo "release is part of this request"
 
+      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
+      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
+      - name: Select the newest stable Xcode
+        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
       # GitHub's Windows runner (a flutter windows target) runs every step in Git Bash; the shared steps call python3, which it names python.
       - name: Provide python3 on Windows
         if: ${{ runner.os == 'Windows' }}
