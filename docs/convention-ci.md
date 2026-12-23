@@ -178,7 +178,8 @@ them in Git Bash (a `python3` shim is added there for the shared steps).
 | web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
 
 - **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
-  `<package>_<version>_amd64.deb`.
+  `<package>_<version>_amd64.deb`. With a build number (`options.build_number`) the version there is `<version>.<build>` for
+  MSIX and `<version>-<build>` for Debian, so every build of a version has its own package.
 - **The registry** is the owner's Forgejo package registry, addressed by `package_registry` (`options.package_registry`,
   else the repository variable `PACKAGE_REGISTRY`): the owner's package root `https://<host>/api/packages/<owner>`. MSIX:
   `PUT <root>/generic/<package>/<version>/<file>`; Debian: `PUT <root>/debian/pool/<distribution>/<component>/upload`

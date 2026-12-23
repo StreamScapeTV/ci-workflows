@@ -23,7 +23,7 @@ case "${kind}" in
   debian)
     test "${arch}" = amd64 || { echo "only amd64 Debian packages are released" >&2; exit 2; }
     pool="${root}/debian/pool/$(opt debian_distribution | grep . || echo stable)/$(opt debian_component | grep . || echo main)"
-    here="${pool}/${package}/${version}/${arch}"; put="${pool}/upload" ;;
+    here="${pool}/${base}"; put="${pool}/upload" ;;
   *) echo "usage: registry.sh generic|debian <file> [--check]" >&2; exit 2 ;;
 esac
 work="$(mktemp -d)"; trap 'rm -rf "${work}"' EXIT

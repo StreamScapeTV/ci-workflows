@@ -172,6 +172,16 @@ class FlutterTargetScriptTests(unittest.TestCase):
                 self.assertEqual(log, expected[target])
                 self.assertEqual(sum(1 for line in log if line.startswith("flutter build")), 1, "each target builds once")
 
+    def test_a_build_number_is_part_of_the_version_in_the_registry(self):
+        for target, name in (("windows", "example-app_1.4.0.42_x64.msix"), ("linux", "example-app_1.4.0-42_amd64.deb")):
+            with self.subTest(target=target):
+                box = Sandbox()
+                result, log = box.run("release", target, CI_OPTIONS_JSON='{"build_number": 42}')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(any(line.startswith("publish/registry.sh") and name in line for line in log), log)
+                if target == "windows":
+                    self.assertTrue(any("--version 1.4.0.42 " in line for line in log), log)
+
     def test_an_apple_release_needs_the_signing_keychain(self):
         box = Sandbox()
         for target in ("ios", "macos"):
@@ -301,8 +311,8 @@ class PublishRefusalTests(unittest.TestCase):
         pool = "https://registry.example.org/api/packages/owner/debian/pool/stable/main"
         result, log = self.publish("registry.sh", "debian", str(deb), answers={"PUT upload": [201, ""]}, **self.REGISTRY)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(log, [f"GET {pool}/example-app/1.4.0/amd64", f"PUT {pool}/upload"])
-        result, log = self.publish("registry.sh", "debian", str(deb), "--check", answers={"GET example-app/1.4.0": [200, ""]},
+        self.assertEqual(log, [f"GET {pool}/example-app_1.4.0_amd64.deb", f"PUT {pool}/upload"])
+        result, log = self.publish("registry.sh", "debian", str(deb), "--check", answers={"GET example-app_1.4.0": [200, ""]},
                                    **self.REGISTRY)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(log), 1)

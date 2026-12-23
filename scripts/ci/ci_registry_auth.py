@@ -47,7 +47,7 @@ esac
 
 def _private_write(path: Path, content: str, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as stream:
+    with path.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(content)
     path.chmod(mode)
 
@@ -74,7 +74,7 @@ def build(root: Path, *, github_git: bool, registry_netrc: bool, gradle_maven: b
     helper = root / "git-credential-central"
     _private_write(helper, HELPER, 0o700)
     git_config = root / "gitconfig"
-    _private_write(git_config, f"[credential]\n\thelper = {helper}\n\tuseHttpPath = false\n")
+    _private_write(git_config, f"[credential]\n\thelper = {helper.as_posix()}\n\tuseHttpPath = false\n")
     netrc = ""
     if github_git:
         netrc += f"machine github.com\n  login x-access-token\n  password {github_token}\n"
@@ -88,9 +88,10 @@ def build(root: Path, *, github_git: bool, registry_netrc: bool, gradle_maven: b
         _private_write(gradle / "gradle.properties",
                        f"centralRegistryUsername={username}\ncentralRegistryReadToken={token}\n")
     for path in (home / ".netrc",):
-        if stat.S_IMODE(path.stat().st_mode) & 0o077:
+        # Windows has no group and other bits: chmod there cannot close a file, and the runner is thrown away after the job.
+        if os.name != "nt" and stat.S_IMODE(path.stat().st_mode) & 0o077:
             raise SystemExit("authentication file permissions are too open")
-    return {"auth_home": str(home), "git_config": str(git_config)}
+    return {"auth_home": home.as_posix(), "git_config": git_config.as_posix()}
 
 
 def main() -> int:
