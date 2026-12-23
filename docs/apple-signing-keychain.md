@@ -17,10 +17,27 @@ temporary signing keychain. `apple_credential_preflight.py` (preflight and TestF
   of directus-front 1.0.0_135 failed with "No signing certificate" while the identities were in the signing keychain).
   `tests/test_apple_signing_keychain.py` fails if any other script or workflow writes the default or the search list.
 - The search list is a preference of `HOME`, and a stage script runs under a private `HOME` (`actions/ci-run-script`), so
-  Xcode there does not see the list above. Before `xcodebuild`, `scripts/ci/flutter/archive-apple.sh` runs
-  `apple_signing_keychain.py for-xcode`: it puts the signing keychain on the list of that `HOME` and stops unless
-  `security find-identity -v -p codesigning` lists both an Apple Development and an Apple Distribution identity, because
-  Xcode creates a new certificate for one it does not find. No default keychain is set there.
+  `scripts/ci/flutter/archive-apple.sh` runs `apple_signing_keychain.py for-xcode`: it puts the signing keychain on the
+  list of that `HOME` and stops unless `security find-identity -v -p codesigning` lists both an Apple Development and an
+  Apple Distribution identity. No default keychain is set there. **This does not prove that Xcode finds them:** on a
+  hosted run (22 Dec 2026) the check passed and automatic signing with `-allowProvisioningUpdates` still created a new
+  certificate. Why Xcode's lookup differs there is not known.
+
+## Flutter Apple releases sign manually
+
+So that nothing can be created in the Apple account by Xcode, `apple_manual_signing.py` (run by `archive-apple.sh`) gives
+`xcodebuild` no API key and no permission to update provisioning:
+
+- the identity is the Apple Distribution one of `CI_SIGNING_KEYCHAIN` (`OTHER_CODE_SIGN_FLAGS=--keychain`; the macOS
+  package also needs a 3rd Party Mac Developer Installer identity in that keychain, else the release stops before the build);
+- the profile is an active App Store profile for the Runner's bundle id containing exactly that certificate, taken from
+  App Store Connect, else created as `ci-workflows App Store <ios|macos> <bundle id>` (an unusable one of that name is
+  replaced; no other profile is deleted and no certificate is ever created or revoked). The bundle id must be registered;
+- it is written to the profile folders of the stage's `HOME` and of the runner's own, and removed afterwards;
+- `CODE_SIGN_STYLE` and `PROVISIONING_PROFILE_SPECIFIER` are written into the checked-out project's Runner target
+  (Release) for the run, not passed to `xcodebuild`, which would apply them to pods and Swift packages too;
+- the export options are the project's `ExportOptions.plist` with `signingStyle` `manual` and these names;
+- an app extension or any other second signed target stops the release.
 
 ## For repository scripts (`.ci/release.sh` and the like)
 
@@ -38,5 +55,5 @@ Use them like this, and never change the user's default keychain or search list 
 - fastlane match: `keychain_name: ENV["CI_SIGNING_KEYCHAIN"]`, `keychain_password: ENV["CI_SIGNING_KEYCHAIN_PASSWORD"]`,
   with `readonly` and no `create_keychain`.
 
-Known limit: with automatic signing and `-allowProvisioningUpdates`, Xcode may still save a new key in the login keychain;
+Known limit: with automatic signing (not the Flutter releases above) and `-allowProvisioningUpdates`, Xcode may still save a new key in the login keychain;
 the throwaway-certificate cleanup reads only the signing keychain and cannot revoke such a certificate.

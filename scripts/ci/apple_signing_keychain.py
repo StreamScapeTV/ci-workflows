@@ -13,7 +13,7 @@ Mac stays the default (Bitwarden, docker login and agents keep using it). The on
 not Xcode's lookup), so the keychain is appended after the user's own entries for the job and taken out again before it
 is deleted. A repository test fails if any other script or workflow sets the user default keychain or search list.
 
-As a program, ``apple_signing_keychain.py for-xcode`` prepares the current ``HOME`` for Xcode's automatic signing: see
+As a program, ``apple_signing_keychain.py for-xcode`` prepares the current ``HOME`` for an Xcode build: see
 ``for_xcode``.
 """
 from __future__ import annotations
@@ -126,8 +126,8 @@ def for_xcode(keychain: Path, home: Path, command: Command = _security) -> list[
     """Put the job's keychain on the search list of ``home`` and return the identity kinds Xcode would not find.
 
     A stage script runs under a private HOME, and the search list is a preference of HOME, so the list the signing step
-    wrote for the runner's own HOME is not the one Xcode reads there. Xcode creates a new certificate in the Apple account
-    for an identity it does not find, so the caller must not run it unless this returns nothing.
+    wrote for the runner's own HOME is not the one read there. What ``security`` lists is not proof of what Xcode finds
+    (docs/apple-signing-keychain.md), so a caller must not rely on this to keep Xcode from creating a certificate.
     """
     (home / "Library" / "Preferences").mkdir(parents=True, exist_ok=True)  # without it the list is silently not saved
     SigningKeychain(keychain, command).add_to_search_list()
@@ -141,7 +141,7 @@ def main(argv: list[str]) -> int:
         return 2
     missing = for_xcode(Path(os.environ[ENV_PATH]), Path(os.environ["HOME"]))
     for kind in missing:
-        print(f"no {kind} identity is visible to Xcode: not building, so that it creates no certificate", file=sys.stderr)
+        print(f"no {kind} identity is visible to Xcode: not building", file=sys.stderr)
     return 1 if missing else 0
 
 
