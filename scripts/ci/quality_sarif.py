@@ -6,7 +6,8 @@
 
 * converts the output of tools without SARIF (lizard, ``dart analyze``, custom_lint, PMD CPD XML, Code Climate
   JSON of knip and Periphery, ESLint JSON, dependency-cruiser JSON, import-linter, vulture) to SARIF;
-* normalizes every SARIF file: paths relative to the project, and a stable ``qualityFingerprint/v1`` in
+* normalizes every SARIF file: paths relative to the project, a finding in a project file outside ``--tracked`` (the
+  ``git ls-files`` list) dropped, so a tool that walks a folder never reports agent worktrees or git-ignored files, and a stable ``qualityFingerprint/v1`` in
   ``partialFingerprints`` (analyzer, rule, path and message with numbers removed, so a line move or a changed
   metric keeps the same finding);
 * writes ``summary.json`` and ``report.json``, the runs Agent State records (``quality_runs.py``), and exits 1 only when a tool crashed or its output could not be read.
@@ -30,6 +31,8 @@ import quality_runs  # noqa: E402
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 FINGERPRINT = "qualityFingerprint/v1"
+# Analyzers of the Git history: a finding may name a file deleted since, so the tracked-files filter does not apply.
+HISTORY = {"gitleaks"}
 
 
 def finding(rule: str, level: str, message: str, path: str | None = None, line: int | None = None,
@@ -162,11 +165,19 @@ def relative(uri: str, root: Path) -> str:
     return path[2:] if path.startswith("./") else path
 
 
-def normalize(analyzer: str, sarif: dict, root: Path) -> dict:
-    """Relative paths and a stable fingerprint for every result (a repeated equal finding gets an index)."""
+def untracked(paths: list[str], tracked: set[str] | None) -> bool:
+    """The finding's first location is a file of the project that is not tracked."""
+    return (tracked is not None and bool(paths) and not os.path.isabs(paths[0]) and not paths[0].startswith("../")
+            and paths[0] not in tracked)
+
+
+def normalize(analyzer: str, sarif: dict, root: Path, tracked: set[str] | None = None) -> dict:
+    """Relative paths and a stable fingerprint for every result (a repeated equal finding gets an index); with
+    ``tracked`` a result whose first location is a project file outside it is dropped."""
     sarif["version"], sarif["$schema"] = "2.1.0", SCHEMA
     for run in sarif.setdefault("runs", []):
         seen: dict[str, int] = {}
+        kept = []
         for result in run.setdefault("results", []):
             paths = []
             for location in result.get("locations") or []:
@@ -174,12 +185,16 @@ def normalize(analyzer: str, sarif: dict, root: Path) -> dict:
                 if "uri" in artifact:
                     artifact["uri"] = relative(str(artifact["uri"]), root)
                     paths.append(artifact["uri"])
+            if untracked(paths, tracked):
+                continue
+            kept.append(result)
             message = re.sub(r"\d+", "0", str((result.get("message") or {}).get("text", "")))
             base = hashlib.sha256("\x1f".join([analyzer, str(result.get("ruleId", "")), *sorted(set(paths)),
                                                message]).encode()).hexdigest()[:32]
             seen[base] = seen.get(base, 0) + 1
             key = base if seen[base] == 1 else hashlib.sha256(f"{base}\x1f{seen[base]}".encode()).hexdigest()[:32]
             result.setdefault("partialFingerprints", {})[FINGERPRINT] = key
+        run["results"] = kept
     return sarif
 
 
@@ -221,8 +236,9 @@ def build(name: str, parts: list[dict], out: Path) -> tuple[dict | None, bool, s
     return sarif, complete, "" if complete else "the tool reported files it could not analyze"
 
 
-def finish(out: Path, root: Path) -> int:
+def finish(out: Path, root: Path, tracked: Path | None = None) -> int:
     analyzers, failed = [], []
+    files = set(tracked.read_text(encoding="utf-8").splitlines()) if tracked else None
     for name, parts in read_runs(out).items():
         entry = {"name": name, "ran": any(p["status"] != "skipped" for p in parts),
                  "version": next((p["version"] for p in parts if p["version"]), "") or None, "complete": False,
@@ -243,7 +259,11 @@ def finish(out: Path, root: Path) -> int:
             entry["note"] = str(error)
             analyzers.append(entry)
             continue
-        sarif = normalize(name, sarif, root)
+        found = sum(len(r.get("results") or []) for r in sarif.get("runs", []))
+        sarif = normalize(name, sarif, root, None if name in HISTORY else files)
+        dropped = found - sum(len(r["results"]) for r in sarif["runs"])
+        if dropped:
+            print(f"quality: {name}: dropped {dropped} findings outside the tracked files")
         (out / f"{name}.sarif").write_text(json.dumps(sarif, indent=1) + "\n", encoding="utf-8")
         entry.update(complete=complete and len({p["status"] for p in parts}) == 1, sarif=f"{name}.sarif",
                      results=sum(len(r.get("results", [])) for r in sarif["runs"]), note=entry["note"] or note)
@@ -264,8 +284,9 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("finish", help="convert, normalize and summarize <out>")
     run.add_argument("--out", required=True, type=Path)
     run.add_argument("--root", default=".", type=Path)
+    run.add_argument("--tracked", type=Path, help="the tracked files (git ls-files), one per line")
     args = parser.parse_args(argv)
-    return finish(args.out, args.root)
+    return finish(args.out, args.root, args.tracked)
 
 
 if __name__ == "__main__":

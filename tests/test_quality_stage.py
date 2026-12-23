@@ -16,7 +16,10 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import quality_sarif as qs  # noqa: E402
 
 SYSTEM_TOOLS = ("bash", "sh", "git", "head", "mkdir", "rm", "cat", "dirname", "find", "grep", "env", "sed", "tr",
-                "ls", "chmod", "printf")
+                "ls", "chmod", "printf", "awk")
+# The tracked files of the fixture project: every finding of the stubs below names one of them.
+TRACKED = ("lib/a.dart", "lib/b.dart", "pubspec.lock", "App/A.swift", "app/A.kt", "app/main.py", "src/a.ts",
+           "src/old.ts", "src/ui/a.ts", "src/db/b.ts")
 LIZARD = "./lib/a.dart:3: warning: build has 80 NLOC, 16 CCN, 400 token, 3 PARAM, 90 length, 0 ND\n"
 CPD = """<?xml version="1.0"?><pmd-cpd xmlns="https://pmd-code.org/schema/cpd-report">
 <duplication lines="12" tokens="140"><file line="10" endline="21" path="{root}/lib/a.dart"/>
@@ -40,14 +43,17 @@ def sarif_with(uri: str, rule: str = "R1", text: str = "a finding") -> str:
          "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": 2}}}]}]}]})
 
 
-def stub(path: Path, stdout: str = "", code: int = 0, write_flag: str = "", write: str = "") -> None:
-    """A Python stub: prints its version, or stdout, and may write a file named by an argument."""
+def stub(path: Path, stdout: str = "", code: int = 0, write_flag: str = "", write: str = "", log: str = "") -> None:
+    """A Python stub: prints its version, or stdout, and may write a file named by an argument; with log it appends
+    its name and arguments (a JSON list) to that file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"""#!{sys.executable}
-import sys
+import json, sys
 args = sys.argv[1:]
 if args[:1] in (["--version"], ["version"]):
     print("{path.name} 9.9.9"); sys.exit(0)
+if {log!r}:
+    open({log!r}, "a").write(json.dumps([{path.name!r}] + args) + "\\n")
 flag, body = {write_flag!r}, {write!r}
 if flag:
     for i, a in enumerate(args):
@@ -66,8 +72,9 @@ class QualityStageScripts(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.project = self.tmp / "project"
-        (self.project / "lib").mkdir(parents=True)
-        (self.project / "lib/a.dart").write_text("void main() {}\n")
+        for name in TRACKED:
+            (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / name).write_text("x\n")
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         subprocess.run(["git", "add", "."], cwd=self.project, check=True)
         self.root = os.path.realpath(self.project)
@@ -256,6 +263,146 @@ class QualityStageScripts(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertFalse((self.project / ".quality/swiftlint.sarif").exists())
         self.assertTrue(first)
+
+
+KINDS = {"flutter": ["lizard", "cpd", "osv", "gitleaks", "flutter-analyze", "custom-lint"],
+         "xcode": ["swiftlint"], "swiftpm": ["swiftlint"], "gradle": ["detekt"],
+         "node": ["eslint", "knip", "dependency-cruiser"], "python": ["ruff", "vulture"]}
+
+
+class TrackedFilesOnly(unittest.TestCase):
+    """Every analyzer reads only the tracked files: an agent worktree under .worktrees/, a git-ignored folder and an
+    untracked file are never passed to a tool, and a finding a tool reports there anyway is dropped (CW#1313)."""
+    OUTSIDE = (".worktrees/copy/", "ignored/", "untracked/")
+
+    def setUp(self) -> None:
+        stage = QualityStageScripts("run_kind")
+        stage.setUp()
+        self.addCleanup(stage.doCleanups)
+        self.stage, self.project, self.bin, self.root = stage, stage.project, stage.bin, stage.root
+        (self.project / ".gitignore").write_text(".worktrees/\nignored/\n")
+        (self.project / "pubspec.yaml").write_text("dev_dependencies:\n  custom_lint: ^0.7.0\n")
+        subprocess.run(["git", "add", ".gitignore", "pubspec.yaml"], cwd=self.project, check=True)
+        for prefix in self.OUTSIDE:  # the same files again, outside the tracked ones
+            for name in TRACKED:
+                (self.project / prefix / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.project / prefix / name).write_text("x\n")
+        self.log = self.stage.tmp / "calls.jsonl"
+
+    def both(self, path: str) -> list[str]:
+        """A finding's path in the tracked file and in each copy outside the tracked files."""
+        return [path] + [prefix + path for prefix in self.OUTSIDE]
+
+    def tools(self) -> None:
+        """Stubs of every analyzer, each reporting one finding in a tracked file and the same in every copy."""
+        log, root = str(self.log), self.root
+
+        def sarif(path: str, rule: str) -> str:
+            return json.dumps({"version": "2.1.0", "runs": [{"tool": {"driver": {"name": rule}}, "results": [
+                {"ruleId": rule, "level": "warning", "message": {"text": "a finding"}, "locations": [
+                    {"physicalLocation": {"artifactLocation": {"uri": f"{root}/{p}"}, "region": {"startLine": 2}}}]}
+                for p in self.both(path)]}]})
+        stub(self.bin / "lizard", log=log, code=1, stdout="".join(LIZARD.replace("./lib/a.dart", f"./{p}")
+                                                                  for p in self.both("lib/a.dart")))
+        stub(self.bin / "pmd", log=log)
+        stub(self.bin / "osv-scanner", log=log, code=1, stdout=sarif("pubspec.lock", "GHSA-1"))
+        # gitleaks reads the Git history: a secret in a file deleted since is still reported
+        stub(self.bin / "gitleaks", log=log, write_flag="--report-path", write=json.dumps({"version": "2.1.0", "runs": [
+            {"tool": {"driver": {"name": "gitleaks"}}, "results": [{"ruleId": "key", "message": {"text": "a secret"},
+             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "deleted/secret.txt"}}}]}]}]}))
+        stub(self.bin / "flutter", log=log)
+        analyze = "".join(f"WARNING|STATIC_WARNING|UNUSED_LOCAL_VARIABLE|{root}/{p}|2|7|1|unused\n"
+                          for p in self.both("lib/a.dart"))
+        custom_lint = "".join(f"  {p}:4:6 • Avoid print • avoid_print_custom • WARNING\n" for p in self.both("lib/a.dart"))
+        (self.bin / "dart").write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+if args[:1] == ["--version"]:
+    print("Dart SDK version: 3.9.0"); sys.exit(0)
+open({log!r}, "a").write(json.dumps(["dart " + args[0]] + args[1:]) + "\\n")
+sys.stdout.write({analyze!r} if args[0] == "analyze" else {custom_lint!r})
+sys.exit(3 if args[0] == "analyze" else 1)
+""")
+        (self.bin / "dart").chmod(0o755)
+        stub(self.bin / "swiftlint", log=log, code=2, stdout=sarif("App/A.swift", "force_cast"))
+        stub(self.bin / "detekt-cli", log=log, code=2, write_flag="sarif:", write=sarif("app/A.kt", "MagicNumber"))
+        stub(self.bin / "ruff", log=log, stdout=sarif("app/main.py", "F401"))
+        stub(self.bin / "vulture", log=log, code=3, stdout="".join(
+            f"./{p}:12: unused function 'helper' (60% confidence)\n" for p in self.both("app/main.py")))
+        stub(self.bin / "npm", log=log)
+        node = self.project / "node_modules/.bin"
+        stub(node / "eslint", log=log, code=1, stdout=json.dumps([
+            {"filePath": f"{root}/{p}", "messages": [{"ruleId": "no-unused-vars", "severity": 2, "message": "unused",
+                                                      "line": 3, "column": 7}]} for p in self.both("src/a.ts")]))
+        stub(node / "knip", log=log, stdout=json.dumps([
+            {"check_name": "Unused files", "description": p, "severity": "major",
+             "location": {"path": p, "lines": {"begin": 1}}} for p in self.both("src/old.ts")]))
+        stub(node / "depcruise", log=log, code=1, stdout=json.dumps({"summary": {"violations": [
+            {"from": p, "to": "src/db/b.ts", "rule": {"name": "no-ui-to-db", "severity": "error"}}
+            for p in self.both("src/ui/a.ts")]}}))
+        (self.project / ".dependency-cruiser.js").write_text("module.exports = {};\n")
+        subprocess.run(["git", "add", ".dependency-cruiser.js"], cwd=self.project, check=True)
+
+    def run_all(self) -> dict[str, list[str]]:
+        """Runs every kind; the arguments of each tool (the last call of it)."""
+        self.tools()
+        calls: dict[str, list[str]] = {}
+        for kind in KINDS:
+            self.log.unlink(missing_ok=True)
+            result, summary = self.stage.run_kind(kind)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.stage.assert_ran(summary, KINDS[kind])
+            for line in self.log.read_text().splitlines():
+                call = json.loads(line)
+                calls[call[0]] = call[1:]
+        return calls
+
+    def test_no_analyzer_is_given_a_file_outside_the_tracked_files(self):
+        calls = self.run_all()
+        listed = (self.project / ".quality/raw/files.txt").read_text().splitlines()  # lizard and PMD CPD read it
+        self.assertIn("app/main.py", listed)
+        self.assertFalse([name for name in listed if name.startswith(self.OUTSIDE)])
+        for tool, arguments in calls.items():
+            for i, argument in enumerate(arguments):
+                if any(prefix.rstrip("/") in argument for prefix in self.OUTSIDE):  # only to skip a folder
+                    self.assertEqual((tool, arguments[i - 1]), ("eslint", "--ignore-pattern"), argument)
+        self.assertEqual(calls["dart analyze"], ["--format=machine", "lib", "pubspec.yaml"])
+        self.assertEqual(calls["swiftlint"][-2:], ["--force-exclude", "App/A.swift"])
+        self.assertEqual(calls["detekt-cli"][calls["detekt-cli"].index("--input") + 1], "app/A.kt")
+        self.assertEqual(calls["vulture"][-1], "app/main.py")
+        self.assertEqual(calls["depcruise"][-5:], [".dependency-cruiser.js", "src/a.ts", "src/db/b.ts", "src/old.ts",
+                                                   "src/ui/a.ts"])
+        eslint = calls["eslint"]
+        self.assertEqual(eslint[-1], ".")
+        self.assertEqual([eslint[i + 1] for i, a in enumerate(eslint) if a == "--ignore-pattern"][:2],
+                         [".worktrees/", "ignored/"])
+        self.assertEqual(calls["gitleaks"][:2], ["git", "--log-opts=HEAD"])
+
+    def test_findings_outside_the_tracked_files_are_dropped(self):
+        self.tools()
+        for kind, names in KINDS.items():
+            with self.subTest(kind=kind):
+                result, _ = self.stage.run_kind(kind)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                for name in names:
+                    if name in ("cpd", "gitleaks"):
+                        continue
+                    found = self.stage.assert_sarif(name, 1)
+                    uri = found[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                    self.assertFalse(uri.startswith(self.OUTSIDE), (name, uri))
+                    self.assertIn(f"quality: {name}: dropped 3 findings outside the tracked files", result.stdout)
+                gitleaks = self.stage.assert_sarif("gitleaks", 1)[0]
+                self.assertEqual(gitleaks["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+                                 "deleted/secret.txt")
+
+    def test_an_analyzer_without_tracked_files_of_its_language_is_skipped(self):
+        self.tools()
+        subprocess.run(["git", "rm", "-q", "--cached", "app/A.kt"], cwd=self.project, check=True)
+        result, summary = self.stage.run_kind("gradle")  # the copies of A.kt under .worktrees/ and ignored/ remain
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("quality: detekt skipped (no tracked *.kt *.kts)", result.stdout)
+        self.assertEqual({a["name"]: a for a in summary["analyzers"]}["detekt"]["note"], "no tracked *.kt *.kts")
+        self.assertNotIn("detekt-cli", self.log.read_text())
 
 
 class Converter(unittest.TestCase):
