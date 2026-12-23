@@ -16,7 +16,7 @@ KINDS = {"flutter": ("lint", "build", "test", "ui-test", "quality", "release"),
          "xcode": ("lint", "build", "test", "ui-test", "quality", "release"),
          "swiftpm": ("lint", "build", "test", "quality"), "gradle": ("lint", "build", "test", "ui-test", "quality", "release"),
          "node": ("lint", "build", "test", "quality", "release"), "python": ("lint", "build", "test", "quality", "release"),
-         "dotnet": ("lint", "build", "test", "release")}
+         "dotnet": ("lint", "build", "test", "quality", "release")}
 OCI = ("node", "python", "dotnet")
 
 
