@@ -21,7 +21,6 @@ workflows:
   ci_dotnet_stage: .github/workflows/ci-dotnet-stage.yml
   ci_dotnet_rehearsal_stage: .github/workflows/ci-dotnet-rehearsal-stage.yml
   ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
-  github_issue_dependency_projection: .github/workflows/github-issue-dependency-projection.yml
   vault_sync: .github/workflows/vault-sync.yml
   self_check: .github/workflows/self-check.yml
   prepare_release: .github/workflows/prepare-release.yml
@@ -99,14 +98,12 @@ scripts:
   s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
-  github_issue_dependency_projection: scripts/ci/github_issue_dependency_projection.py
   repository_test_fixtures: scripts/ci/repository_test_fixtures.py
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py
   repository_macos_netrc: scripts/ci/repository_macos_netrc.py
   apple_credential_preflight: scripts/ci/apple_credential_preflight.py
   apple_development_certificate_cleanup: scripts/ci/apple_development_certificate_cleanup.py
   central_ci_request: scripts/ci/central_ci_request.py
-  agent_state_rpc: scripts/ci/agent_state_rpc.py
   quality_report: scripts/ci/quality_report.py
   quality_family: scripts/ci/quality_family.py
   quality_architecture: scripts/ci/quality_architecture.py

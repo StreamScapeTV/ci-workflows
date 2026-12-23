@@ -326,7 +326,7 @@ class StageLadderTests(unittest.TestCase):
             self.assertNotIn("stub quality args", log)
 
     def test_quality_reads_no_quality_specific_secret(self) -> None:
-        # owner, 3 Dec 2026: no QUALITY_UPLOAD_URL/TOKEN; the upload is ci-workflows #1291.
+        # owner, 3 Dec 2026: no QUALITY_UPLOAD_URL/TOKEN; the older entry uploads nothing (ASS#829).
         for name in ("repository.yml", "repository-plan.yml", "central-ci-dispatch.yml"):
             self.assertNotIn("QUALITY_UPLOAD", (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
         for path in (ROOT / "docs").rglob("*.md"):

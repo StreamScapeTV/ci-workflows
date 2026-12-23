@@ -229,8 +229,6 @@ class RepositoryWorkflowTests(unittest.TestCase):
                     "OBSERVED_SOURCE_SHA": observed_source_sha,
                     "NORMALIZED_INPUTS": json.dumps(normalized_inputs, sort_keys=True, separators=(",", ":")),
                     "CONTRACT": str(CONTRACT),
-                    "AGENT_STATE_SUPABASE_URL": "https://agent-state.invalid",
-                    "AGENT_STATE_SUPABASE_SECRET_KEY": "fixture-secret",
                     "GITHUB_OUTPUT": str(output),
                 },
                 text=True,
@@ -1133,8 +1131,6 @@ printf 'GIT_TERMINAL_PROMPT=%s\\n' "${GIT_TERMINAL_PROMPT:-}"
             "S3_GITHUB_TRANSPORT_SECRET_KEY",
             "S3_ENDPOINT",
             "S3_BUCKET",
-            "AGENT_STATE_SUPABASE_URL",
-            "AGENT_STATE_SUPABASE_SECRET_KEY",
         ):
             self.assertNotIn(forbidden, execute_env)
 
