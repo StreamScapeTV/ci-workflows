@@ -450,6 +450,8 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         identity = steps[names.index("Prepare ephemeral Apple Distribution signing identity")]["env"]
         for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
             self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
+        for name in ("APPLE_INSTALLER_P12_BASE64", "APPLE_INSTALLER_P12_PASSWORD"):
+            self.assertEqual(identity[f"CI_{name}"], "${{ env.FLUTTER_TARGET == 'macos' && secrets.%s || '' }}" % name)
         check = steps[names.index("Refuse an already published version")]["env"]
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
         self.assertIn("inputs.kind == 'flutter'", jobs["build"]["env"]["FLUTTER_TARGET"])

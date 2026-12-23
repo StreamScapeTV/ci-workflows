@@ -71,6 +71,10 @@ name: Central CI kind release
         required: false
       APPLE_DEVELOPMENT_P12_PASSWORD:
         required: false
+      APPLE_INSTALLER_P12_BASE64:
+        required: false
+      APPLE_INSTALLER_P12_PASSWORD:
+        required: false
       GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64:
         required: false
       ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
@@ -332,6 +336,8 @@ jobs:
           # The permanent development identity, so automatic signing creates no new certificate.
           CI_APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets.APPLE_DEVELOPMENT_P12_BASE64 }}
           CI_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPMENT_P12_PASSWORD }}
+          CI_APPLE_INSTALLER_P12_BASE64: ${{ env.FLUTTER_TARGET == 'macos' && secrets.APPLE_INSTALLER_P12_BASE64 || '' }}
+          CI_APPLE_INSTALLER_P12_PASSWORD: ${{ env.FLUTTER_TARGET == 'macos' && secrets.APPLE_INSTALLER_P12_PASSWORD || '' }}
         run: |
           set -Eeuo pipefail
           python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup | tee "${RUNNER_TEMP}/apple-signing.txt"
