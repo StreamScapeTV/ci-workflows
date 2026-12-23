@@ -272,7 +272,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev dpkg-dev
+          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev dpkg-dev
 
       # The upload keystore as android.yml has it: written from the repository secrets under RUNNER_TEMP, and the project's
       # Gradle build reads CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH / _PASSWORD / _KEY_ALIAS / _KEY_PASSWORD. A machine keeps its own.

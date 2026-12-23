@@ -370,7 +370,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update -q
-          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev xvfb dpkg-dev
+          sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev xvfb dpkg-dev
 
       # Not secrets: the same variables ci-run-script sets for a stage script, set once for the stages of the job.
       - name: Export the options as the environment of the stage scripts

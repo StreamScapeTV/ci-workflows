@@ -6,5 +6,7 @@ name="$1"; root="$(mktemp -d)"; trap 'rm -rf "${root}"' EXIT; bundle=build/linux
 mkdir -p "${root}/DEBIAN" "${root}/opt/${name}" "${root}/usr/bin" && chmod -R u+rwX,go+rX,go-w "${root}" && cp -R "${bundle}/." "${root}/opt/${name}/"
 exe="$(find "${bundle}" -maxdepth 1 -type f -perm -u+x | head -n 1)"; test -n "${exe}" || { echo "no executable in ${bundle}" >&2; exit 2; }
 ln -s "/opt/${name}/$(basename "${exe}")" "${root}/usr/bin/${name}"
-printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: %s\nDepends: libgtk-3-0\nDescription: %s\n' "${name}" "${CI_VERSION}" "${name}" "${name}" > "${root}/DEBIAN/control"
+# flutter_secure_storage opens libsecret when the app starts
+depends=libgtk-3-0; if compgen -G "${bundle}/lib/libflutter_secure_storage_linux*" > /dev/null; then depends="${depends}, libsecret-1-0"; fi
+printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: %s\nDepends: %s\nDescription: %s\n' "${name}" "${CI_VERSION}" "${name}" "${depends}" "${name}" > "${root}/DEBIAN/control"
 dpkg-deb --root-owner-group --build "${root}" "$2"
