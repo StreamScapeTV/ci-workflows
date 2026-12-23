@@ -16,7 +16,7 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (stays on `library-package-release.yml`) |
   | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
   | node, python | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
-  | dotnet | ✓ | ✓ | ✓ | – | – | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
+  | dotnet | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
 
   Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
   `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
@@ -50,6 +50,7 @@ the project has its configuration:
 | xcode, swiftpm | SwiftLint `--reporter sarif` (`swiftlint`), Periphery (`periphery`) | Periphery: `.periphery.yml` |
 | gradle | detekt `--report sarif:` (`detekt`), with `detekt.yml` or `config/detekt/detekt.yml` when present | – |
 | node | the project's ESLint (`eslint`), knip (`knip`), dependency-cruiser (`dependency-cruiser`) | dependency-cruiser: `.dependency-cruiser.{js,cjs,mjs,json}` |
+| dotnet | – (the common analyzers; CPD over `cs` and `typescript`; no Roslyn SARIF, as it needs a restore and build) | – |
 | python | ruff `--output-format sarif` (`ruff`), vulture (`vulture`), import-linter (`import-linter`) | import-linter: `.importlinter`, or `[tool.importlinter]` / `[importlinter]` in `pyproject.toml` / `setup.cfg` |
 
 Every analyzer reads only the repository's **tracked files**, never agent worktrees under `.worktrees/` or another
@@ -275,7 +276,7 @@ and always for iptv-apple, iptv-android and streamscape-media.
 - **Agent State:** the workflow name is `ci_kind + '-' + operation` (for example `flutter-test`). `remote_run` sends
   `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and `build_number`.
 - **ci-broker:** add the `<kind>-<stage>` names to its workflow allow-list (for the quality stage:
-  `flutter-quality`, `xcode-quality`, `swiftpm-quality`, `gradle-quality`, `node-quality`, `python-quality`).
+  `flutter-quality`, `xcode-quality`, `swiftpm-quality`, `gradle-quality`, `node-quality`, `python-quality`, `dotnet-quality`).
 - **Agent State (flutter targets):** a release job's options should carry `package_registry` (global) and the project's
   `cloudflare_project` / `cloudflare_domain`; until they do, windows and linux use the variable `PACKAGE_REGISTRY` on
   GitHub, and web fails with the script's message.

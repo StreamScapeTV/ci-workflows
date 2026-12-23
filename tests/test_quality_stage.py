@@ -209,6 +209,16 @@ class QualityStageScripts(unittest.TestCase):
         self.assertEqual([(f["rule"], f["file"], f["severity"]) for f in report["ruff"]["findings"]], [("F401", "app/main.py", "medium")])
         self.assertTrue(all(r["scope"] == "repository" and r["observed_at"] <= r["finished_at"] for r in report.values()))
 
+    def test_dotnet(self):
+        self.common_stubs()
+        log = self.stage_log = self.tmp / "calls.jsonl"
+        stub(self.bin / "pmd", stdout=CPD.format(root=self.root), code=4, log=str(log))
+        result, summary = self.run_kind("dotnet")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks"])
+        languages = [json.loads(l)[json.loads(l).index("--language") + 1] for l in log.read_text().splitlines()]
+        self.assertEqual(languages, ["cs", "typescript"])
+
     def test_architecture_tools_run_only_with_their_config(self):
         self.common_stubs()
         stub(self.bin / "ruff", stdout=sarif_with("app/main.py"))
@@ -267,7 +277,7 @@ class QualityStageScripts(unittest.TestCase):
 
 KINDS = {"flutter": ["lizard", "cpd", "osv", "gitleaks", "flutter-analyze", "custom-lint"],
          "xcode": ["swiftlint"], "swiftpm": ["swiftlint"], "gradle": ["detekt"],
-         "node": ["eslint", "knip", "dependency-cruiser"], "python": ["ruff", "vulture"]}
+         "node": ["eslint", "knip", "dependency-cruiser"], "python": ["ruff", "vulture"], "dotnet": []}
 
 
 class TrackedFilesOnly(unittest.TestCase):
