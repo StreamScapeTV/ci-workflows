@@ -67,14 +67,6 @@ jobs:
     runs-on: ${{ fromJSON(inputs.options).runner_label }}
     timeout-minutes: 180
     steps:
-      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
-      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
-      - name: Select the newest stable Xcode
-        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: latest-stable
-
       - name: stage lint requested
         if: ${{ inputs.stage == 'lint' }}
         shell: bash
@@ -95,6 +87,14 @@ jobs:
         if: ${{ inputs.stage == 'quality' }}
         shell: bash
         run: echo "quality is part of this request"
+
+      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
+      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
+      - name: Select the newest stable Xcode
+        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
 
       # GitHub's Windows runner (a flutter windows target) runs every step in Git Bash; the shared steps call python3,
       # which it names python.

@@ -191,14 +191,6 @@ jobs:
       FLUTTER_TARGET: ${{ inputs.kind == 'flutter' && (fromJSON(inputs.options).product_target || 'android') || '' }}
       KIND: ${{ inputs.kind }}
     steps:
-      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
-      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
-      - name: Select the newest stable Xcode
-        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
-        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
-        with:
-          xcode-version: latest-stable
-
       - name: stage lint requested
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
         shell: bash
@@ -218,6 +210,14 @@ jobs:
         if: ${{ contains(fromJSON(inputs.stages), 'release') }}
         shell: bash
         run: echo "release is part of this request"
+
+      # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
+      # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
+      - name: Select the newest stable Xcode
+        if: ${{ runner.os == 'macOS' && runner.environment == 'github-hosted' }}
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
 
       # GitHub's Windows runner (a flutter windows target) runs every step in Git Bash; the shared steps call python3, which it names python.
       - name: Provide python3 on Windows
