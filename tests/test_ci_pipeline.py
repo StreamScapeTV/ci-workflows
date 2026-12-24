@@ -243,6 +243,16 @@ class OrderOfTheStages(unittest.TestCase):
         self.assertIn("lint", done.stderr)
 
 
+class PinnedPython(unittest.TestCase):
+    def test_a_python_job_sets_up_the_sources_python_version_before_any_stage(self):
+        found = names()
+        setup = steps()[found.index("Set up Python (source .python-version)")]
+        self.assertEqual(setup["with"], {"python-version-file": "source/.python-version"})
+        self.assertIn("inputs.kind == 'python'", setup["if"])
+        self.assertIn("hashFiles('source/.python-version') != ''", setup["if"])
+        self.assertLess(found.index(setup["name"]), found.index("Start lint in the background"))
+
+
 class PlanChecks(unittest.TestCase):
     OPTIONS = json.dumps({"runner_label": "ubuntu-latest", "version": "1.2.3"})
 
@@ -474,6 +484,11 @@ class StageRunner(unittest.TestCase):
         self.assertEqual(subprocess.run(["bash", str(ROOT / "scripts/ci/ci_pipeline_stage.sh"), "run", "build"], env=env, capture_output=True).returncode, 2)
 
 
+def env_without_job_options() -> dict:
+    """This process's environment without the CI_* variables of the job that runs the suite: they steer the stage scripts."""
+    return {name: value for name, value in os.environ.items() if not name.startswith("CI_")}
+
+
 class FakeTools(unittest.TestCase):
     """A project directory and fake npm, node and python3 that record what they are asked to do."""
 
@@ -486,7 +501,7 @@ class FakeTools(unittest.TestCase):
         self.calls = self.tmp / "calls"
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", CALLS=str(self.calls), TMPDIR=str(self.tmp))
+        self.env = dict(env_without_job_options(), PATH=f"{self.bin}:{os.environ['PATH']}", CALLS=str(self.calls), TMPDIR=str(self.tmp))
 
     def tool(self, name: str, body: str) -> None:
         path = self.bin / name

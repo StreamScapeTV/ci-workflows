@@ -26,7 +26,7 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   tool commands only, for example `flutter pub get` + `flutter test`. Options reach it as environment variables
   (`CI_PRODUCT_TARGET`, `CI_SCHEME`, `CI_DESTINATION`, `CI_TEST_PLAN`, `CI_TEST_SELECTORS`, `CI_VERSION`,
   `CI_BUILD_NUMBER`, `CI_OUT`). Exit 78 reports a stage skipped. Everything shared stays in YAML and the composite
-  actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node), the Loki log
+  actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node, setup-python), the Loki log
   stream, and running the script with its log. `<kind>-quality` and `<kind>-ui-test` call the reusable `ci-kind-stage.yml`.
 - **Test selectors:** `options.test_selectors` reaches `test.sh` as `CI_TEST_SELECTORS`, split at spaces; empty runs the
   whole suite. A selector is a test file or folder (flutter), a file or node id (pytest), an argument of the project's
@@ -165,7 +165,7 @@ secrets (`TS_OAUTH_CLIENT_ID`/`TS_OAUTH_SECRET`, `FORGEJO_REGISTRY_USERNAME` + `
 | `registry-swift` | SwiftPM registry config + netrc for git.faruqi.dev; private Git packages via `ci-setup` | xcode, swiftpm, flutter |
 | `registry-oci` | `~/.docker/config.json` (docker/buildah/podman pull) | node, python, dotnet |
 | `registry-helm` | Helm OCI registry config (`helm dependency build`, `helm pull oci://…`) | node, python, dotnet |
-| `setup-flutter` / setup-java / setup-node | toolchains | flutter / gradle, flutter / node |
+| `setup-flutter` / setup-java / setup-node / setup-python | toolchains | flutter / gradle, flutter / node / python |
 | `ci-run-script` | runs the one stage script, output to the Loki-streamed log | `ci-kind-stage.yml` (the pipeline uses `ci_pipeline_stage.sh`) |
 | `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release |
 
@@ -357,6 +357,8 @@ step alone is a pipeline with that one stage.
   image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
   the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
   the upload, with a token made then (the job's first token lasts one hour).
+- **Python version:** a python job on a GitHub-hosted runner sets up the source's `.python-version` when it has one, so
+  `python3` and the job's `.venv` are that version; without the file they are the runner image's.
 - **Caches:** a lint-only Xcode job neither restores nor saves the compilation cache.
 - **No repeated work (NS-51.8):** `scripts/ci/node-install.sh` runs `npm ci` once per job (lint, build and test share
   `node_modules`; a stamp of the lockfile, `package.json` and the Node version says it is current); `scripts/ci/python-venv.sh` keeps
