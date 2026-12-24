@@ -183,6 +183,12 @@ class FlutterTargetScriptTests(unittest.TestCase):
                 if target == "windows":
                     self.assertTrue(any("--version 1.4.0.42 " in line for line in log), log)
 
+    def test_a_version_with_its_build_number_is_split(self):
+        box = Sandbox()
+        result, log = box.run("release", "android", CI_VERSION="1.4.0_45", CI_BUILD_NUMBER="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("flutter build appbundle --release --build-name 1.4.0 --build-number 45", log)
+
     def test_an_apple_release_on_github_needs_the_signing_keychain(self):
         box = Sandbox()
         for target in ("ios", "macos"):
