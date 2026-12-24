@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Flutter lint: the format, then the analyzer with every finding fatal (what `flutter analyze` fails for).
+# shellcheck disable=SC2154  # report_dir and tool_code come from report-common.sh
 set -euo pipefail
 . "$(dirname "$0")/../report-common.sh"
 flutter pub get

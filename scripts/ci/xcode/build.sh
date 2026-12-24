@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Xcode build of CI_SCHEME for the simulator of CI_PRODUCT_TARGET (ios, tvos) or macOS, unsigned.
+# shellcheck disable=SC2154  # report_dir and tool_code come from report-common.sh
 set -euo pipefail
 . "$(dirname "$0")/../xcode-common.sh"
 . "$(dirname "$0")/../report-common.sh"

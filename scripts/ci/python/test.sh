@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Python tests in the job's one .venv (python-venv.sh): the build's venv is reused when present, else it is created.
+# shellcheck disable=SC2154  # report_dir and tool_code come from report-common.sh
 set -euo pipefail
 read -r -a selectors <<< "${CI_TEST_SELECTORS:-}"
 test -n "${CI_TEST_SELECTORS:-}" || git ls-files | grep -Eq '(^|/)(test_[^/]*|[^/]*_test)\.py$' || { echo "no tracked test files: nothing to test"; exit 78; }

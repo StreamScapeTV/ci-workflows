@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Gradle unit tests (the test tasks compile only what they need).
+# shellcheck disable=SC2154  # report_dir and tool_code come from report-common.sh
 set -euo pipefail
 if test -d app; then task="testDebugUnitTest"; else task="test"; fi
 . "$(dirname "$0")/../report-common.sh"

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Xcode UI tests of the test plan CI_TEST_PLAN: build-for-testing once, then test-without-building.
+# shellcheck disable=SC2154  # report_dir and tool_code come from report-common.sh
 set -euo pipefail
 . "$(dirname "$0")/../xcode-common.sh"; . "$(dirname "$0")/../report-common.sh"
 s="$(xcode_scheme)"; d="$(xcode_destination)"

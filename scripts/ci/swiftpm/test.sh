@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Swift package tests (swift test builds only what the tests need).
+# shellcheck disable=SC2154  # report_dir and tool_code come from report-common.sh
 set -euo pipefail
 . "$(dirname "$0")/../report-common.sh"
 # Swift Testing writes its file beside the named one. XCTest writes one only with --parallel, which would change how the tests
