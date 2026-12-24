@@ -32,10 +32,6 @@ inputs:
     description: Stage log file the restore result line is appended to (so it reaches the S3 log)
     required: false
     default: ""
-  slot:
-    description: Last stage of the request (lint, test or build); part of the exact key so a build request warms a build cache
-    required: false
-    default: ""
   complete:
     description: >-
       'true' only when the run finished and its request succeeded: the cache is saved under the exact key.
@@ -89,7 +85,6 @@ runs:
         SOURCE_IS_TAG: ${{ inputs.is_tag }}
         CACHE_KIND: ${{ inputs.kind }}
         CACHE_HOME: ${{ inputs.home }}
-        CACHE_SLOT: ${{ inputs.slot }}
         GH_TOKEN: ${{ inputs.token }}
         WORKFLOW_REF: ${{ github.ref }}
         CENTRAL_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

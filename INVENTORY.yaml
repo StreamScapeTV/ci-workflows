@@ -21,12 +21,9 @@ actions:
   ci_setup: actions/ci-setup/action.yml
   ci_cache: actions/ci-cache/action.yml
   ci_release: actions/ci-release/action.yml
-  ci_step_log_action: actions/ci-step-log/action.yml
-  ci_failure_summary_action: actions/ci-failure-summary/action.yml
   private_git: actions/private-git/action.yml
   setup_tailscale: actions/setup-tailscale/action.yml
   quality_tools: actions/quality-tools/action.yml
-  s3_upload: actions/s3-upload/action.yml
   loki_log_stream: actions/loki-log-stream/action.yml
   dockerhub_read: actions/dockerhub-read/action.yml
   ci_run_script: actions/ci-run-script/action.yml
@@ -41,11 +38,9 @@ scripts:
   apple_manual_signing: scripts/ci/apple_manual_signing.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
-  ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   set_version: scripts/ci/set-version.sh
   changelog: scripts/ci/changelog.py
-  s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py

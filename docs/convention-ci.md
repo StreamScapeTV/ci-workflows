@@ -137,7 +137,6 @@ secrets (`TS_OAUTH_CLIENT_ID`/`TS_OAUTH_SECRET`, `FORGEJO_REGISTRY_USERNAME` + `
 | `setup-flutter` / setup-java / setup-node | toolchains | flutter / gradle, flutter / node |
 | `ci-run-script` | runs the one stage script, output to the Loki-streamed log | `ci-kind-stage.yml` (the pipeline uses `ci_pipeline_stage.sh`) |
 | `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release |
-| `s3-upload` | transport bucket uploads (screenshots, release files) | per-purpose workflows only for now |
 
 Which registries a stage reads: `options.registries` (for `ci-pipeline.yml` its input `registries` first), else the kind default in
 the table (`maven,oci,helm,swift` comma separated, or `none`). No npm or pip private index exists yet (none is configured
@@ -213,9 +212,8 @@ the least recently used entries and the stable caches go cold. The rules that ke
 
 - **Bounded keys.** A key names the project (repository), the cache kind, the platform and a content fingerprint
   (lockfile, toolchain, SwiftPM package declarations) or, for build outputs, the target-branch commit. It never names a
-  workflow run. Each family keeps **one entry per project, kind, platform and target branch** (the `ci-gradle` and
-  `ci-swiftpm` kinds of `actions/ci-cache`: one per slot; `ci-gradle` and the other `ci-*` family names are cache-key
-  prefixes, not workflow names).
+  workflow run. Each family keeps **one entry per project, kind, platform and target branch** (`ci-gradle` and the other
+  `ci-*` family names are cache-key prefixes, not workflow names; an older entry with a slot suffix is swept per slot).
 - **Restore falls back.** Every restore that is not the saving run also lists the family prefix as `restore-keys`, so a
   dependency change on a branch starts from the project's newest entry and downloads only the difference. The saving
   run of a content-hash cache (Apple binary artifacts, .NET packages) restores the exact key only, so its new entry
@@ -237,8 +235,8 @@ the least recently used entries and the stable caches go cold. The rules that ke
 | `gradle-deps` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-deps-` + fingerprint | 1 per project and target | 0.25 GB |
 | `gradle-outputs` | `repository-gradle-v3-<OS>-<arch>-<repo>-<target>-outputs-` + fingerprint and commit | 1 per project and target | 0.25 GB |
 | `android-sdk` | `repository-android-sdk-v1-<OS>-<arch>-<repo>-<target>-` + fingerprint | 1 per project and target | 0.25 GB |
-| `ci-gradle` | `ci-gradle-v3-<OS>-<arch>-<repo hash>-` + Gradle version, fingerprint, day, slot | 1 per project and slot | 0.5 GB |
-| `ci-swiftpm` | `ci-swiftpm-v1-<OS>-<arch>-<repo hash>-` + fingerprint, day, slot | 1 per project and slot | 0.5 GB |
+| `ci-gradle` | `ci-gradle-v3-<OS>-<arch>-<repo hash>-` + Gradle version, fingerprint, day | 1 per project | 0.5 GB |
+| `ci-swiftpm` | `ci-swiftpm-v1-<OS>-<arch>-<repo hash>-` + fingerprint, day | 1 per project | 0.5 GB |
 | `ci-dotnet` | `ci-dotnet-{image,nuget,pnpm}-v1-...` + content hash | 1 per project and kind | 0.5 GB |
 | `flutter-sdk` | `flutter-sdk-v1-<OS>-<arch>-<version>` (never deleted) | 1 per version and platform in use | 2 GB |
 | `flutter-pub` | `ci-flutter-pub-v1-<OS>-<arch>-<repo hash>-` + pubspec.lock fingerprint | 1 per project and platform | 0.55 GB |

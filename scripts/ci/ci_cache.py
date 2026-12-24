@@ -6,9 +6,6 @@
 * The key names the repository, OS/arch and the toolchain generation (Gradle version) plus a
   fingerprint of tracked dependency inputs and an month. It never names the commit, branch,
   test selector or workflow run.
-* The optional slot (the last stage of the request: lint, test or build) is appended to the exact key,
-  so a request that ends at ``build`` restores and saves a cache that holds everything its build needed
-  and is never blocked by a same-day cache a shorter request (lint only) saved earlier.
 * ``restore-keys`` fall back first to the same fingerprint of an older day, then to any entry of
   the same repository/toolchain. A dependency change therefore starts from the previous cache and
   downloads only the difference, instead of starting cold.
@@ -19,7 +16,7 @@
 
 The ``dotnet-image``, ``dotnet-nuget`` and ``dotnet-pnpm`` kinds (the dotnet kind, #1302) follow stricter rules because they
 share the one organization-wide 10 GB budget with every other cache (they may add at most ~1.2 GB together): the key is a
-pure content hash (the toolchain Dockerfile; the repository's NuGet/pnpm lock inputs), with no day, slot, commit or
+pure content hash (the toolchain Dockerfile; the repository's NuGet/pnpm lock inputs), with no day, commit or
 branch, so there is at most one entry per key and a lockfile change on the integration branch adds exactly one new entry.
 Only the integration branch saves (and only when the exact key is missing, see actions/ci-cache); every other ref
 restores only, the exact key first and then, for the two package caches, a repository prefix. The integration branch itself
@@ -77,7 +74,6 @@ DOTNET_MAX_BYTES = {"dotnet-image": 500 * 1024 * 1024, "dotnet-nuget": 600 * 102
 DOTNET_PROFILE_DOCKERFILE = Path(__file__).resolve().parent / "dotnet-container" / "Dockerfile"
 MAX_DOTNET_IDENTITY_BYTES = 64 * 1024 * 1024
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
-SLOT = re.compile(r"[a-z][a-z0-9-]{0,15}")
 
 
 def _tracked(root: Path) -> list:
@@ -268,14 +264,12 @@ def trust_of(ref: str, is_tag: str, integration_branch: str) -> str:
 
 def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runner_os: str,
              runner_arch: str, home: Path, today: datetime.date, integration_branch: str = "develop",
-             slot: str = "", profile_dockerfile: Path = DOTNET_PROFILE_DOCKERFILE,
+             profile_dockerfile: Path = DOTNET_PROFILE_DOCKERFILE,
              xcode_build: Callable[[], object] = xcode_build_version) -> dict:
     if REPOSITORY.fullmatch(repository) is None:
         raise SystemExit("cache repository is outside the reviewed bound")
     if is_tag not in ("true", "false"):
         raise SystemExit("cache source kind is invalid")
-    if slot and SLOT.fullmatch(slot) is None:
-        raise SystemExit("cache slot is outside the reviewed bound")
     period = today.strftime("%Y%m%d")
     repo = hashlib.sha256(repository.encode()).hexdigest()[:16]
     arch = re.sub(r"[^A-Za-z0-9]", "", runner_arch)
@@ -337,7 +331,7 @@ def identity(kind: str, root: Path, repository: str, ref: str, is_tag: str, runn
         "trust": trust,
         "save_allowed": "true" if trust == "trusted" else "false",
         "fingerprint": fingerprint,
-        "key": f"{prefix}{fingerprint}-{period}" + (f"-{slot}" if slot else ""),
+        "key": f"{prefix}{fingerprint}-{period}",
         "restore_keys": f"{prefix}{fingerprint}-\n{prefix}",
         "exact_prefix": f"{prefix}{fingerprint}-",
         "paths": "\n".join(str(path) for path in paths),
@@ -409,7 +403,7 @@ def main(argv=None) -> int:
             args.kind, Path(args.source), os.environ["SOURCE_REPOSITORY"], os.environ["SOURCE_REF"],
             os.environ["SOURCE_IS_TAG"], os.environ["RUNNER_OS"], os.environ["RUNNER_ARCH"],
             Path(args.home), datetime.datetime.now(datetime.timezone.utc).date(),
-            os.environ.get("INTEGRATION_BRANCH", "develop"), os.environ.get("CACHE_SLOT", ""),
+            os.environ.get("INTEGRATION_BRANCH", "develop"),
         )
         _write_output(values)
         return 0

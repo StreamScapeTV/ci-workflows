@@ -29,11 +29,6 @@ inputs:
     required: false
     default: "true"
 
-outputs:
-  sdk_exact_hit:
-    description: true when the Flutter SDK came from the cache
-    value: ${{ steps.sdk_cache.outputs.exact_hit }}
-
 runs:
   using: composite
   steps:

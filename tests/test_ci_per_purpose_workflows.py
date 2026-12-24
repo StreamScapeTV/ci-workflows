@@ -177,10 +177,9 @@ class WorkflowShapeTests(unittest.TestCase):
             for context in ("vars.", "secrets."):
                 self.assertNotRegex(text, r"\$\{\{[^}]*\b" + re.escape(context), f"{path.parent.name}: {context}")
 
-    def test_s3_actions_probe_with_the_endpoint_and_never_connect_tailscale_twice(self):
+    def test_the_log_stream_probes_with_the_endpoint_and_never_connects_tailscale_twice(self):
         # Run 44821576370: the probe had no S3_ENDPOINT, said unreachable, and a second Tailscale install failed (OP 7160).
-        for name, env_name, source in (("loki-log-stream", "LOKI_URL", "${{ inputs.loki_url }}"),
-                                       ("s3-upload", "S3_ENDPOINT", "${{ inputs.s3_endpoint }}")):
+        for name, env_name, source in (("loki-log-stream", "LOKI_URL", "${{ inputs.loki_url }}"),):
             steps = yaml.safe_load((ROOT / "actions" / name / "action.yml").read_text())["runs"]["steps"]
             probe = next(step for step in steps if step.get("id") == "probe")
             self.assertEqual(probe["env"][env_name], source, name)
@@ -214,20 +213,6 @@ class WorkflowShapeTests(unittest.TestCase):
         action = (ROOT / "actions/ci-cache/action.yml").read_text()
         self.assertIn("-cache-restore: seconds=", action)
         self.assertIn("-cache-save: seconds=", action)
-
-    def test_the_slot_extends_the_exact_key_only(self):
-        root = git_repo({"gradle/wrapper/gradle-wrapper.properties": "distributionUrl=https://x/gradle-9.7.1-bin.zip\n", "build.gradle.kts": "x"})
-        args = ("gradle", root, "o/r", "develop", "false", "Linux", "X64", Path("/home/g"), datetime.date(2026, 11, 21), "develop")
-        plain = cache.identity(*args)
-        lint = cache.identity(*args, slot="lint")
-        build = cache.identity(*args, slot="build")
-        self.assertEqual(lint["key"], plain["key"] + "-lint")
-        self.assertNotEqual(lint["key"], build["key"])
-        self.assertEqual(lint["restore_keys"], plain["restore_keys"], "fallbacks stay slot-free so an older or other-stage cache still helps")
-        self.assertEqual(build["fingerprint"], plain["fingerprint"])
-        for bad in ("Build", "a/b", "x" * 17, "-x", "a b"):
-            with self.assertRaises(SystemExit):
-                cache.identity(*args, slot=bad)
 
     def test_stage_runs_without_central_secrets_in_the_product_environment_and_only_trusted_cache_saves(self):
         action = (ROOT / "actions/ci-cache/action.yml").read_text()
