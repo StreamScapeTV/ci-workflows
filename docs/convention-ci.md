@@ -158,6 +158,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 - **A release builds the signed artifact once.** For xcode and gradle the pipeline's publish step uploads that file from
   `CI_OUT/dist` (`scripts/ci/publish/testflight.sh`, `play.sh`). It never builds again. A flutter target's `release.sh`
   builds the target once and uploads that file (see "Flutter targets"), so the same script does the same on a machine.
+- A project's `.ci/release.sh` does not re-run lint or tests the pipeline already ran.
 - **On a machine** (not a GitHub runner, `GITHUB_ACTIONS` not `true`) Apple releases use only the account Xcode is signed
   in to, never an `APP_STORE_CONNECT_*` key, even when the job is given one: the archive is signed with
   `-allowProvisioningUpdates` (`xcode/release.sh`, `flutter/archive-apple.sh`) and `publish/testflight.sh` uploads it
