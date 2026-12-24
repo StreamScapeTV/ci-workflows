@@ -15,11 +15,12 @@ STUBS = {
     "plutil": 'printf 1',
     "curl": 'case "$*" in *"apps?filter"*) echo \'{"data":[{"id":"1"}]}\' ;; *) echo \'{"data":[]}\' ;; esac',
     "xcrun": 'printf "%s " "$@"',
+    "xcodebuild": 'printf "%s " "$@"',
 }
 
 
 class PublishTestflight(unittest.TestCase):
-    def upload(self, name: str | None) -> subprocess.CompletedProcess:
+    def upload(self, name: str | None, key: bool = True) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "bin").mkdir()
@@ -33,9 +34,11 @@ class PublishTestflight(unittest.TestCase):
             (root / "out/dist").mkdir()
             if name:
                 (root / "out/dist" / name).write_text("file")
+            (root / "ExportOptions.plist").write_text("plist")
             env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "CI_OUT": str(root / "out"),
-                   "APP_STORE_CONNECT_KEY_ID": "K", "APP_STORE_CONNECT_ISSUER_ID": "I",
-                   "APP_STORE_CONNECT_API_KEY_P8_BASE64": "eA=="}
+                   "CI_EXPORT_OPTIONS": str(root / "ExportOptions.plist")}
+            for variable, value in (("KEY_ID", "K"), ("ISSUER_ID", "I"), ("API_KEY_P8_BASE64", "eA==")):
+                env[f"APP_STORE_CONNECT_{variable}"] = value if key else ""
             return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
 
     def test_one_file_of_either_kind_is_uploaded(self):
@@ -44,6 +47,13 @@ class PublishTestflight(unittest.TestCase):
                 result = self.upload(name)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"/dist/{name} ", result.stdout)
+
+    def test_without_a_key_the_archive_is_uploaded_by_xcode(self):
+        result = self.upload("Runner.ipa", key=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-exportArchive", result.stdout)
+        self.assertIn("/out/Runner.xcarchive ", result.stdout)
+        self.assertNotIn("altool", result.stdout)
 
     def test_no_file_says_so(self):
         result = self.upload(None)

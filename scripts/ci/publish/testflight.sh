@@ -2,9 +2,22 @@
 # Upload the ipa (iOS) or pkg (macOS, CI_ALTOOL_TYPE=macos) in CI_OUT/dist to App Store Connect (TestFlight), unless App
 # Store Connect already has that version and build number. A pkg's version is read from the archive CI_OUT/*.xcarchive.
 # Env: APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64 (the .p8 file, base64).
+# With none of the three (a machine whose Xcode is signed in, Settings > Accounts), the archive CI_OUT/*.xcarchive is
+# uploaded by xcodebuild with that account and the export options CI_EXPORT_OPTIONS (else ExportOptions.plist); App Store
+# Connect itself refuses a build number it already has.
 set -euo pipefail
 ipa="$(find "${CI_OUT}/dist" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | sort | head -n 1)"
 test -n "${ipa}" || { echo "no ipa or pkg in ${CI_OUT}/dist" >&2; exit 2; }
+if test -z "${APP_STORE_CONNECT_KEY_ID:-}${APP_STORE_CONNECT_ISSUER_ID:-}${APP_STORE_CONNECT_API_KEY_P8_BASE64:-}"; then
+  upload="$(mktemp -d)"; trap 'rm -rf "${upload}"' EXIT
+  cp "${CI_EXPORT_OPTIONS:-ExportOptions.plist}" "${upload}/ExportOptions.plist"
+  plutil -replace destination -string upload "${upload}/ExportOptions.plist"
+  plutil -replace method -string app-store-connect "${upload}/ExportOptions.plist"
+  plutil -replace manageAppVersionAndBuildNumber -bool NO "${upload}/ExportOptions.plist"
+  xcodebuild -exportArchive -archivePath "$(find "${CI_OUT}" -maxdepth 1 -name '*.xcarchive' | sort | head -n 1)" \
+    -exportOptionsPlist "${upload}/ExportOptions.plist" -exportPath "${upload}/export" -allowProvisioningUpdates
+  exit 0
+fi
 for name in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_API_KEY_P8_BASE64; do
   test -n "${!name:-}" || { echo "${name} is required" >&2; exit 2; }
 done
