@@ -357,6 +357,8 @@ step alone is a pipeline with that one stage.
   image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
   the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
   the upload, with a token made then (the job's first token lasts one hour).
+- **`DIRECTUS_LICENSE_KEY` (owner, 24 Dec 2026):** the `test` stage of every kind and repository gets this repository secret
+  as the environment variable of the same name, redacted from its log; without the secret it is empty.
 - **Python version:** a python job on a GitHub-hosted runner sets up the source's `.python-version` when it has one, so
   `python3` and the job's `.venv` are that version; without the file they are the runner image's.
 - **Caches:** a lint-only Xcode job neither restores nor saves the compilation cache.

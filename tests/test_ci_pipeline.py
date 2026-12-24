@@ -24,6 +24,8 @@ OPS = ("lint", "build", "test", "release")
 # The secrets the setup, the registries and the log streams read; every other secret is a release credential.
 SETUP_SECRETS = {"SOURCE_APP_ID", "SOURCE_APP_PRIVATE_KEY", "TS_OAUTH_CLIENT_ID", "TS_OAUTH_SECRET",
                  "FORGEJO_REGISTRY_USERNAME", "CIW_MAVEN_PACKAGE_READ_TOKEN"}
+# The test stage and its log shipper read this one too (owner, 24 Dec 2026).
+TEST_SECRETS = {"DIRECTUS_LICENSE_KEY"}
 STAGE_STEPS = ("Start lint in the background", "Run build", "Run test", "Wait for lint")
 
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -124,7 +126,7 @@ class WorkflowStructure(unittest.TestCase):
         self.assertEqual(secrets_in(document["jobs"]["pipeline"].get("env", {})), set())
         release_only = set()
         for step in steps():
-            used = secrets_in({k: v for k, v in step.items() if k != "name"}) - SETUP_SECRETS
+            used = secrets_in({k: v for k, v in step.items() if k != "name"}) - SETUP_SECRETS - TEST_SECRETS
             if used:
                 self.assertTrue(step["name"].startswith("Release"), f"{step['name']} uses {used}")
                 release_only |= used
@@ -133,7 +135,7 @@ class WorkflowStructure(unittest.TestCase):
         first_release = min(i for i, n in enumerate(names()) if n.startswith("Release"))
         for step in steps():
             if step["name"] in STAGE_STEPS:
-                self.assertFalse(secrets_in(step), step["name"])
+                self.assertFalse(secrets_in(step) - TEST_SECRETS, step["name"])
                 self.assertLess(names().index(step["name"]), first_release if step["name"] != "Wait for lint" else len(names()))
         for n in ("Start lint in the background", "Run build", "Run test"):
             self.assertLess(names().index(n), first_release)
