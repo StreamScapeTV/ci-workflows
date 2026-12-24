@@ -150,7 +150,8 @@ class XcodeScriptTests(unittest.TestCase):
         (fake / "xcodebuild").chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
                    CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
-                   CI_COMPILATION_CACHE_DIR=cache_dir)
+                   CI_COMPILATION_CACHE_DIR=cache_dir,
+                   CI_PUBLISH_SEPARATELY="1")  # release.sh: the archive and export only
         subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / name)], env=env, check=True, cwd=fake)
         return log.read_text().splitlines()
 

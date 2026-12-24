@@ -155,6 +155,11 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   through upload-artifact/download-artifact and uploads it (`scripts/ci/publish/testflight.sh`, `play.sh`). It never
   builds again. A flutter target's release is one job: `release.sh` builds the target once and uploads that file
   (see "Flutter targets"), so the same script does the same on a machine.
+- **On a machine** (agent-client) `xcode/release.sh` also uploads, through `publish/testflight.sh`; the workflows set
+  `CI_PUBLISH_SEPARATELY` so that on GitHub only their publish job does. With no `APP_STORE_CONNECT_*` key,
+  `testflight.sh` uploads the archive with the account Xcode is signed in to (`-exportArchive`, `destination` `upload`),
+  and without `CI_SIGNING_KEYCHAIN` `flutter/archive-apple.sh` signs with that account too
+  (`-allowProvisioningUpdates`). With the key and the keychain, as on GitHub, nothing differs.
 - **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
   build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
   exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or

@@ -182,14 +182,16 @@ class FlutterTargetScriptTests(unittest.TestCase):
                 if target == "windows":
                     self.assertTrue(any("--version 1.4.0.42 " in line for line in log), log)
 
-    def test_an_apple_release_needs_the_signing_keychain(self):
+    def test_an_apple_release_without_a_signing_keychain_signs_with_the_xcode_account(self):
         box = Sandbox()
         for target in ("ios", "macos"):
             with self.subTest(target=target):
                 result, log = box.run("release", target)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn("CI_SIGNING_KEYCHAIN is required", result.stderr)
-                self.assertFalse([line for line in log if line.startswith(("apple_manual", "xcodebuild", "publish/"))])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                builds = [line for line in log if line.startswith("xcodebuild")]
+                self.assertEqual(len(builds), 2, log)
+                self.assertTrue(all("-allowProvisioningUpdates" in line for line in builds), builds)
+                self.assertFalse([line for line in log if line.startswith("apple_manual")])
 
     def test_signing_runs_only_when_both_identities_of_the_signing_keychain_are_listed(self):
         box = Sandbox()
