@@ -305,7 +305,10 @@ workflows above stay for a single stage.
   `ci-kind-release.yml` (flutter: only its target's, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only) and
   `ci-oci-release-stage.yml`. xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
   artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
-  image and chart. The version is refused if already published, as before.
+  image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
+  the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
+  the upload, with a token made then (the job's first token lasts one hour).
+- **Caches:** a lint-only Xcode job neither restores nor saves the compilation cache.
 - **No repeated work (NS-51.8):** `scripts/ci/node-install.sh` runs `npm ci` once per job (lint, build and test share
   `node_modules`; a stamp of the lockfile, `package.json` and the Node version says it is current); `scripts/ci/python-venv.sh` keeps
   one `.venv` for lint, build and test. Both serialize with `scripts/ci/ci-lock.sh`, so lint beside the build never races. Run

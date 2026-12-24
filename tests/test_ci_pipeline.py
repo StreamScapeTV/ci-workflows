@@ -275,6 +275,100 @@ class PlanChecks(unittest.TestCase):
         self.assertIn("order", refused.stderr)
 
 
+# ---- every step list Agent State can send (NS-51.1, NS-51.5, NS-51.9)
+
+
+def pipelines(kind: str) -> set:
+    """The step lists of one kind: the four fixed pipelines, each with any steps before its own last one switched off; the
+    same without lint (one target's job); and the shared lint job. A request with arguments is one of the single steps."""
+    has = ci_pipeline_plan.STAGES_OF_KIND[kind]
+    found = set()
+    for last in has:
+        before = [stage for stage in has[:has.index(last)] if not (kind == "flutter" and last == "test" and stage == "build")]
+        for off in range(2 ** len(before)):
+            stages = tuple(stage for i, stage in enumerate(before) if not off >> i & 1) + (last,)
+            found.add(stages)
+            found.add(tuple(stage for stage in stages if stage != "lint") or stages)
+    return found
+
+
+class EveryStepList(unittest.TestCase):
+    def test_the_lists_cover_the_cases_named_by_the_specification(self):
+        flutter, node = pipelines("flutter"), pipelines("node")
+        for stages in (("lint",), ("build",), ("test",), ("lint", "test"), ("build", "release"), ("lint", "build", "release"),
+                       ("build", "test", "release"), ("release",)):
+            self.assertIn(stages, flutter)
+        self.assertLessEqual({("lint", "build", "test"), ("build", "test"), ("lint", "test")}, node)
+        self.assertEqual({len(pipelines(kind)) for kind in ci_pipeline_plan.STAGES_OF_KIND}, {7, 13, 15})
+
+    def test_every_list_of_every_kind_is_accepted_and_runs_exactly_its_steps(self):
+        options = json.dumps({"runner_label": "ubuntu-latest", "version": "1.2.3"})
+        for kind in ci_pipeline_plan.STAGES_OF_KIND:
+            for stages in pipelines(kind):
+                with self.subTest(kind=kind, stages=stages):
+                    self.assertEqual(ci_pipeline_plan.check(kind, json.dumps(list(stages)), options), [])
+                    verdicts, failed, ran = simulate(list(stages), {stage: "passed" for stage in OPS})
+                    self.assertEqual(verdicts, {stage: "passed" for stage in stages})
+                    self.assertEqual((sorted(ran), failed), (sorted(stages), False))
+
+    def test_any_runner_label_agent_state_gives_is_taken(self):
+        for label in ("ubuntu-latest", "ubuntu-latest-xl", "xcode-27", "macos-latest", "windows-latest"):
+            options = json.dumps({"runner_label": label, "product_target": "windows"})
+            self.assertEqual(ci_pipeline_plan.check("flutter", '["build"]', options), [], label)
+
+    def test_the_stage_scripts_get_the_same_options_as_in_a_single_stage_job(self):
+        action = yaml.safe_load((ROOT / "actions/ci-run-script/action.yml").read_text())["runs"]["steps"][0]["env"]
+        exported = [s for s in steps() if s["name"] == "Export the options as the environment of the stage scripts"][0]["env"]
+        for name, value in action.items():
+            if name.startswith("CI_"):
+                self.assertEqual(exported[name], value, name)
+
+    def test_the_xcode_cache_is_left_alone_by_a_lint_job(self):
+        condition = [s for s in steps() if s["name"] == "Restore the Xcode compilation cache"][0]["if"]
+        condition = condition.replace("inputs.kind", "'xcode'")
+        self.assertFalse(evaluate(condition, ["lint"], {}))
+        for stages in (["build"], ["lint", "test"], ["release"]):
+            self.assertTrue(evaluate(condition, stages, {}), stages)
+
+
+class ReleaseAfterAllTheOtherSteps(unittest.TestCase):
+    def test_the_version_check_uses_a_token_made_at_release_time_and_runs_again_before_the_upload(self):
+        by_name = {step["name"]: step for step in steps()}
+        order = names()
+        token = "Release: prepare a fresh read-only token for the published-version check"
+        guard = by_name["Release: refuse an already published version"]
+        publish = by_name["Release: publish the built file (no rebuild)"]
+        self.assertLess(order.index("Run test"), order.index(token))
+        self.assertLess(order.index(token), order.index(guard["name"]))
+        for step in (guard, publish):
+            self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.release_token.outputs.token }}")
+        self.assertLess(publish["run"].index("check-unpublished.sh"), publish["run"].index("publish/${TARGET}.sh"))
+
+    def test_the_image_is_built_from_the_tree_as_checked_out(self):
+        by_name = {step["name"]: step for step in steps()}
+        clean = by_name["Release: clean the source tree for the image build"]
+        images = by_name["Release: build images and charts (no registry credential)"]
+        self.assertLess(names().index("Wait for lint"), names().index(clean["name"]))  # nothing else still reads the tree
+        self.assertLess(names().index(clean["name"]), names().index(images["name"]))
+        self.assertIn("steps.release_clean.outcome != 'failure'", images["if"])
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        source = tmp / "source"
+        source.mkdir()
+        git(source, "init", "-q")
+        (source / "package-lock.json").write_text("{}")
+        (source / ".gitignore").write_text("node_modules/\n")
+        git(source, "add", ".")
+        git(source, "commit", "-qm", "one")
+        (source / "package-lock.json").write_text("changed by the build")
+        for left in ("node_modules/a", ".venv/b", "dist/c"):
+            (source / left).parent.mkdir()
+            (source / left).write_text("x")
+        subprocess.run(["bash", "-c", clean["run"]], cwd=tmp, check=True)
+        self.assertEqual(sorted(p.name for p in source.iterdir()), [".git", ".gitignore", "package-lock.json"])
+        self.assertEqual((source / "package-lock.json").read_text(), "{}")
+
+
 # ---- the stage runner and the scripts that share work
 
 
@@ -454,6 +548,37 @@ class NodeSharesTheInstall(FakeTools):
     def test_no_package_json_is_skipped(self):
         (self.project / "package.json").unlink()
         self.assertEqual(self.run_script("node", "test").returncode, 78)
+
+
+class EveryScriptRunsWithoutTheStepsBeforeIt(FakeTools):
+    """A step left out (NS-51.9): each stage script of each kind runs on a fresh checkout, with no earlier stage."""
+
+    def test_each_stage_of_each_kind_alone(self):
+        for tool in ("flutter", "dart", "swift", "swiftlint", "xcodebuild", "dotnet", "npx"):
+            self.tool(tool, f'echo "{tool} $*" >> "${{CALLS}}"\n')
+        self.tool("npm", 'echo "npm $*" >> "${CALLS}"; test "$1" != ci || mkdir -p node_modules\n')
+        self.tool("node", 'echo v22.1.0\n')
+        self.tool("python3", 'echo "python3 $*" >> "${CALLS}"; test "$2" != venv || { mkdir -p "$3/bin"; : > "$3/bin/activate"; }\n')
+        for tool in ("pip", "python", "ruff"):
+            self.tool(tool, f'echo "{tool} $*" >> "${{CALLS}}"\n')
+        (self.project / "package.json").write_text('{"name":"x"}')
+        (self.project / "package-lock.json").write_text("{}")
+        (self.project / "pyproject.toml").write_text("[tool.ruff]\n")
+        (self.project / "test_a.py").write_text("def test_a(): pass\n")
+        gradlew = self.project / "gradlew"
+        gradlew.write_text('#!/usr/bin/env bash\necho "gradlew $*" >> "${CALLS}"\n')
+        gradlew.chmod(0o755)
+        git(self.project, "add", ".")
+        self.env.update(CI_SCHEME="App", CI_DESTINATION="platform=macOS", CI_OUT=str(self.tmp / "out"))
+        for kind in ci_pipeline_plan.STAGES_OF_KIND:
+            for stage in ("lint", "build", "test"):
+                with self.subTest(kind=kind, stage=stage):
+                    shutil.rmtree(self.project / "node_modules", ignore_errors=True)
+                    shutil.rmtree(self.project / ".venv", ignore_errors=True)
+                    self.calls.write_text("")
+                    done = self.run_script(kind, stage)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertTrue(self.recorded())
 
 
 class PythonSharesTheVenv(FakeTools):

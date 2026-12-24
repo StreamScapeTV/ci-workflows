@@ -363,7 +363,8 @@ jobs:
       # The one Xcode compilation cache of the job: the build, the test and the release compile into it (NS-51.8).
       - name: Restore the Xcode compilation cache
         id: xcode_cache
-        if: ${{ inputs.kind == 'xcode' }}
+        # Not for a lint-only job: it compiles nothing, and its save would take the day's key from the run that does.
+        if: ${{ inputs.kind == 'xcode' && (contains(fromJSON(inputs.stages), 'build') || contains(fromJSON(inputs.stages), 'test') || contains(fromJSON(inputs.stages), 'release')) }}
         uses: ./central-ci/actions/ci-cache
         with:
           phase: restore
@@ -586,12 +587,25 @@ jobs:
 
       # Release steps: the release credentials are named in these steps only. A failing one makes the release stage failed
       # ("Release: result"), it does not end the job at once.
+      # The token of "ci-setup" is an installation token: it lasts one hour, and build and test can take longer than that.
+      - name: "Release: prepare a fresh read-only token for the published-version check"
+        id: release_token
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          permission-contents: read
+          permission-metadata: read
+
       - name: "Release: refuse an already published version"
         id: release_guard
         if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' }}
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.setup.outputs.token }}
+          GH_TOKEN: ${{ steps.release_token.outputs.token }}
           REPOSITORY: ${{ inputs.repository }}
           VERSION: ${{ fromJSON(inputs.options).version || '' }}
           ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
@@ -706,6 +720,10 @@ jobs:
         continue-on-error: true
         env:
           TARGET: ${{ inputs.kind == 'xcode' && 'testflight' || 'play' }}
+          GH_TOKEN: ${{ steps.release_token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_P8_BASE64 }}
@@ -718,16 +736,29 @@ jobs:
           set -uo pipefail
           log="${RUNNER_TEMP}/ci-work/stage-release.log"
           touch "${log}" && chmod 600 "${log}"
-          CI_OUT="${RUNNER_TEMP}/ci-out" bash "central-ci/scripts/ci/publish/${TARGET}.sh" >> "${log}" 2>&1
+          # The version is checked again: the release build takes long enough for someone else to have published it.
+          bash central-ci/scripts/ci/publish/check-unpublished.sh >> "${log}" 2>&1 \
+            && CI_OUT="${RUNNER_TEMP}/ci-out" bash "central-ci/scripts/ci/publish/${TARGET}.sh" >> "${log}" 2>&1
           code=$?
           echo "publish ${TARGET}: exit ${code}"
           if test "${code}" = 0; then echo "result=passed" >> "${GITHUB_OUTPUT}"; else echo "result=failed" >> "${GITHUB_OUTPUT}"; fi
 
       # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (ci-oci-release-stage.yml), a container
-      # build that is not the npm, venv or dotnet build, so it is the one image build of the job.
+      # build that is not the npm, venv or dotnet build, so it is the one image build of the job. Its build context is the checkout
+      # as it was checked out: node_modules, .venv, bin and obj of the earlier stages are not copied into the image.
+      - name: "Release: clean the source tree for the image build"
+        id: release_clean
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git -C source clean -ffdxq
+          git -C source checkout -q -- .
+
       - name: "Release: build images and charts (no registry credential)"
         id: release_images
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_clean.outcome != 'failure' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
         continue-on-error: true
         uses: ./central-ci/actions/ci-release
         env:
