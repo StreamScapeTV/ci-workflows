@@ -6,14 +6,17 @@ registry or Cloudflare already has is refused, never uploaded again, and the rel
 """
 from __future__ import annotations
 
+import base64
 import collections
 import json
 import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 import yaml
@@ -285,6 +288,117 @@ if "-w" in args:
     sys.stdout.write(str(code))
 sys.exit(0 if "-w" in args or code < 400 else 22)
 """
+
+
+# Records what the Android build sees of the upload key; STUB_BUILD=fail fails it, =wait holds it until the job is stopped.
+KEY_STUB = """#!/usr/bin/env bash
+[[ "$2" == appbundle ]] || exit 0
+path="${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH:-}"
+{
+  echo "path=${path}"
+  echo "rest=${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:-},${CI_ANDROID_PLAY_UPLOAD_KEY_ALIAS:-},${CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:-}"
+  if [[ -f "${path}" ]]; then echo "mode=$(ls -l "${path}" | cut -c1-10)"; echo "content=$(cat "${path}")"; fi
+} > "${STUB_LOG}.key"
+[[ "${STUB_BUILD:-}" != fail ]] || exit 1
+[[ "${STUB_BUILD:-}" != wait ]] || sleep 30
+mkdir -p build/app/outputs/bundle/release; touch build/app/outputs/bundle/release/app-release.aab
+"""
+FINANCE_KEY = {"FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64": base64.b64encode(b"test-keystore").decode(),
+               "FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD": "store-pw", "FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS": "the-alias",
+               "FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD": "key-pw",
+               "FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES": "StreamScapeTV/other,StreamScapeTV/example-app"}
+
+
+class FinanceUploadKeyOnAMachineTests(unittest.TestCase):
+    def box(self, origin: str = "https://github.com/StreamScapeTV/example-app.git") -> Sandbox:
+        box = Sandbox()
+        subprocess.run(["git", "-C", str(box.project), "remote", "set-url", "origin", origin], check=True)
+        (box.bin / "flutter").write_text(KEY_STUB)
+        (box.root / "tmp").mkdir()
+        return box
+
+    def release(self, box: Sandbox, **env: str) -> tuple[subprocess.CompletedProcess, dict]:
+        result, _ = box.run("release", "android", GITHUB_ACTIONS="", TMPDIR=str(box.root / "tmp"), **env)
+        seen = Path(f"{box.log}.key")
+        return result, dict(line.split("=", 1) for line in seen.read_text().splitlines()) if seen.exists() else {}
+
+    def test_a_listed_repository_signs_with_the_key_of_its_environment_and_leaves_nothing(self):
+        for origin in ("https://github.com/StreamScapeTV/example-app.git", "git@github.com:streamscapetv/example-app"):
+            with self.subTest(origin=origin):
+                box = self.box(origin)
+                result, seen = self.release(box, **FINANCE_KEY)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(seen["rest"], "store-pw,the-alias,key-pw")
+                self.assertEqual((seen["mode"], seen["content"]), ("-rw-------", "test-keystore"))
+                path = Path(seen["path"])
+                self.assertFalse(path.parent.exists())
+                self.assertFalse(path.is_relative_to(box.project) or path.is_relative_to(box.out))
+                for value in [v for k, v in FINANCE_KEY.items() if not k.endswith("REPOSITORIES")]:
+                    self.assertNotIn(value, result.stdout + result.stderr)
+
+    def test_the_key_is_set_for_the_build_only(self):
+        box = self.box()
+        (box.scripts / "publish/play.sh").write_text('#!/usr/bin/env bash\necho "after=${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH:-none}"\n')
+        result, _ = self.release(box, **FINANCE_KEY)
+        self.assertIn("after=none", result.stdout)
+
+    def test_a_failed_build_removes_the_key(self):
+        box = self.box()
+        result, seen = self.release(box, STUB_BUILD="fail", **FINANCE_KEY)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(seen["content"], "test-keystore")
+        self.assertEqual(list((box.root / "tmp").iterdir()), [])
+
+    def test_a_stopped_job_removes_the_key(self):
+        box = self.box()
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("CI_")}
+        environment.update(FINANCE_KEY, PATH=f"{box.bin}:{os.environ['PATH']}", STUB_LOG=str(box.log), STUB_BUILD="wait",
+                           TMPDIR=str(box.root / "tmp"), CI_OUT=str(box.out), CI_VERSION="1.4.0", CI_BUILD_NUMBER="42")
+        process = subprocess.Popen(["bash", str(box.scripts / "flutter/release.sh")], cwd=box.project, env=environment,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            for _ in range(300):
+                if Path(f"{box.log}.key").exists() and "content=" in Path(f"{box.log}.key").read_text():
+                    break
+                time.sleep(0.1)
+            os.killpg(process.pid, signal.SIGTERM)  # agent-client ends the job's process group
+            process.wait(timeout=20)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+        for _ in range(100):
+            if not list((box.root / "tmp").iterdir()):
+                break
+            time.sleep(0.1)
+        self.assertEqual(list((box.root / "tmp").iterdir()), [])
+
+    def test_a_missing_name_fails_before_the_build(self):
+        for missing in [n for n in FINANCE_KEY if not n.endswith("REPOSITORIES")]:
+            with self.subTest(missing=missing):
+                result, seen = self.release(self.box(), **{**FINANCE_KEY, missing: ""})
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(missing, result.stderr)
+                self.assertEqual(seen, {})
+
+    def test_every_other_case_is_left_to_the_machines_own_key(self):
+        unlisted = {k: v for k, v in FINANCE_KEY.items() if not k.endswith("REPOSITORIES")}
+        cases = {"no FINANCE_ names": (self.box(), {}),
+                 "no list": (self.box(), unlisted),
+                 "another repository": (self.box("https://github.com/StreamScapeTV/example-web.git"), FINANCE_KEY),
+                 "a longer name": (self.box("https://github.com/StreamScapeTV/example-app-web.git"), FINANCE_KEY),
+                 "another owner": (self.box("https://github.com/someone/example-app.git"), FINANCE_KEY)}
+        for case, (box, env) in cases.items():
+            with self.subTest(case=case):
+                result, seen = self.release(box, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(seen, {"path": "", "rest": ",,"})
+                self.assertEqual(list((box.root / "tmp").iterdir()), [])
+
+    def test_a_key_already_set_is_kept(self):
+        result, seen = self.release(self.box(), CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH="/elsewhere/key.jks", **FINANCE_KEY)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(seen["path"], "/elsewhere/key.jks")
+        self.assertEqual(seen["rest"], ",,")
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
