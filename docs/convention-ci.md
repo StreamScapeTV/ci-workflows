@@ -7,27 +7,27 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 
 ## Shape
 
-- **One workflow per kind and stage:** `.github/workflows/<kind>-<stage>.yml`, dispatchable and reusable:
+- **One pipeline workflow for every kind:** `.github/workflows/ci-pipeline.yml` runs `lint`, `build`, `test` and `release`,
+  one stage or several (see "One pipeline job"). `quality` and `ui-test` are the two single operations outside it, each a
+  workflow per kind, `.github/workflows/<kind>-quality.yml` and `<kind>-ui-test.yml`, dispatchable and reusable:
 
-  | kind | lint | build | test | ui-test | quality | release |
+  | kind | lint | build | test | release | ui-test | quality |
   | --- | --- | --- | --- | --- | --- | --- |
-  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare |
-  | xcode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ archive + TestFlight |
-  | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – (no release stage) |
-  | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ bundle + Play |
-  | node, python | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
-  | dotnet | ✓ | ✓ | ✓ | – | ✓ | ✓ image + Helm chart (`ci-oci-release-stage.yml`) |
+  | flutter | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare | ✓ | ✓ |
+  | xcode | ✓ | ✓ | ✓ | ✓ archive + TestFlight | ✓ | ✓ |
+  | swiftpm | ✓ | ✓ | ✓ | – (no release stage) | – | ✓ |
+  | gradle | ✓ | ✓ | ✓ | ✓ bundle + Play | ✓ | ✓ |
+  | node, python, dotnet | ✓ | ✓ | ✓ | ✓ image + Helm chart (`actions/ci-release`) | – | ✓ |
 
   Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
   `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
   ci-broker reads.
-- **Each workflow is a thin wrapper around ONE short shell script**, `scripts/ci/<kind>/<stage>.sh`. A script holds the
+- **Each stage is ONE short shell script**, `scripts/ci/<kind>/<stage>.sh`. A script holds the
   tool commands only, for example `flutter pub get` + `flutter test`. Options reach it as environment variables
   (`CI_PRODUCT_TARGET`, `CI_SCHEME`, `CI_DESTINATION`, `CI_TEST_PLAN`, `CI_TEST_SELECTORS`, `CI_VERSION`,
   `CI_BUILD_NUMBER`, `CI_OUT`). Exit 78 reports a stage skipped. Everything shared stays in YAML and the composite
   actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node), the Loki log
-  stream, and running the script with its log (`ci-run-script`). The two reusable workflows are `ci-kind-stage.yml`
-  (lint/build/test/ui-test/quality) and `ci-kind-release.yml`.
+  stream, and running the script with its log. `<kind>-quality` and `<kind>-ui-test` call the reusable `ci-kind-stage.yml`.
 - **Test selectors:** `options.test_selectors` reaches `test.sh` as `CI_TEST_SELECTORS`, split at spaces; empty runs the
   whole suite. A selector is a test file or folder (flutter), a file or node id (pytest), an argument of the project's
   `npm test` script (node; its runner must accept it and fail on no match), part of a fully qualified test name (dotnet,
@@ -122,21 +122,21 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 
 ## Shared infrastructure steps (composite actions)
 
-Each action does one thing; `ci-kind-stage.yml` and `ci-kind-release.yml` call them. Credentials are the existing org
+Each action does one thing; `ci-pipeline.yml` and `ci-kind-stage.yml` call them. Credentials are the existing org
 secrets (`TS_OAUTH_CLIENT_ID`/`TS_OAUTH_SECRET`, `FORGEJO_REGISTRY_USERNAME` + `CIW_MAVEN_PACKAGE_READ_TOKEN` for reads,
 `FORGEJO_REGISTRY_TOKEN` for OCI publishing) and are written only into the ephemeral auth home (`HOME` of the stage).
 
 | action | what it does | kinds |
 | --- | --- | --- |
 | `ci-setup` | source token + exact checkout, Tailscale (`setup-tailscale` → `private-git`), Git netrc/credential helper | all |
-| `loki-log-stream` | `start`: live stream of the stage log to Loki (labels project, `request_id`, stage); `stop` (`always()`): flush | all (both release jobs too) |
+| `loki-log-stream` | `start`: live stream of the stage log to Loki (labels project, `request_id`, stage); `stop` (`always()`): flush | all |
 | `registry-maven` | `~/.gradle/gradle.properties` for the private Maven registry (Gradle/Android libraries) | gradle, flutter |
 | `registry-swift` | SwiftPM registry config + netrc for git.faruqi.dev; private Git packages via `ci-setup` | xcode, swiftpm, flutter |
 | `registry-oci` | `~/.docker/config.json` (docker/buildah/podman pull) | node, python, dotnet |
 | `registry-helm` | Helm OCI registry config (`helm dependency build`, `helm pull oci://…`) | node, python, dotnet |
 | `setup-flutter` / setup-java / setup-node | toolchains | flutter / gradle, flutter / node |
-| `ci-run-script` | runs the one stage script, output to the Loki-streamed log | all |
-| `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release (`ci-oci-release-stage.yml`) |
+| `ci-run-script` | runs the one stage script, output to the Loki-streamed log | `ci-kind-stage.yml` (the pipeline uses `ci_pipeline_stage.sh`) |
+| `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release |
 | `s3-upload` | transport bucket uploads (screenshots, release files) | per-purpose workflows only for now |
 
 Which registries a stage reads: the workflow input `registries`, else `options.registries`, else the kind default in
@@ -153,14 +153,12 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 
 ## No redundant work
 
-- Each stage builds only what it needs, in one job. xcode-test runs `build-for-testing` and then `test-without-building`
+- Each stage builds only what it needs. xcode-test runs `build-for-testing` and then `test-without-building`
   in the same job. flutter-test is `flutter test` (Dart VM, no app build). gradle-test runs the test tasks only. swiftpm
   and dotnet tests let the tool build what the tests need.
-- **A release never runs lint, test or ui-test.** Agent State requests it only after those passed. `<kind>-release`
-  builds the signed artifact **once**. For xcode and gradle, a separate publish job in the same workflow gets that file
-  through upload-artifact/download-artifact and uploads it (`scripts/ci/publish/testflight.sh`, `play.sh`). It never
-  builds again. A flutter target's release is one job: `release.sh` builds the target once and uploads that file
-  (see "Flutter targets"), so the same script does the same on a machine.
+- **A release builds the signed artifact once.** For xcode and gradle the pipeline's publish step uploads that file from
+  `CI_OUT/dist` (`scripts/ci/publish/testflight.sh`, `play.sh`). It never builds again. A flutter target's `release.sh`
+  builds the target once and uploads that file (see "Flutter targets"), so the same script does the same on a machine.
 - **On a machine** (not a GitHub runner, `GITHUB_ACTIONS` not `true`) Apple releases use only the account Xcode is signed
   in to, never an `APP_STORE_CONNECT_*` key, even when the job is given one: the archive is signed with
   `-allowProvisioningUpdates` (`xcode/release.sh`, `flutter/archive-apple.sh`) and `publish/testflight.sh` uploads it
@@ -176,9 +174,9 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 ## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
 
 A Flutter project with the Agent State setting `ci_targets` gets one job per target for `build`, `ui-test` and
-`release`: its own dispatch of `flutter-<stage>.yml` (no matrix) with `options.product_target` (the script reads
+`release`: its own dispatch (no matrix; `ci-pipeline.yml`, or `flutter-ui-test.yml`) with `options.product_target` (the script reads
 `CI_PRODUCT_TARGET`) and `options.runner_label`, on a machine of the target's OS or on that runner. lint, test and quality
-stay one job. Every step of `ci-kind-stage.yml` and `ci-kind-release.yml` is `shell: bash`, so GitHub's Windows runner runs
+stay one job. Every step of `ci-pipeline.yml` and `ci-kind-stage.yml` is `shell: bash`, so GitHub's Windows runner runs
 them in Git Bash (a `python3` shim is added there for the shared steps).
 
 | target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
@@ -254,7 +252,7 @@ their budget went to the convention caches below (23 Dec 2026), and a leftover e
 
 ### Convention caches: Flutter SDK, pub cache, Xcode compilation cache (ci-workflows #1297)
 
-`ci-kind-stage.yml` and `ci-kind-release.yml` use `actions/ci-cache` (keys in `scripts/ci/ci_cache.py`) for three more
+`ci-pipeline.yml` and `ci-kind-stage.yml` use `actions/ci-cache` (keys in `scripts/ci/ci_cache.py`) for three more
 caches, with the same save rule: only a run of the project's cache target branch (develop, or main without develop),
 dispatched on ci-workflows' default branch, saves, and only when the exact key is new. Feature branches, pull requests
 and tags (every release) restore only.
@@ -268,7 +266,7 @@ and tags (every release) restore only.
   after a passing stage. Other runs fall back to the project's newest entry, then to any Flutter project's entry, so a
   new project or a lockfile change downloads only the difference; the saving run restores the exact key only.
   finance-hub: 0.41 GB on disk, 0.10 GB compressed.
-- **Xcode compilation cache** (xcode kind, stages build, test and ui-test; the release restores it):
+- **Xcode compilation cache** (xcode kind, stages build, test and ui-test):
   `CI_COMPILATION_CACHE_DIR`, which `scripts/ci/xcode/*.sh` pass to xcodebuild as `COMPILATION_CACHE_ENABLE_CACHING=YES`
   and `COMPILATION_CACHE_CAS_PATH`. Keyed by the project, the Xcode build version, the SwiftPM fingerprint and the day;
   saved after a passing stage. The saving run falls back to the same month only, so the content-addressed store starts
@@ -282,11 +280,11 @@ tool caches): about 2.4 GB.
 ## One pipeline job: `ci-pipeline.yml` (Agent State NS-51, owner 23 Dec 2026, ASS#837)
 
 A request of `lint`, `build`, `test` or `release` for a project with `ci_kind` is ONE job on ONE runner, the generic workflow
-`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). The `<kind>-<stage>`
-workflows above stay for a single stage.
+`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). A request for one
+step alone is a pipeline with that one stage.
 
 - **Inputs:** `request_id`, `repository`, `ref`, `is_tag`, `kind`, `stages` (JSON array of the stages the job carries, in order, for
-  example `["lint","build","test"]`), `options` (the same JSON as the stage workflows: `runner_label`, `ci_scripts_ref`,
+  example `["lint","build","test"]`), `options` (the same JSON as the single-operation workflows: `runner_label`, `ci_scripts_ref`,
   `product_target`, and for a release `version` and `build_number`), and optional `registries` and `operation` (accepted for
   ci-broker's contract; the stages decide what runs). A job of one target (NS-51.5) may leave lint out; a shared lint job carries
   `["lint"]`. `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order and a release without `options.version`.
@@ -301,9 +299,8 @@ workflows above stay for a single stage.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
-  `Release`, which come after build and test; lint, build and test never see them. They are the same ones, passed the same way, as in
-  `ci-kind-release.yml` (flutter: only its target's, `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only) and
-  `ci-oci-release-stage.yml`. xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
+  `Release`, which come after build and test; lint, build and test never see them. A flutter release gets only its target's
+  (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
   artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
   image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
   the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
@@ -323,15 +320,15 @@ Dispatch (ci-broker): workflow file `ci-pipeline.yml`, inputs `request_id`, `rep
 Projects opt in through the Agent State setting `ci_kind`. The per-ecosystem entry workflows (`ci-gradle`, `ci-xcode`,
 `ci-node`, `ci-python`, `ci-dotnet`) and the repository route behind them (`central-ci-dispatch`, `repository-plan`,
 `repository`, `android`, `apple`, `apple-swiftpm`, `maven`, `library-package-release`) are retired (owner, 23 Dec 2026,
-ASS#837): every request is `ci-pipeline.yml` or a `<kind>-<stage>.yml` workflow, and a project with no `ci_kind` has no
-GitHub run.
+ASS#837): every lint, build, test or release is `ci-pipeline.yml`, the others `<kind>-quality.yml`, `<kind>-ui-test.yml` or
+`prepare-release.yml`, and a project with no `ci_kind` has no GitHub run.
 
 ## Other repositories
 
-- **Agent State:** the workflow name is `ci_kind + '-' + operation` (for example `flutter-test`). `remote_run` sends
-  `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and `build_number`.
-- **ci-broker:** add the `<kind>-<stage>` names to its workflow allow-list (for the quality stage:
-  `flutter-quality`, `xcode-quality`, `swiftpm-quality`, `gradle-quality`, `node-quality`, `python-quality`, `dotnet-quality`).
+- **Agent State:** the workflow name is `ci-pipeline` for lint, build, test and release, else `ci_kind + '-' + operation`
+  (`quality`, `ui-test`). `remote_run` sends `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and
+  `build_number`; a pipeline also `options.kind` and `options.stages`.
+- **ci-broker:** accepts `ci-pipeline`, `<kind>-quality`, `<kind>-ui-test` and `prepare-release`.
 - **Agent State (flutter targets):** a release job's options should carry `package_registry` (global) and the project's
   `cloudflare_project` / `cloudflare_domain`; until they do, windows and linux use the variable `PACKAGE_REGISTRY` on
   GitHub, and web fails with the script's message.

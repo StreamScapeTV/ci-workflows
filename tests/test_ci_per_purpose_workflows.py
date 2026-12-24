@@ -29,7 +29,7 @@ def load(name: str):
 cache = load("ci_cache")
 scrub = load("ci_scrub_log")
 auth = load("ci_registry_auth")
-STAGE_WORKFLOWS = ("ci-oci-release-stage.yml",)
+STAGE_WORKFLOWS = ("ci-pipeline.yml",)
 
 
 def git_repo(files: dict, executable=()) -> Path:
@@ -145,7 +145,7 @@ class SecretAndLogTests(unittest.TestCase):
 
 class WorkflowShapeTests(unittest.TestCase):
     def all_paths(self):
-        return [*[ROOT / ".github/workflows" / n for n in ("ci-pipeline.yml", *STAGE_WORKFLOWS)],
+        return [*[ROOT / ".github/workflows" / n for n in STAGE_WORKFLOWS],
                 *(ROOT / "actions").glob("ci-*/action.yml"), ROOT / "actions/setup-tailscale/action.yml"]
 
     def test_workflows_never_call_agent_state_or_drive_or_a_global_cap(self):

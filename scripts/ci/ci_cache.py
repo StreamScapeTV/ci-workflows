@@ -26,7 +26,7 @@ restores only, the exact key first and then, for the two package caches, a repos
 restores the exact key only, so an entry never accumulates packages of earlier lockfiles. Each kind has a hard size cap
 that ``guard`` enforces before a save.
 
-The convention workflows (ci-kind-stage.yml, ci-kind-release.yml; ci-workflows #1297, owner 23 Dec 2026) add three kinds
+The convention workflows (ci-pipeline.yml, ci-kind-stage.yml; ci-workflows #1297, owner 23 Dec 2026) add three kinds
 with the same trust rules. ``home`` is the cache root directory (the runner's temporary directory):
 
 * ``flutter-sdk``: the pinned Flutter SDK (``flutter_version``), keyed by the version, runner OS and architecture only,

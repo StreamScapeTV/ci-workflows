@@ -412,14 +412,13 @@ class PerTargetRefusalTests(unittest.TestCase):
 
 class FlutterTargetWorkflowTests(unittest.TestCase):
     def test_each_target_runs_on_its_runner_label_with_no_matrix(self):
-        for name, job in (("ci-kind-stage.yml", "stage"), ("ci-kind-release.yml", "build")):
+        for name, job in (("ci-kind-stage.yml", "stage"), ("ci-pipeline.yml", "pipeline")):
             document = load(WORKFLOWS / name)
             for job_name, body in document["jobs"].items():
                 self.assertNotIn("strategy", body, f"{name} {job_name}: no matrix, one dispatch per target")
             self.assertEqual(document["jobs"][job]["runs-on"], "${{ fromJSON(inputs.options).runner_label }}")
-        for stage in ("build", "ui-test", "release"):
-            ci = load(WORKFLOWS / f"flutter-{stage}.yml")["jobs"]["ci"]
-            self.assertEqual(ci["with"]["options"], "${{ inputs.options }}", "product_target and runner_label pass through")
+        ci = load(WORKFLOWS / "flutter-ui-test.yml")["jobs"]["ci"]
+        self.assertEqual(ci["with"]["options"], "${{ inputs.options }}", "product_target and runner_label pass through")
         # The label of each target's options is the runner the job asks for, windows-latest included.
         for target, label in RUNNER.items():
             options = json.dumps({"product_target": target, "runner_label": label})
@@ -427,7 +426,7 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
 
     def test_every_shell_step_of_the_flutter_jobs_is_bash_so_windows_runs_them_in_git_bash(self):
         sources = [load(WORKFLOWS / "ci-kind-stage.yml")["jobs"]["stage"]["steps"],
-                   load(WORKFLOWS / "ci-kind-release.yml")["jobs"]["build"]["steps"]]
+                   load(WORKFLOWS / "ci-pipeline.yml")["jobs"]["pipeline"]["steps"]]
         sources += [load(path)["runs"]["steps"] for path in sorted((ROOT / "actions").glob("*/action.yml"))
                     if load(path)["runs"].get("using") == "composite"]
         for steps in sources:
@@ -438,15 +437,12 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         self.assertIn("Provide python3 on Windows", names)
 
     def test_a_flutter_release_is_one_job_that_gets_only_its_targets_secrets(self):
-        jobs = load(WORKFLOWS / "ci-kind-release.yml")["jobs"]
-        self.assertEqual(jobs["publish"]["if"], "${{ inputs.kind != 'flutter' }}")
-        steps = jobs["build"]["steps"]
+        job = load(WORKFLOWS / "ci-pipeline.yml")["jobs"]["pipeline"]
+        steps = job["steps"]
         names = [s.get("name") for s in steps]
-        self.assertIn("stage release passed", names)
-        self.assertIn("stage release failed", names)
-        handoff = steps[names.index("Hand the release file to the publish job")]
-        self.assertIn("inputs.kind != 'flutter'", handoff["if"])
-        env = steps[names.index("Build the signed release file once")]["env"]
+        publish = steps[names.index("Release: publish the built file (no rebuild)")]
+        self.assertIn("inputs.kind == 'xcode' || inputs.kind == 'gradle'", publish["if"])  # flutter's release.sh publishes itself
+        env = steps[names.index("Release: build the signed release file once")]["env"]
         owners = {"GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64": {"android"},
                   "APP_STORE_CONNECT_KEY_ID": {"ios", "macos"}, "APP_STORE_CONNECT_ISSUER_ID": {"ios", "macos"},
                   "APP_STORE_CONNECT_API_KEY_P8_BASE64": {"ios", "macos"}, "APPLE_TEAM_ID": {"ios", "macos"},
@@ -459,14 +455,14 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                 self.assertEqual({t for t in TARGETS if f"'{t}'" in gate}, targets)
         self.assertIn("secrets.FORGEJO_REGISTRY_TOKEN", env["REGISTRY_WRITE_TOKEN"])
         self.assertIn("vars.PACKAGE_REGISTRY", env["PACKAGE_REGISTRY"])
-        identity = steps[names.index("Prepare ephemeral Apple Distribution signing identity")]["env"]
+        identity = steps[names.index("Release: prepare the ephemeral Apple Distribution signing identity")]["env"]
         for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
             self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
         for name in ("APPLE_INSTALLER_P12_BASE64", "APPLE_INSTALLER_P12_PASSWORD"):
             self.assertEqual(identity[f"CI_{name}"], "${{ env.FLUTTER_TARGET == 'macos' && secrets.%s || '' }}" % name)
-        check = steps[names.index("Refuse an already published version")]["env"]
+        check = steps[names.index("Release: refuse an already published version")]["env"]
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
-        self.assertIn("inputs.kind == 'flutter'", jobs["build"]["env"]["FLUTTER_TARGET"])
+        self.assertIn("inputs.kind == 'flutter'", job["env"]["FLUTTER_TARGET"])
 
     def test_the_android_upload_key_follows_the_repository(self):
         listed = {"FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES": "owner/finance",
@@ -485,11 +481,9 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                                # every secret answers with its own name, so the result says which one was chosen
                                "secrets": collections.defaultdict(str, {n: n for n in declared})})
 
-        for workflow, job, step in (("ci-kind-release.yml", "build", "Prepare the Android upload keystore"),
-                                    ("ci-pipeline.yml", None, "Release: prepare the Android upload keystore")):
+        for workflow, step in (("ci-pipeline.yml", "Release: prepare the Android upload keystore"),):
             document = load(WORKFLOWS / workflow)
-            jobs = document["jobs"]
-            steps = [s for name, body in jobs.items() if job in (None, name) for s in body.get("steps", [])]
+            steps = document["jobs"]["pipeline"]["steps"]
             env = next(s for s in steps if s.get("name") == step)["env"]
             triggers = document.get("on", document.get(True))
             declared = set(triggers["workflow_call"]["secrets"])

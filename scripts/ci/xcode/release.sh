@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Xcode release of the project whose ExportOptions.plist is at the repository root, else in the one folder that has it
 # (App/ExportOptions.plist). Scheme CI_SCHEME, else the only shared one. CI_VERSION 1.2.3_45 is version 1.2.3, build 45.
-# On a GitHub runner: archive and App Store export into CI_OUT/dist, which the workflow's publish job uploads.
+# On a GitHub runner: archive and App Store export into CI_OUT/dist, which the workflow's publish step uploads.
 # On a machine: archive with the signed-in Xcode account (team APPLE_TEAM_ID when given), then ../publish/testflight.sh.
 set -euo pipefail
 p="$(cd "$(dirname "$0")/../publish" && pwd)"; test -f ExportOptions.plist || cd "$(dirname "$(git ls-files '*/ExportOptions.plist')")"

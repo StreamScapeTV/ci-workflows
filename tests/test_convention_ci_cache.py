@@ -50,7 +50,7 @@ def identity(kind, root, repository="StreamScapeTV/example-a", ref="main", is_ta
 def steps(path: str) -> list:
     document = yaml.safe_load((ROOT / path).read_text())
     if "jobs" in document:
-        return document["jobs"]["stage" if "stage" in document["jobs"] else "build"]["steps"]
+        return document["jobs"]["stage"]["steps"]
     return document["runs"]["steps"]
 
 
@@ -183,7 +183,6 @@ class XcodeScriptTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     STAGE = ".github/workflows/ci-kind-stage.yml"
-    RELEASE = ".github/workflows/ci-kind-release.yml"
 
     def test_setup_flutter_restores_both_and_saves_the_sdk_before_any_project_script(self):
         action = steps("actions/setup-flutter/action.yml")
@@ -212,14 +211,6 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(save["with"]["save_partial"], "false")
         self.assertLess(names.index("Restore the Xcode compilation cache"), run)
         self.assertLess(names.index("Point xcodebuild at the compilation cache"), run)
-
-    def test_a_release_restores_and_never_saves(self):
-        release = steps(self.RELEASE)
-        setup = step(self.RELEASE, "Set up Flutter (source .flutter-version, else .fvmrc, else stable)")
-        self.assertEqual(setup["with"]["save"], "false")
-        uses = [s for s in release if "ci-cache" in str(s.get("uses", ""))]
-        self.assertTrue(uses)
-        self.assertTrue(all(s["with"]["phase"] == "restore" for s in uses))
 
     def test_ci_cache_saves_only_from_the_default_branch_of_ci_workflows(self):
         identity_step = next(s for s in steps("actions/ci-cache/action.yml") if s.get("id") == "identity")

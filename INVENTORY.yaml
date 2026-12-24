@@ -2,42 +2,13 @@ version: 1
 repository: StreamScapeTV/ci-workflows
 workflows:
   ci_cache_budget: .github/workflows/ci-cache-budget.yml
-  ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
   vault_sync: .github/workflows/vault-sync.yml
   self_check: .github/workflows/self-check.yml
   prepare_release: .github/workflows/prepare-release.yml
-  ci_kind_release: .github/workflows/ci-kind-release.yml
   ci_kind_stage: .github/workflows/ci-kind-stage.yml
   ci_pipeline: .github/workflows/ci-pipeline.yml
-  dotnet_build: .github/workflows/dotnet-build.yml
-  dotnet_lint: .github/workflows/dotnet-lint.yml
-  dotnet_release: .github/workflows/dotnet-release.yml
-  dotnet_test: .github/workflows/dotnet-test.yml
-  flutter_build: .github/workflows/flutter-build.yml
-  flutter_lint: .github/workflows/flutter-lint.yml
-  flutter_release: .github/workflows/flutter-release.yml
-  flutter_test: .github/workflows/flutter-test.yml
   flutter_ui_test: .github/workflows/flutter-ui-test.yml
-  gradle_build: .github/workflows/gradle-build.yml
-  gradle_lint: .github/workflows/gradle-lint.yml
-  gradle_release: .github/workflows/gradle-release.yml
-  gradle_test: .github/workflows/gradle-test.yml
   gradle_ui_test: .github/workflows/gradle-ui-test.yml
-  node_build: .github/workflows/node-build.yml
-  node_lint: .github/workflows/node-lint.yml
-  node_release: .github/workflows/node-release.yml
-  node_test: .github/workflows/node-test.yml
-  python_build: .github/workflows/python-build.yml
-  python_lint: .github/workflows/python-lint.yml
-  python_release: .github/workflows/python-release.yml
-  python_test: .github/workflows/python-test.yml
-  swiftpm_build: .github/workflows/swiftpm-build.yml
-  swiftpm_lint: .github/workflows/swiftpm-lint.yml
-  swiftpm_test: .github/workflows/swiftpm-test.yml
-  xcode_build: .github/workflows/xcode-build.yml
-  xcode_lint: .github/workflows/xcode-lint.yml
-  xcode_release: .github/workflows/xcode-release.yml
-  xcode_test: .github/workflows/xcode-test.yml
   xcode_ui_test: .github/workflows/xcode-ui-test.yml
   dotnet_quality: .github/workflows/dotnet-quality.yml
   flutter_quality: .github/workflows/flutter-quality.yml

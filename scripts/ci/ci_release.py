@@ -2,7 +2,7 @@
 """Build and publish the container images and Helm charts of one release (operation ``release``).
 
 Building blocks used by every ecosystem workflow that publishes (``actions/ci-oci-image``,
-``actions/ci-helm-chart`` and ``ci-oci-release-stage.yml``):
+``actions/ci-helm-chart`` and ``ci-pipeline.yml``):
 
 * ``plan``     validate the tracked declaration ``.ci/release.json``, the root ``VERSION`` and the
                release authority (tag equal to VERSION, or the main branch) and print the plan.

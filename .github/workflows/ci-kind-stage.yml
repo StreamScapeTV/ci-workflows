@@ -1,4 +1,4 @@
-# One stage (lint, build, test, ui-test, quality) of one project kind, called by the thin <kind>-<stage>.yml workflows that
+# One single operation (quality, ui-test) of one project kind, called by the thin <kind>-quality.yml and <kind>-ui-test.yml workflows that
 # ci-broker dispatches (docs/convention-ci.md). The job runs ONE shell script: the project's own tracked executable
 # .ci/<stage>.sh when it has one, else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
 # this workflow's commit). Everything shared stays here and in the composite actions: source checkout, private network
