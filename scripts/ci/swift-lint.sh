@@ -17,6 +17,10 @@ if test "$(uname -s)" = Linux; then
   test -f "${LINUX_SOURCEKIT_LIB_PATH}/libsourcekitdInProc.so" \
     || fail "SwiftLint cannot be started: no libsourcekitdInProc.so in ${LINUX_SOURCEKIT_LIB_PATH}"
   export LINUX_SOURCEKIT_LIB_PATH
+  # The libraries installed with SwiftLint (quality-tools.tsv, kind deb).
+  for libs in "${QUALITY_TOOL_BIN%/bin}"/root/usr/lib/*-linux-gnu; do
+    if test -d "${libs}"; then export LD_LIBRARY_PATH="${libs}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"; fi
+  done
 fi
 unset SWIFTLINT_DISABLE_SOURCEKIT
 version="$("${swiftlint}" version)" || fail "SwiftLint cannot be started"

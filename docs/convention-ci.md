@@ -99,7 +99,8 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 * The **lint** of `xcode` and `swiftpm` uses the same installer and table (`scripts/ci/swift-lint.sh`, Agent State
   NS-51.12): `swiftlint lint --strict` in one pinned SwiftLint, the same on Linux and macOS; a SwiftLint already on the
   machine is not used. On Linux it is the release's `swiftlint` (never `swiftlint-static`), with
-  `LINUX_SOURCEKIT_LIB_PATH` set to the `usr/lib` of the machine's Swift toolchain. When it cannot be installed or
+  `LINUX_SOURCEKIT_LIB_PATH` set to the `usr/lib` of the machine's Swift toolchain; that binary needs `libxml2.so.2`,
+  which Ubuntu 26.04 no longer has, so Ubuntu 24.04's `libxml2` and `libicu74` are installed with it (`dpkg-deb`). When it cannot be installed or
   started, lint fails.
 * The stage **exits 0 when the tools ran, even when they found problems**. It exits non-zero only when a tool crashed
   (an exit code outside that analyzer's "ran" codes, or output that cannot be read). Findings are data, not a failure.

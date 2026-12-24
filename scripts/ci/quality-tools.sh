@@ -41,6 +41,7 @@ _qt_install() {
       tgz) tar -xzf "${file}" -C "${dest}/bin" "${tool}" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
       unzip) unzip -q -j "${file}" "${tool}" -d "${dest}/bin" && chmod +x "${dest}/bin/${tool}" \
              || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
+      deb) dpkg-deb -x "${file}" "${dest}/root" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
       zip) unzip -q "${file}" -d "${dest}" \
              && printf '#!/bin/sh\nexec "%s/%s-bin-%s/bin/%s" "$@"\n' "${dest}" "${tool}" "${version}" "${tool}" > "${dest}/bin/${tool}" \
              && chmod +x "${dest}/bin/${tool}" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
