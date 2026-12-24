@@ -119,7 +119,7 @@ class AndroidEmulatorWorkflowTests(unittest.TestCase):
         for name in ("Start the Android emulator", "Stop the Android emulator"):
             self.assertIn('>> "${RUNNER_TEMP}/ci-work/stage.log" 2>&1', self.step(name)["run"])
         action = (ROOT / "actions/ci-run-script/action.yml").read_text()
-        self.assertIn("CI_DEVICE: ${{ inputs.device || fromJSON(inputs.options).device || '' }}", action)
+        self.assertIn('test -z "${STARTED_DEVICE}" || export CI_DEVICE="${STARTED_DEVICE}"', action)
 
 
 if __name__ == "__main__":
