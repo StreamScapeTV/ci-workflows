@@ -359,8 +359,6 @@ jobs:
         id: run
         uses: ./central-ci/actions/ci-run-script
         env:
-          # xcode: the publish job below uploads the file, so release.sh only builds it.
-          CI_PUBLISH_SEPARATELY: "1"
           # In-app purchase public SDK keys, read by a project's release build.
           REVENUECAT_IOS_KEY: ${{ secrets.REVENUECAT_IOS_KEY }}
           REVENUECAT_ANDROID_KEY: ${{ secrets.REVENUECAT_ANDROID_KEY }}

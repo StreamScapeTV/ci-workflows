@@ -190,7 +190,7 @@ class NoCertificateCreationTests(unittest.TestCase):
                    ROOT / "scripts/ci/apple_manual_signing.py", ROOT / "scripts/ci/apple_signing_keychain.py"]
         for path in scripts:
             text = path.read_text(encoding="utf-8")
-            # The shell scripts use -allowProvisioningUpdates only with a machine's signed-in Xcode (no keychain, no key).
+            # The shell scripts use -allowProvisioningUpdates only with a machine's signed-in Xcode (not a GitHub runner).
             for forbidden in ("-allowProvisioningDeviceRegistration", "-authenticationKey",
                               *(("-allowProvisioningUpdates",) if path.suffix == ".py" else ())):
                 self.assertNotIn(forbidden, text, path)
