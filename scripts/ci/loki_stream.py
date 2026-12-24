@@ -39,6 +39,9 @@ import zipfile
 from pathlib import Path
 from typing import Mapping
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_lines import escape  # noqa: E402
+
 try:
     import fcntl
 except ImportError:  # not on Windows; the lock is then skipped
@@ -77,11 +80,12 @@ def scrub_values(environ: Mapping[str, str]) -> list[bytes]:
         if not value or not name.startswith("CI_SECRET_"):
             continue
         raw = value.encode()
-        candidates = [raw, raw.replace(b"\n", b"\\n"), json.dumps(value)[1:-1].encode(),
+        # escape: as a report line writes it (report_lines.py)
+        candidates = [raw, raw.replace(b"\n", b"\\n"), escape(value).encode(), json.dumps(value)[1:-1].encode(),
                       urllib.parse.quote(value, safe="").encode(), base64.b64encode(raw), base64.urlsafe_b64encode(raw)]
         for line in value.splitlines():
             if len(line.strip().encode()) >= MIN_VARIANT_BYTES:
-                candidates.append(line.strip().encode())
+                candidates += [line.strip().encode(), escape(line.strip()).encode()]
         for candidate in candidates:
             if candidate and (candidate == raw or len(candidate) >= MIN_VARIANT_BYTES) and candidate not in values:
                 values.append(candidate)
@@ -120,16 +124,19 @@ def push_url(base: str) -> str:
     return base + PUSH_PATH
 
 
-def build_config(*, loki_url: str, log_path: str, labels: Mapping[str, str], expression: str | None) -> str:
-    target = {"__path__": log_path, **labels}
-    pairs = ", ".join(f"{alloy_string(key)} = {alloy_string(value)}" for key, value in target.items())
+def build_config(*, loki_url: str, log_path: str, labels: Mapping[str, str], expression: str | None,
+                 report_path: str = "") -> str:
+    targets = [{"__path__": log_path, **labels}]
+    if report_path:
+        targets.append({"__path__": report_path, **labels, "step": "report"})  # NS-37.6: only this stream has `step`
+    paths = ", ".join("{" + ", ".join(f"{alloy_string(k)} = {alloy_string(v)}" for k, v in t.items()) + "}" for t in targets)
     scrub = ""
     forward = "loki.write.loki.receiver"
     if expression is not None:
         scrub = (f'loki.process "scrub" {{\n  stage.replace {{\n    expression = {alloy_string(expression)}\n'
                  f'    replace    = "[REDACTED]"\n  }}\n  forward_to = [loki.write.loki.receiver]\n}}\n')
         forward = "loki.process.scrub.receiver"
-    return (f'local.file_match "job" {{\n  path_targets = [{{{pairs}}}]\n  sync_period = "1s"\n}}\n'
+    return (f'local.file_match "job" {{\n  path_targets = [{paths}]\n  sync_period = "1s"\n}}\n'
             f'loki.source.file "job" {{\n  targets    = local.file_match.job.targets\n  forward_to = [{forward}]\n}}\n'
             f'{scrub}'
             f'loki.write "loki" {{\n  endpoint {{\n    url        = {alloy_string(push_url(loki_url))}\n'
@@ -244,7 +251,8 @@ def count_lines(log_path: Path | None) -> int:
         return 0
 
 
-def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | None = None, port: int | None = None,
+def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | None = None,
+              report_path: Path | None = None, port: int | None = None,
               ready_timeout: float = READY_TIMEOUT_SECONDS, flush_timeout: float = FLUSH_TIMEOUT_SECONDS,
               poll: float = 0.5) -> int:
     port = port or free_port()
@@ -301,7 +309,7 @@ def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | Non
         time.sleep(poll)
 
     # everything Alloy read must be sent before it is ended: it has read every line the log holds and sent every line it read
-    expected = count_lines(log_path)
+    expected = count_lines(log_path) + count_lines(report_path)
     deadline = time.monotonic() + flush_timeout
     last = None
     stable = 0
@@ -363,6 +371,7 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             command.add_argument("--request-id", required=True)
             command.add_argument("--stage", required=True)
             command.add_argument("--log-path", required=True)
+            command.add_argument("--report-path", default="", help="the step's report lines, sent with step=report")
             command.add_argument("--stop-file", required=True)
             command.add_argument("--interval", type=float, default=2, help="ignored (Alloy batches every second)")
             command.add_argument("--source", default="github", help="the source label: github (Central CI) or local (the agent runner's own jobs)")
@@ -409,12 +418,15 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
             labels["os"] = runner_os
     try:
         binary = ensure_binary(environ)
+        report_path = Path(args.report_path).absolute() if args.report_path else None
         config = build_config(loki_url=args.loki_url, log_path=str(Path(args.log_path).absolute()), labels=labels,
-                              expression=scrub_expression(scrub_values(environ)))
+                              expression=scrub_expression(scrub_values(environ)),
+                              report_path=str(report_path or ""))
     except LokiError as exc:
         print(exc, file=sys.stderr)
         return 1
-    return supervise(binary=binary, config=config, stop_file=Path(args.stop_file), log_path=Path(args.log_path))
+    return supervise(binary=binary, config=config, stop_file=Path(args.stop_file), log_path=Path(args.log_path),
+                     report_path=report_path)
 
 
 if __name__ == "__main__":

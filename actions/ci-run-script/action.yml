@@ -56,6 +56,10 @@ runs:
           echo "the project's own .ci/${STAGE}.sh overrides the standard step" >> "${log}"
         fi
         export CI_OUT="${RUNNER_TEMP}/ci-out"
+        # ui-test has a report (NS-37.6), a stream of its own; quality writes none
+        export CI_REPORT_TOOL="${GITHUB_WORKSPACE}/central-ci/scripts/ci/report_lines.py"
+        unset CI_REPORT_FILE
+        if test "${STAGE}" = ui-test; then export CI_REPORT_FILE="${RUNNER_TEMP}/ci-work/report.log"; fi
         (
           cd source
           if test -n "${AUTH_HOME}"; then export HOME="${AUTH_HOME}"; fi

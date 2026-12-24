@@ -25,4 +25,7 @@ fi
 unset SWIFTLINT_DISABLE_SOURCEKIT
 version="$("${swiftlint}" version)" || fail "SwiftLint cannot be started"
 echo "lint: SwiftLint ${version}"
-exec "${swiftlint}" lint --strict
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/report-common.sh"
+run_tool "${swiftlint}" lint --strict --reporter sarif --output "${report_dir}/swiftlint.sarif"
+report sarif "${report_dir}/swiftlint.sarif" --tool swiftlint
+exit "${tool_code}"

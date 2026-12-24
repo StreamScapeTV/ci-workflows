@@ -5,7 +5,7 @@
 #   ci_pipeline_stage.sh wait <stage>    wait for a started stage and write its result to the step output
 # The stage script is the project's own tracked executable .ci/<stage>.sh, else <central>/scripts/ci/<kind>/<stage>.sh, run in
 # the source checkout. Its output goes only to $RUNNER_TEMP/ci-work/stage-<stage>.log (streamed to Loki by its own stream), never
-# to the Actions log. Exit 78 is skipped, which counts as passed for the later stages (Agent State NS-47.6). This script
+# to the Actions log; its report lines go to report-<stage>.log (CI_REPORT_FILE). Exit 78 is skipped, which counts as passed for the later stages (Agent State NS-47.6). This script
 # exits 0 whatever the stage did: the verdict steps and the last step of the job decide the job. The stage environment
 # (CI_PRODUCT_TARGET, CI_SCHEME, CI_VERSION, ...) is already exported by the workflow; KIND names the kind.
 # Env: KIND, RUNNER_TEMP, GITHUB_WORKSPACE (checkout of central at central-ci, source at source), GITHUB_OUTPUT, AUTH_HOME, GIT_CONFIG_PATH.
@@ -25,6 +25,11 @@ run_stage() {
     script="./.ci/${stage}.sh"; echo "the project's own .ci/${stage}.sh overrides the standard step" >> "${log}"
   fi
   export CI_OUT="${RUNNER_TEMP}/ci-out"
+  # The report lines of the step go to their own file, a stream of its own (NS-37.6); a release step writes none. The
+  # project's own script calls CI_REPORT_TOOL (NS-37.8).
+  unset CI_REPORT_FILE
+  export CI_REPORT_TOOL="${central}/scripts/ci/report_lines.py"
+  if test "${stage}" != release; then export CI_REPORT_FILE="${work}/report-${stage}.log"; fi
   (
     cd "${source_dir}" || exit 2
     if test -n "${AUTH_HOME:-}"; then export HOME="${AUTH_HOME}"; fi

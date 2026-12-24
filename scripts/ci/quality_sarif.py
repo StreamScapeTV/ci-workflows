@@ -108,11 +108,11 @@ def conv_codeclimate(raw: str):
     return out, []
 
 
-def conv_eslint_json(raw: str):
+def conv_eslint_json(raw: str, fatal_findings: bool = False):
     out, errors = [], []
     for entry in json.loads(raw or "[]"):
         for m in entry.get("messages", []):
-            if m.get("fatal"):
+            if m.get("fatal") and not fatal_findings:
                 errors.append(f"{entry.get('filePath')}: {m.get('message')}")
                 continue
             out.append(finding(str(m.get("ruleId") or "eslint"), "error" if m.get("severity") == 2 else "warning",
