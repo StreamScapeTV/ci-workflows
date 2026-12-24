@@ -43,7 +43,7 @@ ALLOWED.append(VARIABLE)
 REVENUECAT_NAMES = ["REVENUECAT_IOS_KEY", "REVENUECAT_ANDROID_KEY"]
 SOURCES.update({n: n for n in REVENUECAT_NAMES})
 ALLOWED += REVENUECAT_NAMES
-# The Directus license key of the directus-front tests (owner, 24 Dec 2026).
+# The Directus license key of the tests (owner, 24 Dec 2026).
 SOURCES["DIRECTUS_LICENSE_KEY"] = "DIRECTUS_LICENSE_KEY"
 ALLOWED.append("DIRECTUS_LICENSE_KEY")
 SECRET_REF = re.compile(r"secrets(?:\.([A-Za-z0-9_]+)|\[)")

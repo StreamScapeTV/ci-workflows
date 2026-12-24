@@ -3,7 +3,7 @@
 # allowed, and the FINANCE_ upload key (owner, 24 Dec 2026): its four secrets and the variable FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES,
 # so a machine's release job of a listed repository signs with it (scripts/ci/publish/android-upload-key.sh).
 # The RevenueCat public SDK keys (owner, 24 Dec 2026) are built into an app; a local release job reads them from the vault.
-# DIRECTUS_LICENSE_KEY (owner, 24 Dec 2026): the Directus license key of the directus-front tests.
+# DIRECTUS_LICENSE_KEY (owner, 24 Dec 2026): the Directus license key of the tests.
 # Every other Android upload keystore stays on the machine (NS-45.2), and the Cloudflare names are not secrets of this repository yet: add each one here with its own step when it exists. A
 # name outside the list refuses the run before any secret is read.
 # Each allowed name has its own step, and only that step gets that one secret. The whole secrets context is never passed (no JSON dump of it).
@@ -225,7 +225,7 @@ jobs:
           AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
           AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
         run: python3 central-ci/scripts/ci/vault_sync.py set REVENUECAT_ANDROID_KEY
-      # The Directus license key the directus-front tests use.
+      # The Directus license key the tests use.
       - name: Copy DIRECTUS_LICENSE_KEY
         if: ${{ contains(steps.names.outputs.names, ',DIRECTUS_LICENSE_KEY,') }}
         shell: bash
