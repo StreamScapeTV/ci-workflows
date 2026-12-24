@@ -146,14 +146,31 @@ class XcodeScriptTests(unittest.TestCase):
     def run_script(self, name: str, cache_dir: str) -> list:
         fake = Path(tempfile.mkdtemp())
         log = fake / "args"
+        (fake / "ExportOptions.plist").write_text("plist")
         (fake / "xcodebuild").write_text(f'#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "{log}"\n')
         (fake / "xcodebuild").chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
                    CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
                    CI_COMPILATION_CACHE_DIR=cache_dir,
-                   CI_PUBLISH_SEPARATELY="1")  # release.sh: the archive and export only
+                   GITHUB_ACTIONS="true")  # release.sh: the archive and export only
         subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / name)], env=env, check=True, cwd=fake)
         return log.read_text().splitlines()
+
+    def test_a_release_finds_the_project_in_its_subfolder(self):
+        repo = Path(tempfile.mkdtemp())
+        schemes = repo / "App/One.xcodeproj/xcshareddata/xcschemes"
+        schemes.mkdir(parents=True)
+        (schemes / "One.xcscheme").write_text("scheme")
+        (repo / "App/ExportOptions.plist").write_text("plist")
+        subprocess.run("git init -q && git add -A", shell=True, cwd=repo, check=True)
+        (repo / "xcodebuild").write_text('#!/bin/sh\necho "$(basename "$PWD") $*" >> "$CI_OUT/args"\n')
+        (repo / "xcodebuild").chmod(0o755)
+        env = dict(os.environ, PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_SCHEME="", CI_BUILD_NUMBER="",
+                   CI_VERSION="1.2.3_45", GITHUB_ACTIONS="true")
+        subprocess.run(["bash", str(ROOT / "scripts/ci/xcode/release.sh")], env=env, check=True, cwd=repo)
+        archive = (repo / "args").read_text().splitlines()[0]
+        self.assertTrue(archive.startswith("App archive -scheme One "), archive)
+        self.assertIn("MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=45", archive)
 
     def test_compiling_scripts_pass_the_compilation_cache_when_given(self):
         for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh"):

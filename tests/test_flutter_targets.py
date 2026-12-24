@@ -97,7 +97,8 @@ class Sandbox:
         self.log.write_text("")
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "DISPLAY"))}
         environment.update(PATH=f"{self.bin}:{os.environ['PATH']}", STUB_LOG=str(self.log), CI_OUT=str(self.out),
-                           CI_PRODUCT_TARGET=target, CI_VERSION="1.4.0", CI_BUILD_NUMBER="42", **env)
+                           CI_PRODUCT_TARGET=target, CI_VERSION="1.4.0", CI_BUILD_NUMBER="42")
+        environment.update({"GITHUB_ACTIONS": "true", "APPLE_TEAM_ID": "", **env})  # a GitHub runner unless a test says otherwise
         result = subprocess.run(["bash", str(self.scripts / "flutter" / f"{stage}.sh")], cwd=self.project,
                                 env=environment, capture_output=True, text=True, timeout=60)
         return result, self.log.read_text().splitlines()
@@ -182,15 +183,24 @@ class FlutterTargetScriptTests(unittest.TestCase):
                 if target == "windows":
                     self.assertTrue(any("--version 1.4.0.42 " in line for line in log), log)
 
-    def test_an_apple_release_without_a_signing_keychain_signs_with_the_xcode_account(self):
+    def test_an_apple_release_on_github_needs_the_signing_keychain(self):
         box = Sandbox()
         for target in ("ios", "macos"):
             with self.subTest(target=target):
                 result, log = box.run("release", target)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("CI_SIGNING_KEYCHAIN is required", result.stderr)
+                self.assertFalse([line for line in log if line.startswith(("apple_manual", "xcodebuild", "publish/"))])
+
+    def test_an_apple_release_on_a_machine_signs_with_the_xcode_account_even_with_a_key(self):
+        box = Sandbox()
+        for target in ("ios", "macos"):
+            with self.subTest(target=target):
+                result, log = box.run("release", target, GITHUB_ACTIONS="", APP_STORE_CONNECT_KEY_ID="KEY1")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 builds = [line for line in log if line.startswith("xcodebuild")]
-                self.assertEqual(len(builds), 2, log)
-                self.assertTrue(all("-allowProvisioningUpdates" in line for line in builds), builds)
+                self.assertEqual(len(builds), 1, log)
+                self.assertIn("-allowProvisioningUpdates", builds[0])
                 self.assertFalse([line for line in log if line.startswith("apple_manual")])
 
     def test_signing_runs_only_when_both_identities_of_the_signing_keychain_are_listed(self):
