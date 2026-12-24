@@ -165,6 +165,20 @@ def relative(uri: str, root: Path) -> str:
     return path[2:] if path.startswith("./") else path
 
 
+def tracked_name(path: str, root: Path, names: dict[str, list[str]]) -> str:
+    """The name Git tracks the reported file under: on a case-insensitive disk (macOS) a tool that walks a folder
+    reports ``App/x`` for a tracked ``app/x`` after a rename that changed only the case."""
+    found = names.get(path.casefold(), [])
+    if path not in found:
+        for name in found:
+            try:
+                if os.path.samefile(root / path, root / name):
+                    return name
+            except OSError:
+                pass
+    return path
+
+
 def untracked(paths: list[str], tracked: set[str] | None) -> bool:
     """The finding's first location is a file of the project that is not tracked."""
     return (tracked is not None and bool(paths) and not os.path.isabs(paths[0]) and not paths[0].startswith("../")
@@ -175,6 +189,9 @@ def normalize(analyzer: str, sarif: dict, root: Path, tracked: set[str] | None =
     """Relative paths and a stable fingerprint for every result (a repeated equal finding gets an index); with
     ``tracked`` a result whose first location is a project file outside it is dropped."""
     sarif["version"], sarif["$schema"] = "2.1.0", SCHEMA
+    names: dict[str, list[str]] = {}
+    for name in tracked or ():
+        names.setdefault(name.casefold(), []).append(name)
     for run in sarif.setdefault("runs", []):
         seen: dict[str, int] = {}
         kept = []
@@ -183,7 +200,7 @@ def normalize(analyzer: str, sarif: dict, root: Path, tracked: set[str] | None =
             for location in result.get("locations") or []:
                 artifact = (location.get("physicalLocation") or {}).get("artifactLocation") or {}
                 if "uri" in artifact:
-                    artifact["uri"] = relative(str(artifact["uri"]), root)
+                    artifact["uri"] = tracked_name(relative(str(artifact["uri"]), root), root, names)
                     paths.append(artifact["uri"])
             if untracked(paths, tracked):
                 continue
