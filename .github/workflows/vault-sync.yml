@@ -1,7 +1,9 @@
 # Copies chosen GitHub secrets into the Agent State vault (owner, 22 Dec 2026), so local release jobs read them from the vault.
 # The owner starts it from the Actions tab with a comma list of secret NAMES. Only the release and backup names of NS-45.4 / NS-50.9 are
-# allowed. The Android upload keystore stays on the machine (NS-45.2), and the Cloudflare and registry names are not secrets of this
-# repository yet: add each one here with its own step when it exists. A name outside the list refuses the run before any secret is read.
+# allowed, and the FINANCE_ upload key (owner, 24 Dec 2026): its four secrets and the variable FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES,
+# so a machine's release job of a listed repository signs with it (scripts/ci/publish/android-upload-key.sh).
+# Every other Android upload keystore stays on the machine (NS-45.2), and the Cloudflare names are not secrets of this repository yet: add each one here with its own step when it exists. A
+# name outside the list refuses the run before any secret is read.
 # Each allowed name has its own step, and only that step gets that one secret. The whole secrets context is never passed (no JSON dump of it).
 # Values are masked by scripts/ci/vault_sync.py before anything else and never echoed or put on a command line. The runner joins
 # the tailnet (tag:github-ci) and calls set_vault_secret with the client key AGENT_STATE_KEY.
@@ -11,7 +13,7 @@ name: Vault sync
   workflow_dispatch:
     inputs:
       names:
-        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64, REGISTRY_USERNAME, REGISTRY_WRITE_TOKEN, BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_REGION, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY"
+        description: "Comma list of secret names to copy, of: APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64, REGISTRY_USERNAME, REGISTRY_WRITE_TOKEN, BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_REGION, BACKUP_S3_ACCESS_KEY_ID, BACKUP_S3_SECRET_ACCESS_KEY, FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64, FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD, FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS, FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD, FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES"
         required: true
         type: string
 
@@ -23,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64,REGISTRY_USERNAME,REGISTRY_WRITE_TOKEN,BACKUP_S3_ENDPOINT,BACKUP_S3_BUCKET,BACKUP_S3_REGION,BACKUP_S3_ACCESS_KEY_ID,BACKUP_S3_SECRET_ACCESS_KEY
+  VAULT_SYNC_ALLOWED: APPLE_TEAM_ID,APP_STORE_CONNECT_KEY_ID,APP_STORE_CONNECT_ISSUER_ID,APP_STORE_CONNECT_API_KEY_P8_BASE64,GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64,REGISTRY_USERNAME,REGISTRY_WRITE_TOKEN,BACKUP_S3_ENDPOINT,BACKUP_S3_BUCKET,BACKUP_S3_REGION,BACKUP_S3_ACCESS_KEY_ID,BACKUP_S3_SECRET_ACCESS_KEY,FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64,FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD,FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS,FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD,FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES
 
 jobs:
   sync:
@@ -159,3 +161,47 @@ jobs:
           AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
           AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
         run: python3 central-ci/scripts/ci/vault_sync.py set BACKUP_S3_SECRET_ACCESS_KEY
+
+      # The FINANCE_ upload key (see the header): the same names here and in the vault.
+      - name: Copy FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64
+        if: ${{ contains(steps.names.outputs.names, ',FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64
+      - name: Copy FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD
+        if: ${{ contains(steps.names.outputs.names, ',FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD
+      - name: Copy FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS
+        if: ${{ contains(steps.names.outputs.names, ',FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS
+      - name: Copy FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD
+        if: ${{ contains(steps.names.outputs.names, ',FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ secrets.FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD
+      # A repository variable, not a secret: the list of repositories that sign with that key.
+      # Between commas, because agent-client redacts every vault value: the plain name would vanish from the logs of every job.
+      - name: Copy FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES
+        if: ${{ contains(steps.names.outputs.names, ',FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES,') }}
+        shell: bash
+        env:
+          VAULT_VALUE: ${{ vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES && format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES) || '' }}
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+        run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES
