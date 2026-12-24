@@ -55,7 +55,11 @@ node_test_reported() {
     node)
       # the reporters go through NODE_OPTIONS, when this Node takes them there and the caller set none
       if [[ "${NODE_OPTIONS:-}" != *--test-reporter* ]] && node -e 'process.exit(["--test-reporter","--test-reporter-destination"].every((f)=>process.allowedNodeEnvironmentFlags.has(f))?0:1)'; then
-        export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${r}"
+        local preload
+        preload="$(dirname "${report_program}")/node_report_env.cjs"
+        if command -v cygpath > /dev/null 2>&1; then preload="$(cygpath -m "${preload}")"; fi
+        export CI_NODE_OPTIONS_BEFORE="${NODE_OPTIONS:-}"
+        export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--require=\"${preload}\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=${r}"
         tool=node-test
       else tool=""; fi ;;
     *) tool="" ;;

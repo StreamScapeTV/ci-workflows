@@ -209,6 +209,36 @@ class NodeScripts(unittest.TestCase):
             self.assertEqual(node_report_tool.tool_of(script), tool, script)
 
 
+@unittest.skipUnless(shutil.which("node") and shutil.which("npm"), "node is not installed")
+class NodeTestRunner(Checkout):
+    def test_a_test_that_starts_node_test_itself_leaves_the_report_whole(self):
+        (self.root / "package.json").write_text(json.dumps({"name": "n", "version": "1.0.0", "private": True, "scripts": {
+            "test": "node --test", "postinstall": "node -e \"require('fs').mkdirSync('node_modules',{recursive:true})\""}}))
+        (self.root / "package-lock.json").write_text(json.dumps({"name": "n", "version": "1.0.0", "lockfileVersion": 3,
+                                                               "requires": True, "packages": {"": {"name": "n", "version": "1.0.0"}}}))
+        (self.root / "inner").mkdir()
+        (self.root / "inner/i.cjs").write_text("for (let i = 0; i < 300; i++) require('node:test')(`INNER ${i}`, () => {});\n")
+        (self.root / "test").mkdir()
+        (self.root / "test/n.test.cjs").write_text(
+            "const test = require('node:test');\n"
+            "const { spawnSync } = require('node:child_process');\n"
+            "test('outer fails', () => { throw new Error('boom'); });\n"
+            "test('runs its own', () => {\n"
+            "  const env = { ...process.env };\n"
+            "  delete env.NODE_TEST_CONTEXT;\n"
+            "  spawnSync(process.execPath, ['--test', 'inner/i.cjs'], { env, stdio: 'ignore' });\n"
+            "});\n")
+        report = self.tmp / "report"
+        report.write_text("")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "NODE_"))}
+        done = subprocess.run(["bash", str(ROOT / "scripts/ci/node/test.sh")], cwd=self.root, capture_output=True, text=True,
+                              env={**env, "CI_REPORT_FILE": str(report)})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(report.read_text().splitlines(), [
+            'level=error test="outer fails" msg="boom"',
+            'level=info report="node" errors=1 warnings=0 tests=2 passed=1 failed=1 skipped=0'], done.stdout + done.stderr)
+
+
 # ---- the stage scripts with stub tools: the report, the exit code of the tool, the variable
 
 # A stub for every tool: writes the report its arguments name (from a fixture) and exits STUB_EXIT.
