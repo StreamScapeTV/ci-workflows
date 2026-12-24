@@ -676,8 +676,6 @@ jobs:
         env:
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
-          # xcode: the publish step below uploads the file, so release.sh only builds it.
-          CI_PUBLISH_SEPARATELY: "1"
           REVENUECAT_IOS_KEY: ${{ secrets.REVENUECAT_IOS_KEY }}
           REVENUECAT_ANDROID_KEY: ${{ secrets.REVENUECAT_ANDROID_KEY }}
           GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ env.FLUTTER_TARGET == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || '' }}

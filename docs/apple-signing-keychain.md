@@ -25,8 +25,7 @@ temporary signing keychain. `apple_credential_preflight.py` (preflight and TestF
 
 ## Flutter Apple releases sign manually
 
-With `CI_SIGNING_KEYCHAIN` (without it, `archive-apple.sh` signs automatically with the account a machine's Xcode is
-signed in to), so that nothing can be created in the Apple account by Xcode, `apple_manual_signing.py` (run by `archive-apple.sh`) gives
+On a GitHub runner (on a machine, `archive-apple.sh` signs automatically with the account Xcode is signed in to), so that nothing can be created in the Apple account by Xcode, `apple_manual_signing.py` (run by `archive-apple.sh`) gives
 `xcodebuild` no API key and no permission to update provisioning:
 
 - the identity is the Apple Distribution one of `CI_SIGNING_KEYCHAIN` (`OTHER_CODE_SIGN_FLAGS=--keychain`; the macOS
