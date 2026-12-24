@@ -109,7 +109,7 @@ class Bucket:
             failed = status >= 300 or status == 0 or ("x-amz-copy-source" in headers and b"<Error>" in data)
             if not failed:
                 return data
-            if status == 404 and missing_ok:
+            if status == 404 and missing_ok and b"NoSuchBucket" not in data:
                 return None
             if attempt == TRIES or 300 <= status < 500:
                 code = re.search(rb"<Code>([A-Za-z0-9]+)</Code>", data)

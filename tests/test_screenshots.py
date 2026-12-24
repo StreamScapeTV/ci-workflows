@@ -46,7 +46,8 @@ class StandIn(BaseHTTPRequestHandler):
         if expected != self.headers["Authorization"]:
             return self.reply(403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>")
         if store.refuse:
-            return self.reply(403, f"<Error><Code>{store.refuse}</Code><Message>secret detail</Message></Error>".encode())
+            status = 404 if store.refuse == "NoSuchBucket" else 403
+            return self.reply(status, f"<Error><Code>{store.refuse}</Code><Message>secret detail</Message></Error>".encode())
         if store.no_list and self.command in ("GET", "PUT"):
             # A key that may not list is refused, not told "not found", for an object that is not there.
             wanted = urllib.parse.unquote(self.headers.get("x-amz-copy-source", "")).removeprefix("/pictures/")
@@ -182,8 +183,9 @@ class UploadTests(StandInTest):
                 self.run_upload({"iphone/a.png": b"a"})
             message = str(raised.exception)
             operation = "PUT" if code == "AccessDenied" else "GET"
+            status = 404 if code == "NoSuchBucket" else 403
             self.assertTrue(message.startswith(f"{operation} screenshots/example/iphone/"), message)
-            self.assertTrue(message.endswith(f": 403 {code}"), message)
+            self.assertTrue(message.endswith(f": {status} {code}"), message)
             for private in (KEY_ID, SECRET, "secret", "127.0.0.1", "pictures/"):
                 self.assertNotIn(private, message)
         # Refused altogether: nothing was written, so the index is not written either.
