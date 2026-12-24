@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Upload the pictures of a screenshots run to the bucket (Agent State NS-55.3 and 55.4).
 
-    screenshots_upload.py OUT_DIR [--whole] [--project P] [--commit SHA]
+    screenshots_upload.py OUT_DIR [--whole] [--project P] [--commit SHA] [--issue KEY]
 
 ``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/<route>.png``; the picture that was there goes
 to the same path below ``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names each
 picture's commit and time. ``--whole``: the run drew every screen, so the pictures of screens it did not draw are moved
 to ``screenshots-previous/``. A device without a picture in OUT_DIR is not touched.
+
+The pictures of an issue (--issue, else ``screenshot_issue`` of CI_OPTIONS_JSON) lie below
+``screenshots/<project>/issues/<KEY>/<device>/``, their index.json and the copy before (``previous/``) beside them. They
+never replace those of the integration branch, and --whole moves nothing there.
 
 The bucket holds the backups too: every key written, copied or deleted here begins with ``screenshots/`` or
 ``screenshots-previous/``, and nothing is ever listed. The bucket and its key are BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET,
@@ -35,6 +39,7 @@ CURRENT, PREVIOUS = "screenshots", "screenshots-previous"
 # One part of a route: a name or a [value], the last one with its state after @.
 PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]-]+(@[A-Za-z0-9_-]+)?")
 NAME = re.compile(r"(?!\.)[A-Za-z0-9_.-]+")
+ISSUE = re.compile(r"(?!\.)[A-Za-z0-9_.#-]{1,64}")
 TRIES = 3
 
 
@@ -132,8 +137,16 @@ def pictures_of(folder: Path) -> dict:
     return found
 
 
-def upload_device(bucket, project: str, device: str, pictures: dict, commit: str, whole: bool) -> None:
-    current, previous = f"{CURRENT}/{project}/{device}", f"{PREVIOUS}/{project}/{device}"
+def folders(project: str, device: str, issue: str) -> tuple[str, str]:
+    """The folder of the newest pictures of a device and that of the ones before."""
+    if issue:
+        current = f"{CURRENT}/{project}/issues/{issue}/{device}"
+        return current, f"{current}/previous"
+    return f"{CURRENT}/{project}/{device}", f"{PREVIOUS}/{project}/{device}"
+
+
+def upload_device(bucket, project: str, device: str, pictures: dict, commit: str, whole: bool, issue: str) -> None:
+    current, previous = folders(project, device, issue)
     raw = bucket.call("GET", f"{current}/index.json", missing_ok=True)
     try:
         index = dict(json.loads(raw)["pictures"]) if raw else {}
@@ -145,7 +158,7 @@ def upload_device(bucket, project: str, device: str, pictures: dict, commit: str
             bucket.copy(f"{current}/{route}", f"{previous}/{route}")
             bucket.put(f"{current}/{route}", file.read_bytes(), "image/png")
             index[route] = {"commit": commit, "at": at}
-        if whole:
+        if whole and not issue:
             for route in [r for r in index if r not in pictures and safe_picture(r)]:
                 bucket.copy(f"{current}/{route}", f"{previous}/{route}")
                 bucket.call("DELETE", f"{current}/{route}", missing_ok=True)
@@ -172,7 +185,18 @@ def project_name(given: str, options: str) -> str:
     return name
 
 
-def upload(out: Path, project: str, commit: str, whole: bool, environ) -> int:
+def issue_key(given: str, options: str) -> str:
+    """The issue the pictures belong to; empty for those of the integration branch."""
+    try:
+        key = given or str(json.loads(options or "{}").get("screenshot_issue") or "")
+    except (ValueError, AttributeError):
+        raise UploadError("CI_OPTIONS_JSON cannot be read") from None
+    if key and not ISSUE.fullmatch(key):
+        raise UploadError("the issue has no key that can be a folder")
+    return key
+
+
+def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: str = "") -> int:
     """Upload every device of ``out``; the number of pictures."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise UploadError("no commit: run this in the checkout the pictures were drawn from")
@@ -187,8 +211,8 @@ def upload(out: Path, project: str, commit: str, whole: bool, environ) -> int:
         return 0
     bucket = Bucket(environ)
     for device, pictures in devices.items():
-        upload_device(bucket, project, device, pictures, commit, whole)
-        print(f"screenshots: {len(pictures)} pictures uploaded to {CURRENT}/{project}/{device}/")
+        upload_device(bucket, project, device, pictures, commit, whole, issue)
+        print(f"screenshots: {len(pictures)} pictures uploaded to {folders(project, device, issue)[0]}/")
     return sum(map(len, devices.values()))
 
 
@@ -198,10 +222,12 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
     parser.add_argument("--whole", action="store_true")
     parser.add_argument("--project", default="")
     parser.add_argument("--commit", default="")
+    parser.add_argument("--issue", default="")
     args = parser.parse_args(argv)
     try:
-        upload(args.out, project_name(args.project, environ.get("CI_OPTIONS_JSON", "")),
-               args.commit or git("rev-parse", "HEAD"), args.whole, environ)
+        options = environ.get("CI_OPTIONS_JSON", "")
+        upload(args.out, project_name(args.project, options), args.commit or git("rev-parse", "HEAD"), args.whole, environ,
+               issue_key(args.issue, options))
     except UploadError as error:
         print(f"screenshots upload failed: {error}", file=sys.stderr)
         return 1

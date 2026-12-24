@@ -69,6 +69,12 @@ A project's own `.ci/<step>.sh` gets `CI_REPORT_FILE` and `CI_REPORT_TOOL` (the 
 job per target like `ui-test`: `<kind>-screenshots.yml` (flutter, xcode, gradle) with `options.product_target`, and the
 routes asked for in `options.test_selectors` (none: every screen). `scripts/ci/screenshots.sh` does the work for all kinds.
 
+**Steps of a walkthrough** (NS-55.8): `options.screenshot_steps` is a list of `{step, route, actions, target}`, where `do`
+of an action is `tap`, `long_press`, `type`, `scroll`, `back`, `wait` or `shot`. The script writes it to a JSON file and
+names it in `SCREENSHOT_STEPS`; the project's script then does those steps instead of the whole tour and writes
+`<device>/<route>@<step>-<shot>.png` (a step without actions: `<device>/<route>.png`). An action that finds nothing fails
+its step and is named in the `FAIL` line. Nothing is moved away as gone after such a run.
+
 **The project's script** is its tracked executable `tools/screenshots.sh TARGET OUT_DIR [ROUTE...]`. It draws with made-up
 data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `ipad`, `android-phone`, `android-tablet`,
 `macos`, `windows`, `linux`, `web`; the route's parts are folders (`settings/about.png`, `/` is `index.png`, a value is
@@ -83,6 +89,10 @@ time. A run of every screen that drew all of them also moves the pictures of scr
 the script writes, copies and deletes only below `screenshots/` and `screenshots-previous/` and lists nothing. Its five
 `BACKUP_S3_*` values reach the script step of this stage alone (on a machine: the job's environment), never the project's
 script, and are never printed.
+
+With `options.screenshot_issue` the pictures are those of that issue: they lie below
+`screenshots/<project>/issues/<KEY>/<device>/` with their `index.json`, the copy before below `previous/` there, and never
+replace those of the integration branch.
 
 ## Quality stage
 

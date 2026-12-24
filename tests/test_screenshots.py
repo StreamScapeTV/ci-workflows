@@ -120,6 +120,22 @@ class UploadTests(StandInTest):
         self.assertNotIn("settings/about.png", self.objects("screenshots"))
         self.assertEqual(self.objects("screenshots-previous")["settings/about.png"], b"a")
 
+    def test_the_pictures_of_an_issue_never_replace_those_of_the_integration_branch(self):
+        self.run_upload({"iphone/accounts.png": b"main"})
+        shot = "iphone/accounts@412-menu-open.png"
+        for content in (b"one", b"two"):
+            upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7")
+        folder = "screenshots/example/issues/EX#7/iphone"
+        self.assertEqual(self.server.objects[f"{folder}/accounts@412-menu-open.png"], b"two")
+        self.assertEqual(self.server.objects[f"{folder}/previous/accounts@412-menu-open.png"], b"one")
+        self.assertEqual(list(json.loads(self.server.objects[f"{folder}/index.json"])["pictures"]),
+                         ["accounts@412-menu-open.png"])
+        self.assertEqual(self.objects("screenshots")["accounts.png"], b"main")
+        self.assertEqual(list(self.index()), ["accounts.png"])
+        for key in ("../x", "a/b"):
+            with self.subTest(key=key), self.assertRaises(upload.UploadError):
+                upload.issue_key(key, "")
+
     def test_nothing_outside_the_two_folders_is_touched_or_listed(self):
         self.server.objects["screenshots/example/iphone/index.json"] = json.dumps(
             {"pictures": {"../../../" + BACKUP: {}, "/etc.png": {}}}).encode()
@@ -165,6 +181,7 @@ class ScriptTests(StandInTest):
 mkdir -p "$2/android-phone"
 printf 'picture' > "$2/android-phone/settings.png"
 echo "$1 ${*:3} key=${BACKUP_S3_SECRET_ACCESS_KEY:-none}" > "${CI_OUT}/called"
+if test -n "${SCREENSHOT_STEPS:-}"; then cat "${SCREENSHOT_STEPS}" > "${CI_OUT}/steps"; fi
 if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; exit 1; fi
 """
 
@@ -194,6 +211,16 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         self.assertEqual((self.ci_out / "called").read_text(), "android /settings /accounts key=none\n")
         self.assertEqual(self.server.objects["screenshots/example/android-phone/settings.png"], b"picture")
         self.assertNotIn(SECRET, done.stdout + done.stderr)
+
+    def test_the_steps_reach_the_project_as_a_file_and_their_pictures_go_to_the_issue(self):
+        steps = [{"step": 412, "route": "/accounts", "actions": [{"do": "shot", "name": "a"}]}]
+        self.server.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"gone.png": {}}}'
+        done = self.stage(self.checkout(self.PROJECT), CI_OPTIONS_JSON=json.dumps(
+            {"project": "example", "screenshot_steps": steps, "screenshot_issue": "EX#7"}))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads((self.ci_out / "steps").read_text()), steps)
+        self.assertIn("screenshots/example/issues/EX#7/android-phone/settings.png", self.server.objects)
+        self.assertIn(b"gone.png", self.server.objects["screenshots/example/android-phone/index.json"])
 
     def test_a_failed_screen_fails_the_stage_and_the_others_are_uploaded(self):
         source = self.checkout(self.PROJECT)
