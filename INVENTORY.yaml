@@ -52,6 +52,7 @@ scripts:
   flutter_lint_sh: scripts/ci/flutter/lint.sh
   flutter_package_deb_sh: scripts/ci/flutter/package-deb.sh
   flutter_release_sh: scripts/ci/flutter/release.sh
+  android_upload_key_sh: scripts/ci/publish/android-upload-key.sh
   flutter_test_sh: scripts/ci/flutter/test.sh
   flutter_ui_test_sh: scripts/ci/flutter/ui-test.sh
   gradle_build_sh: scripts/ci/gradle/build.sh
