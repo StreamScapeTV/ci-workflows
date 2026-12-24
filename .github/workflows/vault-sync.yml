@@ -196,11 +196,12 @@ jobs:
           AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
         run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD
       # A repository variable, not a secret: the list of repositories that sign with that key.
+      # Between commas, because agent-client redacts every vault value: the plain name would vanish from the logs of every job.
       - name: Copy FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES
         if: ${{ contains(steps.names.outputs.names, ',FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES,') }}
         shell: bash
         env:
-          VAULT_VALUE: ${{ vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES }}
+          VAULT_VALUE: ${{ vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES && format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES) || '' }}
           AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
           AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
         run: python3 central-ci/scripts/ci/vault_sync.py set FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES

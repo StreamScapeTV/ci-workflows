@@ -84,7 +84,8 @@ class VaultSyncWorkflowTests(unittest.TestCase):
         copies = [s for s in steps if s.get("name", "").startswith("Copy ")]
         self.assertEqual([s["name"] for s in copies], [f"Copy {n}" for n in ALLOWED])
         for name, step in zip(ALLOWED, copies):
-            source = "vars.%s" % name if name == VARIABLE else "secrets.%s" % SOURCES[name]
+            # Between commas: agent-client redacts vault values, so the plain repository name must not be one.
+            source = f"vars.{name} && format(',{{0}},', vars.{name}) || ''" if name == VARIABLE else "secrets.%s" % SOURCES[name]
             self.assertEqual(step["env"]["VAULT_VALUE"], "${{ %s }}" % source)
             self.assertEqual(step["if"], "${{ contains(steps.names.outputs.names, ',%s,') }}" % name)
             self.assertEqual(step["run"], f"python3 central-ci/scripts/ci/vault_sync.py set {name}")
