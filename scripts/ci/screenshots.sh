@@ -25,7 +25,7 @@ while IFS= read -r line; do
 done < <(grep '^FAIL ' "${report_dir}/screenshots.log" || true)
 
 # A whole run that drew everything also moves away the pictures of screens that are gone.
-whole=()
-if test "${#routes[@]}" = 0 && test "${code}" = 0; then whole=(--whole); fi
-python3 "${here}/screenshots_upload.py" "${out}" ${whole[@]+"${whole[@]}"} || code=1
+whole=""
+if test "${#routes[@]}" = 0 && test "${code}" = 0; then whole=--whole; fi
+python3 "${here}/screenshots_upload.py" "${out}" ${whole:+"${whole}"} || code=1
 exit "${code}"
