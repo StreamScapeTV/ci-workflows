@@ -234,7 +234,8 @@ class NodeTestRunner(Checkout):
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/node/test.sh")], cwd=self.root, capture_output=True, text=True,
                               env={**env, "CI_REPORT_FILE": str(report)})
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertEqual(report.read_text().splitlines(), [
+        lines = [line.replace(' file="test/n.test.cjs"', "") for line in report.read_text().splitlines()]  # by Node's version
+        self.assertEqual(lines, [
             'level=error test="outer fails" msg="boom"',
             'level=info report="node" errors=1 warnings=0 tests=2 passed=1 failed=1 skipped=0'], done.stdout + done.stderr)
 
