@@ -90,6 +90,9 @@ the script writes, copies and deletes only below `screenshots/` and `screenshots
 `BACKUP_S3_*` values reach the script step of this stage alone (on a machine: the job's environment), never the project's
 script, and are never printed.
 
+A key that may not list is refused (403 `AccessDenied`) where an object is missing: such a refusal of an `index.json` means
+"not there yet" when the writes to its folder succeed. A failed request is reported with its operation and S3 error code.
+
 With `options.screenshot_issue` the pictures are those of that issue: they lie below
 `screenshots/<project>/issues/<KEY>/<device>/` with their `index.json`, the copy before below `previous/` there, and never
 replace those of the integration branch.

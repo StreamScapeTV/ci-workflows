@@ -44,7 +44,12 @@ TRIES = 3
 
 
 class UploadError(Exception):
-    """A message that holds no address and no key."""
+    """A message that holds no address, no bucket name and no key."""
+
+    def __init__(self, message: str, denied: bool = False) -> None:
+        super().__init__(message)
+        # The reply was 403 AccessDenied, which S3 also says for an object that is not there to a key that may not list.
+        self.denied = denied
 
 
 def sign(method: str, path: str, headers: dict, body_hash: str, region: str, key_id: str, secret: str) -> str:
@@ -109,12 +114,19 @@ class Bucket:
             if attempt == TRIES or 300 <= status < 500:
                 code = re.search(rb"<Code>([A-Za-z0-9]+)</Code>", data)
                 why = code.group(1).decode() if code else data.decode() if status == 0 else ""
-                raise UploadError(f"{method} {key}: {status or 'no answer'} {why}".rstrip())
+                operation = "COPY" if "x-amz-copy-source" in headers else method
+                raise UploadError(f"{operation} {key}: {status or 'no answer'} {why}".rstrip(),
+                                  denied=status == 403 and why == "AccessDenied")
             time.sleep(attempt)
 
-    def copy(self, source: str, target: str) -> None:
-        """Keep ``source`` at ``target``; a source that is not there is nothing to keep."""
-        self.call("PUT", target, extra={"x-amz-copy-source": self.path(source)[len(self.base):]}, missing_ok=True)
+    def copy(self, source: str, target: str, known: bool) -> None:
+        """Keep ``source`` at ``target``; a source that is not there is nothing to keep. ``known``: the index names the
+        source. A refusal of one it does not name is that of a missing object; a write that is refused fails anyway."""
+        try:
+            self.call("PUT", target, extra={"x-amz-copy-source": self.path(source)[len(self.base):]}, missing_ok=True)
+        except UploadError as error:
+            if known or not error.denied:
+                raise
 
     def put(self, key: str, body: bytes, kind: str) -> None:
         digest = base64.b64encode(hashlib.md5(body).digest()).decode()
@@ -147,26 +159,37 @@ def folders(project: str, device: str, issue: str) -> tuple[str, str]:
 
 def upload_device(bucket, project: str, device: str, pictures: dict, commit: str, whole: bool, issue: str) -> None:
     current, previous = folders(project, device, issue)
-    raw = bucket.call("GET", f"{current}/index.json", missing_ok=True)
+    refused = None
+    try:
+        raw = bucket.call("GET", f"{current}/index.json", missing_ok=True)
+    except UploadError as error:
+        if not error.denied:
+            raise
+        # Not there yet, or a key that is refused: the first write to the folder tells which.
+        raw, refused = None, error
     try:
         index = dict(json.loads(raw)["pictures"]) if raw else {}
     except (ValueError, KeyError, TypeError):
         raise UploadError(f"{current}/index.json cannot be read; nothing of {device} is changed") from None
     at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    written = False
     try:
         for route, file in pictures.items():
-            bucket.copy(f"{current}/{route}", f"{previous}/{route}")
+            bucket.copy(f"{current}/{route}", f"{previous}/{route}", route in index)
             bucket.put(f"{current}/{route}", file.read_bytes(), "image/png")
             index[route] = {"commit": commit, "at": at}
+            written = True
         if whole and not issue:
             for route in [r for r in index if r not in pictures and safe_picture(r)]:
-                bucket.copy(f"{current}/{route}", f"{previous}/{route}")
+                bucket.copy(f"{current}/{route}", f"{previous}/{route}", True)
                 bucket.call("DELETE", f"{current}/{route}", missing_ok=True)
                 del index[route]
     finally:
         # Also after a broken run, the index says which pictures are new.
-        document = {"project": project, "device": device, "pictures": dict(sorted(index.items()))}
-        bucket.put(f"{current}/index.json", json.dumps(document, indent=1).encode(), "application/json")
+        # An index that could not be read is not replaced before a write has proven that the folder is ours.
+        if written or not refused:
+            document = {"project": project, "device": device, "pictures": dict(sorted(index.items()))}
+            bucket.put(f"{current}/index.json", json.dumps(document, indent=1).encode(), "application/json")
 
 
 def git(*args: str) -> str:

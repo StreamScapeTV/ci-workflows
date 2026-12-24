@@ -45,6 +45,14 @@ class StandIn(BaseHTTPRequestHandler):
         expected = upload.sign(self.command, self.path, headers, hashlib.sha256(body).hexdigest(), "us-east-1", KEY_ID, SECRET)
         if expected != self.headers["Authorization"]:
             return self.reply(403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>")
+        if store.refuse:
+            return self.reply(403, f"<Error><Code>{store.refuse}</Code><Message>secret detail</Message></Error>".encode())
+        if store.no_list and self.command in ("GET", "PUT"):
+            # A key that may not list is refused, not told "not found", for an object that is not there.
+            wanted = urllib.parse.unquote(self.headers.get("x-amz-copy-source", "")).removeprefix("/pictures/")
+            wanted = wanted or (key if self.command == "GET" else "")
+            if wanted and wanted not in store.objects:
+                return self.reply(403, b"<Error><Code>AccessDenied</Code></Error>")
         if store.broken and self.command == "PUT" and key.endswith(store.broken):
             return self.reply(400, b"<Error><Code>IncompleteBody</Code><Message>secret detail</Message></Error>")
         if self.command == "PUT" and (source := self.headers.get("x-amz-copy-source")):
@@ -69,6 +77,7 @@ class StandInTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
         self.server.objects, self.server.requests, self.server.broken = {BACKUP: b"the backup"}, [], ""
+        self.server.refuse, self.server.no_list = "", False
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -157,6 +166,31 @@ class UploadTests(StandInTest):
         self.assertEqual({k: v["commit"] for k, v in self.index().items()}, {"a.png": LATER, "b.png": COMMIT})
         self.assertIn("IncompleteBody", str(raised.exception))
         self.assertNotIn("secret", str(raised.exception))
+
+    def test_a_key_that_may_not_list_uploads_the_first_and_the_second_time(self):
+        self.server.no_list = True
+        self.run_upload({"iphone/a.png": b"a"})
+        self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b"}, LATER)
+        self.assertEqual(self.objects("screenshots")["a.png"], b"a2")
+        self.assertEqual(self.objects("screenshots-previous"), {"a.png": b"a"})
+        self.assertEqual(sorted(self.index()), ["a.png", "b.png"])
+
+    def test_a_refusal_names_the_operation_and_the_code_and_nothing_else(self):
+        for code in ("AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId", "NoSuchBucket"):
+            self.server.refuse, self.server.requests = code, []
+            with self.subTest(code=code), self.assertRaises(upload.UploadError) as raised:
+                self.run_upload({"iphone/a.png": b"a"})
+            message = str(raised.exception)
+            operation = "PUT" if code == "AccessDenied" else "GET"
+            self.assertTrue(message.startswith(f"{operation} screenshots/example/iphone/"), message)
+            self.assertTrue(message.endswith(f": 403 {code}"), message)
+            for private in (KEY_ID, SECRET, "secret", "127.0.0.1", "pictures/"):
+                self.assertNotIn(private, message)
+        # Refused altogether: nothing was written, so the index is not written either.
+        self.server.refuse, self.server.requests = "AccessDenied", []
+        with self.assertRaises(upload.UploadError):
+            self.run_upload({"iphone/a.png": b"a"})
+        self.assertNotIn(("PUT", "screenshots/example/iphone/index.json"), self.server.requests)
 
     def test_a_name_that_is_no_route_or_device_uploads_nothing(self):
         for pictures in ({"iphone/.hidden.png": b"x"}, {"watch/a.png": b"x"}, {"iphone/a b.png": b"x"}):
