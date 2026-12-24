@@ -54,7 +54,7 @@ class KindStageWorkflowTests(unittest.TestCase):
         self.assertIn("always()", upload["if"])
         self.assertLess(names.index("Upload the quality results"), names.index("Remove credentials, source and the stage log"))
         action = (ROOT / "actions/ci-run-script/action.yml").read_text()
-        self.assertIn("ui-test|quality|release", action)
+        self.assertIn("^(ui-test|quality)$", action)
 
     def test_scripts_are_valid_bash_and_short(self):
         scripts = sorted((ROOT / "scripts/ci").glob("*/*.sh"))

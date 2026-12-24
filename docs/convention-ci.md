@@ -139,7 +139,7 @@ secrets (`TS_OAUTH_CLIENT_ID`/`TS_OAUTH_SECRET`, `FORGEJO_REGISTRY_USERNAME` + `
 | `ci-release` | OCI image + Helm chart build/publish (write token) | node, python, dotnet release |
 | `s3-upload` | transport bucket uploads (screenshots, release files) | per-purpose workflows only for now |
 
-Which registries a stage reads: the workflow input `registries`, else `options.registries`, else the kind default in
+Which registries a stage reads: `options.registries` (for `ci-pipeline.yml` its input `registries` first), else the kind default in
 the table (`maven,oci,helm,swift` comma separated, or `none`). No npm or pip private index exists yet (none is configured
 in the current setup); add `registry-npm` / `registry-pip` the same way when one does.
 

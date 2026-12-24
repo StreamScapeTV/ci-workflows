@@ -41,8 +41,7 @@ class KindWorkflowsUseSharedActionsTests(unittest.TestCase):
                 self.assertIn("./central-ci/actions/ci-setup", uses)
                 for registry in REGISTRIES:
                     self.assertIn(f"./central-ci/actions/registry-{registry}", uses)
-                document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
-                self.assertIn("registries", (document.get("on") or document[True])["workflow_call"]["inputs"])
+                self.assertIn("options).registries", next(s for s in steps(workflow, job) if s.get("id") == "registries")["env"]["WANTED"])
 
     def test_registry_actions_are_short_shell_and_write_only_into_the_auth_home(self):
         for registry in REGISTRIES:
