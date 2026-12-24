@@ -34,7 +34,10 @@ if name == "dotnet" and "--results-directory" in args and not any("Missing" in a
 def without_report(call: list) -> list:
     """The call without the arguments that make the tool write its report (test_report_lines.py)."""
     kept, skip = [], False
-    for arg in call:
+    for index, arg in enumerate(call):
+        # after a tool's own `--` every word is a test (npm's `--` hands the options on to the script)
+        if arg == "--" and call[0] != "npm":
+            return kept + call[index:]
         if skip:
             skip = False
         elif arg in ("--file-reporter", "--results-directory", "--logger", "-o"):

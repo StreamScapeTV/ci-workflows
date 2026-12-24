@@ -213,13 +213,15 @@ class NodeScripts(unittest.TestCase):
 
 # A stub for every tool: writes the report its arguments name (from a fixture) and exits STUB_EXIT.
 STUB = f"""#!{sys.executable}
-import os, shutil, sys
+import json, os, shutil, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 if args[:1] == ["ci"]:
     os.makedirs("node_modules", exist_ok=True)
 if args[:1] in (["pub"], ["ci"]) or name in ("nproc", "pip"):
     print(4)
     sys.exit()
+with open(os.environ["SEEN"] + ".args", "a") as seen:
+    seen.write(json.dumps([name, *args]) + "\\n")
 with open(os.environ["SEEN"], "a") as seen:
     seen.write(name + " " + os.environ.get("CI_REPORT_FILE", "-") + os.environ.get("CI_REPORT_TOOL", "-") + "\\n")
 fixtures = os.environ["FIXTURES"]
@@ -306,6 +308,36 @@ class StageScripts(Checkout):
                 done = self.run_stage(cell, STUB_EXIT="2", STUB_CRASH="1")
                 self.assertEqual((done.returncode, self.report.read_text()), (2, ""), done.stderr)
                 self.assertIn(f"report: no {tool} report", done.stderr)
+
+    def test_the_report_options_of_a_targeted_run_are_not_among_the_tests(self):
+        (self.root / "package.json").write_text(json.dumps({"scripts": {"test": "jest"}}))
+        for cell, option in (("flutter/test", "--file-reporter"), ("python/test", "--junitxml="), ("node/test", "--json")):
+            with self.subTest(cell=cell):
+                (self.tmp / "seen.args").write_text("")
+                done = self.run_stage(cell, CI_TEST_SELECTORS="one two")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                call = [json.loads(line) for line in (self.tmp / "seen.args").read_text().splitlines()][-1]
+                after = call[call.index("--") + 1:]
+                if call[0] == "npm":  # npm's own `--`: jest gets its options, then the tests, and no second `--`
+                    self.assertEqual(([w for w in after if not w.startswith("--")], after[-2:]), (["one", "two"], ["one", "two"]))
+                    self.assertIn(option, after)
+                else:
+                    self.assertEqual(after, ["one", "two"])
+                    self.assertTrue([w for w in call[:call.index("--")] if w.startswith(option)], call)
+
+    def test_gradle_keeps_the_reports_of_an_earlier_run_and_reads_only_new_ones(self):
+        old = self.root / "app/build/test-results/testDebugUnitTest/TEST-old.xml"
+        old.parent.mkdir(parents=True)
+        old.write_text('<testsuite><testcase name="old"><failure message="of an earlier run"/></testcase></testsuite>')
+        os.utime(old, (1, 1))
+        done = self.run_stage("gradle/test", STUB_CRASH="1")  # Gradle ran nothing anew
+        self.assertEqual((done.returncode, self.report.read_text()), (0, ""), done.stderr)
+        self.assertIn("no new gradle report", done.stdout)
+        self.assertNotIn("report:", done.stderr)
+        self.assertEqual(self.run_stage("gradle/test").returncode, 0)
+        self.assertTrue(old.exists())
+        self.assertNotIn("of an earlier run", self.report.read_text())
+        self.assertIn('report="gradle"', self.report.read_text())
 
     def test_a_lint_script_of_several_commands_has_no_report(self):
         (self.root / "package.json").write_text(json.dumps({"scripts": {"lint": "tsc && eslint ."}}))

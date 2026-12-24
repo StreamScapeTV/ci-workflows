@@ -7,12 +7,13 @@
 # run_tool <command...>                         run it; tool_code is its exit code
 # report <arguments of report_lines.py>
 # reported <format> <tool> <report> <command...>  run the command, read its report, exit with its code
-# report_found <format> <tool> <find args...>   every file found is part of one report
+# report_found <format> <tool> <find args...>   every file found is part of one report; none after a success is no error
 report_to="${CI_REPORT_FILE:-}"
 unset CI_REPORT_FILE CI_REPORT_TOOL
 report_program="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/report_lines.py"
 report_dir="$(mktemp -d)"
 trap 'rm -rf -- "${report_dir:?}"' EXIT
+: > "${report_dir}/started"  # a report older than this file is of an earlier run
 # Git Bash on Windows: the tools and Python are native programs
 if command -v cygpath > /dev/null 2>&1; then report_dir="$(cygpath -m "${report_dir}")"; fi
 tool_code=0
@@ -31,11 +32,18 @@ report_found() {
   local format="$1" tool="$2" file files=()
   shift 2
   while IFS= read -r file; do files+=("${file}"); done < <(find "$@")
+  if test "${#files[@]}" = 0 && test "${tool_code}" = 0; then echo "no new ${tool} report: nothing was run anew"; return; fi
   report "${format}" ${files[@]+"${files[@]}"} --tool "${tool}"
 }
 
-# flutter_reported <flutter test command...>: the test with its file reporter
-flutter_reported() { reported flutter-test flutter-test "${report_dir}/test.jsonl" "$@" --file-reporter "json:${report_dir}/test.jsonl"; }
+# flutter_reported <flutter test command...>: the test with its file reporter, which goes before a `--`: all after it are tests
+flutter_reported() {
+  local command=() selected=() arg
+  for arg in "$@"; do
+    if test "${arg}" = -- || test "${#selected[@]}" -gt 0; then selected+=("${arg}"); else command+=("${arg}"); fi
+  done
+  reported flutter-test flutter-test "${report_dir}/test.jsonl" "${command[@]}" --file-reporter "json:${report_dir}/test.jsonl" ${selected[@]+"${selected[@]}"}
+}
 
 # node_test_reported <selector...>: `npm test`, with a report when the script is one command of a known tool
 node_test_reported() {
