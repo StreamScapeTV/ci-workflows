@@ -256,30 +256,32 @@ def read_xcresult(path: Path, args) -> tuple:
         if part.get("testNodes"):
             tests = tests or numbers()
             for node in part["testNodes"]:
-                walk_xcresult(node, [], found, tests)
+                walk_xcresult(node, [], found, tests, args.root)
     return found, tests
 
 
-def walk_xcresult(node: dict, suites: list, found: list, tests: dict) -> None:
+def walk_xcresult(node: dict, suites: list, found: list, tests: dict, root: Path) -> None:
     kind, children = node.get("nodeType"), node.get("children") or []
     if kind == "Test Case":
         result = node.get("result")
         state = "failed" if result == "Failed" else "skipped" if result == "Skipped" else "passed"
         count(tests, state)
         if state == "failed":
-            messages, pending = [], list(children)
+            messages, place, pending = [], {}, list(children)
             while pending:
                 child = pending.pop(0)
                 if child.get("nodeType") == "Failure Message":
                     messages.append(child.get("name", ""))
+                    place = place or child.get("sourceLocation") or {}  # not every Xcode writes it
                 pending += child.get("children") or []
-            found.append(finding("error", "\n".join(messages) or "failed",
-                                 test=".".join([*suites, node.get("name", "")])))
+            where = inside(place.get("filePath"), root)
+            found.append(finding("error", "\n".join(messages) or "failed", test=".".join([*suites, node.get("name", "")]),
+                                 path=where, line=place.get("lineNumber") if where else None))
         return
     if kind == "Test Suite":
         suites = suites + [node.get("name", "")]
     for child in children:
-        walk_xcresult(child, suites, found, tests)
+        walk_xcresult(child, suites, found, tests, root)
 
 
 READERS = {"junit": read_junit, "trx": read_trx, "xcresult": read_xcresult, "sarif": read_sarif,

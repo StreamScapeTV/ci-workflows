@@ -1,0 +1,23 @@
+{
+ "testNodes": [
+  {
+   "children": [
+    {
+     "name": "Expectation failed: 1 + 1 == 3\n1 + 1 \u2192 2",
+     "nodeType": "Failure Message",
+     "sourceLocation": {
+      "filePath": "@ROOT@/Packages/KubeCore/Tests/KubeModelTests/ReportLiveCheckTests.swift",
+      "lineNumber": 6
+     }
+    }
+   ],
+   "duration": "0.00042s",
+   "durationInSeconds": 0.00041604042053222656,
+   "name": "oneBrokenExpectation()",
+   "nodeIdentifier": "ReportLiveCheck/oneBrokenExpectation()",
+   "nodeIdentifierURL": "test://com.apple.xcode/KubeCore/KubeModelTests/ReportLiveCheck/oneBrokenExpectation()",
+   "nodeType": "Test Case",
+   "result": "Failed"
+  }
+ ]
+}
