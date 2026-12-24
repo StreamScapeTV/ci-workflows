@@ -156,6 +156,14 @@ run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
         required: false
       DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
         required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS:
+        required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
+        required: false
       DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64:
         required: false
       FORGEJO_REGISTRY_TOKEN:
@@ -608,16 +616,16 @@ jobs:
           DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
 
       # The upload keystore as ci-kind-release.yml has it: written under RUNNER_TEMP, read by the project's Gradle build through
-      # CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH and the like (set for the release step that follows). A DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the DIRECTUS_ upload key.
+      # CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH and the like (set for the release step that follows). A DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the DIRECTUS_ upload key. A FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the FINANCE_ upload key.
       - name: "Release: prepare the Android upload keystore"
         id: release_keystore
         if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && env.FLUTTER_TARGET == 'android' }}
         continue-on-error: true
         env:
-          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
-          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
-          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '' }}
         shell: bash
         run: |

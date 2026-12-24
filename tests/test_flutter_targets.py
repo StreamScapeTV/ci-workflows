@@ -6,6 +6,7 @@ registry or Cloudflare already has is refused, never uploaded again, and the rel
 """
 from __future__ import annotations
 
+import collections
 import json
 import os
 import re
@@ -458,13 +459,6 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                 self.assertEqual({t for t in TARGETS if f"'{t}'" in gate}, targets)
         self.assertIn("secrets.FORGEJO_REGISTRY_TOKEN", env["REGISTRY_WRITE_TOKEN"])
         self.assertIn("vars.PACKAGE_REGISTRY", env["PACKAGE_REGISTRY"])
-        keystore = steps[names.index("Prepare the Android upload keystore")]["env"]
-        for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
-            expression = keystore[f"ANDROID_PLAY_UPLOAD_{name}"]
-            self.assertIn("vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)", expression)
-            self.assertIn(f"'DIRECTUS_ANDROID_PLAY_UPLOAD_{name}' || 'ANDROID_PLAY_UPLOAD_{name}'", expression)
-        self.assertIn("secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64", keystore["ANDROID_GOOGLE_SERVICES_JSON_BASE64"])
-        self.assertIn("vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES", keystore["ANDROID_GOOGLE_SERVICES_JSON_BASE64"])
         identity = steps[names.index("Prepare ephemeral Apple Distribution signing identity")]["env"]
         for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
             self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
@@ -473,6 +467,44 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         check = steps[names.index("Refuse an already published version")]["env"]
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
         self.assertIn("inputs.kind == 'flutter'", jobs["build"]["env"]["FLUTTER_TARGET"])
+
+    def test_the_android_upload_key_follows_the_repository(self):
+        listed = {"FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES": "owner/finance",
+                  "DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES": "owner/front,owner/directus"}
+        cases = {"owner/finance": "FINANCE_", "owner/directus": "DIRECTUS_", "owner/other": "",
+                 "owner/finance-other": ""}  # a name that only starts like a listed one
+
+        def evaluate(expression, repository, variables):
+            code = expression.strip().removeprefix("${{").removesuffix("}}").strip()
+            code = code.replace("&&", " and ").replace("||", " or ")
+            code = re.sub(r"(vars|inputs|secrets)\.(\w+)", r"\1['\2']", code)
+            return eval(code, {"contains": lambda text, part: part in text,
+                               "format": lambda pattern, value: pattern.format(value),
+                               "vars": collections.defaultdict(str, variables),
+                               "inputs": {"repository": repository},
+                               # every secret answers with its own name, so the result says which one was chosen
+                               "secrets": collections.defaultdict(str, {n: n for n in declared})})
+
+        for workflow, job, step in (("ci-kind-release.yml", "build", "Prepare the Android upload keystore"),
+                                    ("ci-pipeline.yml", None, "Release: prepare the Android upload keystore")):
+            document = load(WORKFLOWS / workflow)
+            jobs = document["jobs"]
+            steps = [s for name, body in jobs.items() if job in (None, name) for s in body.get("steps", [])]
+            env = next(s for s in steps if s.get("name") == step)["env"]
+            triggers = document.get("on", document.get(True))
+            declared = set(triggers["workflow_call"]["secrets"])
+            for repository, prefix in cases.items():
+                with self.subTest(workflow=workflow, repository=repository):
+                    for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+                        self.assertEqual(evaluate(env[f"ANDROID_PLAY_UPLOAD_{name}"], repository, listed),
+                                         f"{prefix}ANDROID_PLAY_UPLOAD_{name}")
+                    self.assertEqual(evaluate(env["ANDROID_GOOGLE_SERVICES_JSON_BASE64"], repository, listed),
+                                     "DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64" if prefix == "DIRECTUS_" else "")
+            # a listed repository whose secret is missing gets nothing (the step then fails), never another key
+            declared = {n for n in declared if not n.startswith("FINANCE_")}
+            for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+                with self.subTest(workflow=workflow, missing=name):
+                    self.assertEqual(evaluate(env[f"ANDROID_PLAY_UPLOAD_{name}"], "owner/finance", listed), "")
 
     def test_no_token_or_private_host_in_the_new_scripts(self):
         for path in [*(ROOT / "scripts/ci/flutter").glob("*.sh"), *(ROOT / "scripts/ci/publish").glob("*.sh")]:
