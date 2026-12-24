@@ -162,6 +162,10 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   in to, never an `APP_STORE_CONNECT_*` key, even when the job is given one: the archive is signed with
   `-allowProvisioningUpdates` (`xcode/release.sh`, `flutter/archive-apple.sh`) and `publish/testflight.sh` uploads it
   (`-exportArchive`, `destination` `upload`). On GitHub the key is required, as before.
+- **An xcode project needs no `.ci/` script for the scheme or the destination** (`scripts/ci/xcode-common.sh`, sourced by
+  `build.sh`, `test.sh`, `ui-test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
+  `*.xcodeproj` (several: the step fails and names them). Tests run on `options.destination`, else macOS for the macOS
+  target, else the first iPhone (Apple TV for tvos) of the newest installed simulator runtime.
 - **An xcode project needs no `.ci/release.sh`:** `ExportOptions.plist` may be in a subfolder (`App/`), found when it is
   the only one; the scheme is `options.scheme`, else the only shared scheme there; `APPLE_TEAM_ID`, when given, is the
   `DEVELOPMENT_TEAM`.

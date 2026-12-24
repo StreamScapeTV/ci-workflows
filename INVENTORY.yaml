@@ -86,6 +86,7 @@ scripts:
   swiftpm_quality_sh: scripts/ci/swiftpm/quality.sh
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
+  xcode_common_sh: scripts/ci/xcode-common.sh
   ci_pipeline_plan: scripts/ci/ci_pipeline_plan.py
   ci_pipeline_stage_sh: scripts/ci/ci_pipeline_stage.sh
   ci_lock_sh: scripts/ci/ci-lock.sh
