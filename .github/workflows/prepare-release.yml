@@ -1,4 +1,4 @@
-# Release preparation as a plain job (feature-specs/release.md, "Preparing an Agent State release"): Agent State queues it,
+# Release preparation as a plain job (feature release (Agent State), "Preparing an Agent State release"): Agent State queues it,
 # ci-broker dispatches it by name and finds the run by the request id in run-name. It stamps options.version (and
 # options.build_number) into the integration branch with scripts/ci/set-version.sh (the project's own .ci/set-version.sh
 # wins), commits that if anything changed, and pushes the branch and the new tag options.tag together. The stamping runs

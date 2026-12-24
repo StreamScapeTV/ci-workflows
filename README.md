@@ -37,7 +37,7 @@ The authoritative **path inventory** is [`INVENTORY.yaml`](INVENTORY.yaml). We i
 | `scripts/ci/` | Source validation, bounded CI helpers, private evidence and lifecycle mechanics |
 | `tests/` | Source, workflow, security and regression checks |
 | `docs/` | Consumer guidance and capability audits |
-| `feature-specs/` | Owner-controlled canonical feature specifications |
+| `feature-specs/` | Rules for the owner-controlled feature specifications, which are in Agent State (`agent-client work feature list`, `work feature show KEY`) |
 | `AGENTS.md` | Repository-specific engineering and authority rules |
 
 ## Developing and contributing
