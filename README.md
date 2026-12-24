@@ -10,8 +10,10 @@ The goal is a **small, predictable, product-neutral CI layer**. Each consuming r
 
 CI runs only when an agent requests it. The agent runner (via ci-broker) dispatches one of two kinds of workflow, chosen by Agent State from the project's `ci_kind` (flutter, xcode, swiftpm, gradle, node, python, dotnet):
 
-- [`ci-pipeline.yml`](.github/workflows/ci-pipeline.yml), the generic pipeline: the stages of a request (`lint`, `build`, `test`, `release`) in one run and one workspace, with the `kind` and the `stages` as inputs.
-- `<kind>-<stage>.yml` (for example `flutter-test`, `xcode-ui-test`, `node-quality`, `python-release`): one stage of one kind, a thin caller of [`ci-kind-stage.yml`](.github/workflows/ci-kind-stage.yml), [`ci-kind-release.yml`](.github/workflows/ci-kind-release.yml) or [`ci-oci-release-stage.yml`](.github/workflows/ci-oci-release-stage.yml).
+- [`ci-pipeline.yml`](.github/workflows/ci-pipeline.yml), the generic pipeline: every `lint`, `build`, `test` and `release`, the stages of a request (one or several) in one run and one workspace, with the `kind` and the `stages` as inputs.
+- `<kind>-quality.yml` and `<kind>-ui-test.yml` (flutter, xcode, gradle): the two single operations outside a pipeline, thin callers of [`ci-kind-stage.yml`](.github/workflows/ci-kind-stage.yml).
+
+A release without a tag is prepared by [`prepare-release.yml`](.github/workflows/prepare-release.yml) first.
 
 A project checks in executable entrypoints under its own `.ci/` directory (`.ci/lint.sh`, `.ci/build.sh`, `.ci/test.sh`, `.ci/test-ui.sh`, `.ci/release.sh`); without one, the kind's own script under `scripts/ci/<kind>/` runs. The conventions, the cache budget and the stage list of each kind are in [docs/convention-ci.md](docs/convention-ci.md). Product repositories do not choose runner labels, secret names, raw shell commands, or credential mappings. The per-ecosystem entry workflows (`ci-gradle`, `ci-xcode`, `ci-node`, `ci-python`, `ci-dotnet`) and the repository route behind them (`central-ci-dispatch`, `repository-plan`, `repository`, `android`, `apple`, `apple-swiftpm`, `maven`, `library-package-release`) are retired (owner, 23 Dec 2026, ASS#837).
 
@@ -19,7 +21,7 @@ Separately governed paths that remain have a genuinely different trust, platform
 
 - **Specialized evidence:** Apple screenshot review and other currently authorized native/device-validation exceptions, until live consumers migrate safely. Android screenshots use the product-owned generic repository UI route.
 - **Release/publication:** tag-controlled image, chart, library, and app distribution paths, with publication-specific permissions and readback.
-- **Infrastructure:** branch maintenance, approved inspection, and private evidence storage in the owner's S3 bucket.
+- **Infrastructure:** branch maintenance and approved inspection.
 - **Repository self-validation:** workflow tests and runner-image checks, independent of a product's `.ci/` scripts.
 
 These paths are not a reason to keep legacy *ordinary* product build/test profiles. Those were already pruned as repositories adopted `.ci/`. Further simplification—including reducing visible dispatch complexity and retiring unused specialist routes—is tracked in [#1076](https://github.com/StreamScapeTV/ci-workflows/issues/1076), with existing consumer and dependency gates. Do not remove a workflow purely because its job appears in the Actions graph.

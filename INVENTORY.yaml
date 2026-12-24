@@ -2,42 +2,13 @@ version: 1
 repository: StreamScapeTV/ci-workflows
 workflows:
   ci_cache_budget: .github/workflows/ci-cache-budget.yml
-  ci_oci_release_stage: .github/workflows/ci-oci-release-stage.yml
   vault_sync: .github/workflows/vault-sync.yml
   self_check: .github/workflows/self-check.yml
   prepare_release: .github/workflows/prepare-release.yml
-  ci_kind_release: .github/workflows/ci-kind-release.yml
   ci_kind_stage: .github/workflows/ci-kind-stage.yml
   ci_pipeline: .github/workflows/ci-pipeline.yml
-  dotnet_build: .github/workflows/dotnet-build.yml
-  dotnet_lint: .github/workflows/dotnet-lint.yml
-  dotnet_release: .github/workflows/dotnet-release.yml
-  dotnet_test: .github/workflows/dotnet-test.yml
-  flutter_build: .github/workflows/flutter-build.yml
-  flutter_lint: .github/workflows/flutter-lint.yml
-  flutter_release: .github/workflows/flutter-release.yml
-  flutter_test: .github/workflows/flutter-test.yml
   flutter_ui_test: .github/workflows/flutter-ui-test.yml
-  gradle_build: .github/workflows/gradle-build.yml
-  gradle_lint: .github/workflows/gradle-lint.yml
-  gradle_release: .github/workflows/gradle-release.yml
-  gradle_test: .github/workflows/gradle-test.yml
   gradle_ui_test: .github/workflows/gradle-ui-test.yml
-  node_build: .github/workflows/node-build.yml
-  node_lint: .github/workflows/node-lint.yml
-  node_release: .github/workflows/node-release.yml
-  node_test: .github/workflows/node-test.yml
-  python_build: .github/workflows/python-build.yml
-  python_lint: .github/workflows/python-lint.yml
-  python_release: .github/workflows/python-release.yml
-  python_test: .github/workflows/python-test.yml
-  swiftpm_build: .github/workflows/swiftpm-build.yml
-  swiftpm_lint: .github/workflows/swiftpm-lint.yml
-  swiftpm_test: .github/workflows/swiftpm-test.yml
-  xcode_build: .github/workflows/xcode-build.yml
-  xcode_lint: .github/workflows/xcode-lint.yml
-  xcode_release: .github/workflows/xcode-release.yml
-  xcode_test: .github/workflows/xcode-test.yml
   xcode_ui_test: .github/workflows/xcode-ui-test.yml
   dotnet_quality: .github/workflows/dotnet-quality.yml
   flutter_quality: .github/workflows/flutter-quality.yml
@@ -50,12 +21,9 @@ actions:
   ci_setup: actions/ci-setup/action.yml
   ci_cache: actions/ci-cache/action.yml
   ci_release: actions/ci-release/action.yml
-  ci_step_log_action: actions/ci-step-log/action.yml
-  ci_failure_summary_action: actions/ci-failure-summary/action.yml
   private_git: actions/private-git/action.yml
   setup_tailscale: actions/setup-tailscale/action.yml
   quality_tools: actions/quality-tools/action.yml
-  s3_upload: actions/s3-upload/action.yml
   loki_log_stream: actions/loki-log-stream/action.yml
   dockerhub_read: actions/dockerhub-read/action.yml
   ci_run_script: actions/ci-run-script/action.yml
@@ -70,11 +38,9 @@ scripts:
   apple_manual_signing: scripts/ci/apple_manual_signing.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
-  ci_step_log: scripts/ci/ci_step_log.py
   ci_release: scripts/ci/ci_release.py
   set_version: scripts/ci/set-version.sh
   changelog: scripts/ci/changelog.py
-  s3_put: scripts/ci/s3_put.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py
@@ -120,6 +86,7 @@ scripts:
   swiftpm_quality_sh: scripts/ci/swiftpm/quality.sh
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
+  xcode_common_sh: scripts/ci/xcode-common.sh
   ci_pipeline_plan: scripts/ci/ci_pipeline_plan.py
   ci_pipeline_stage_sh: scripts/ci/ci_pipeline_stage.sh
   ci_lock_sh: scripts/ci/ci-lock.sh

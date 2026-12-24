@@ -18,7 +18,7 @@ import quality_sarif as qs  # noqa: E402
 SYSTEM_TOOLS = ("bash", "sh", "git", "head", "mkdir", "rm", "cat", "dirname", "find", "grep", "env", "sed", "tr",
                 "ls", "chmod", "printf", "awk")
 # The tracked files of the fixture project: every finding of the stubs below names one of them.
-TRACKED = ("lib/a.dart", "lib/b.dart", "pubspec.lock", "App/A.swift", "app/A.kt", "app/main.py", "src/a.ts",
+TRACKED = ("lib/a.dart", "lib/b.dart", "pubspec.lock", "Sources/A.swift", "app/A.kt", "app/main.py", "src/a.ts",
            "src/old.ts", "src/ui/a.ts", "src/db/b.ts")
 LIZARD = "./lib/a.dart:3: warning: build has 80 NLOC, 16 CCN, 400 token, 3 PARAM, 90 length, 0 ND\n"
 CPD = """<?xml version="1.0"?><pmd-cpd xmlns="https://pmd-code.org/schema/cpd-report">
@@ -157,9 +157,9 @@ class QualityStageScripts(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.common_stubs()
                 (self.project / ".periphery.yml").write_text("targets: [App]\n")
-                stub(self.bin / "swiftlint", stdout=sarif_with(f"{self.root}/App/A.swift", "force_cast"), code=2)
+                stub(self.bin / "swiftlint", stdout=sarif_with(f"{self.root}/Sources/A.swift", "force_cast"), code=2)
                 stub(self.bin / "periphery", stdout=json.dumps([{"check_name": "unused", "description": "Unused x",
-                     "severity": "major", "location": {"path": "App/A.swift", "positions": {"begin": {"line": 4}}}}]))
+                     "severity": "major", "location": {"path": "Sources/A.swift", "positions": {"begin": {"line": 4}}}}]))
                 result, summary = self.run_kind(kind)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "swiftlint", "periphery"])
@@ -265,7 +265,7 @@ class QualityStageScripts(unittest.TestCase):
 
     def test_a_rerun_replaces_the_previous_results(self):
         self.common_stubs()
-        stub(self.bin / "swiftlint", stdout=sarif_with("App/A.swift"))
+        stub(self.bin / "swiftlint", stdout=sarif_with("Sources/A.swift"))
         self.run_kind("xcode")
         first = self.assert_sarif("swiftlint", 1)[0]["partialFingerprints"]
         os.remove(self.bin / "swiftlint")
@@ -334,7 +334,7 @@ sys.stdout.write({analyze!r} if args[0] == "analyze" else {custom_lint!r})
 sys.exit(3 if args[0] == "analyze" else 1)
 """)
         (self.bin / "dart").chmod(0o755)
-        stub(self.bin / "swiftlint", log=log, code=2, stdout=sarif("App/A.swift", "force_cast"))
+        stub(self.bin / "swiftlint", log=log, code=2, stdout=sarif("Sources/A.swift", "force_cast"))
         stub(self.bin / "detekt-cli", log=log, code=2, write_flag="sarif:", write=sarif("app/A.kt", "MagicNumber"))
         stub(self.bin / "ruff", log=log, stdout=sarif("app/main.py", "F401"))
         stub(self.bin / "vulture", log=log, code=3, stdout="".join(
@@ -377,7 +377,7 @@ sys.exit(3 if args[0] == "analyze" else 1)
                 if any(prefix.rstrip("/") in argument for prefix in self.OUTSIDE):  # only to skip a folder
                     self.assertEqual((tool, arguments[i - 1]), ("eslint", "--ignore-pattern"), argument)
         self.assertEqual(calls["dart analyze"], ["--format=machine", "lib", "pubspec.yaml"])
-        self.assertEqual(calls["swiftlint"][-2:], ["--force-exclude", "App/A.swift"])
+        self.assertEqual(calls["swiftlint"][-2:], ["--force-exclude", "Sources/A.swift"])
         self.assertEqual(calls["detekt-cli"][calls["detekt-cli"].index("--input") + 1], "app/A.kt")
         self.assertEqual(calls["vulture"][-1], "app/main.py")
         self.assertEqual(calls["depcruise"][-5:], [".dependency-cruiser.js", "src/a.ts", "src/db/b.ts", "src/old.ts",
@@ -450,6 +450,20 @@ class Converter(unittest.TestCase):
         sarif = {"runs": [{"results": qs.conv_lizard(LIZARD + LIZARD.replace(":3:", ":9:"))[0]}]}
         keys = [r["partialFingerprints"][qs.FINGERPRINT] for r in qs.normalize("lizard", sarif, Path("/"))["runs"][0]["results"]]
         self.assertEqual(len(set(keys)), 2)
+
+    def test_a_path_in_another_case_counts_as_tracked_only_when_it_is_the_same_file(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "app").mkdir()
+        (root / "app/main.py").write_text("x\n")
+        one_file = (root / "App/main.py").exists()  # a case-insensitive disk (macOS)
+        if not one_file:
+            (root / "App").mkdir()
+            (root / "App/main.py").write_text("x\n")
+        sarif = json.loads(sarif_with("App/main.py"))
+        found = qs.normalize("ruff", sarif, root, {"app/main.py"})["runs"][0]["results"]
+        self.assertEqual([r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in found],
+                         ["app/main.py"] if one_file else [])
 
     def test_paths_become_relative_to_the_project(self):
         self.assertEqual(qs.relative("file:///r/a%20b/c.py", Path("/r")), "a b/c.py")

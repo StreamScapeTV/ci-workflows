@@ -11,7 +11,7 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-KIND_WORKFLOWS = {"ci-kind-stage.yml": ("stage",), "ci-kind-release.yml": ("build", "publish")}
+KIND_WORKFLOWS = {"ci-kind-stage.yml": ("stage",), "ci-pipeline.yml": ("pipeline",)}
 REGISTRIES = ("maven", "oci", "helm", "swift")
 
 
@@ -35,14 +35,13 @@ class KindWorkflowsUseSharedActionsTests(unittest.TestCase):
                     self.assertEqual(phases["start"]["with"]["request_id"], "${{ inputs.request_id }}")
 
     def test_build_jobs_use_setup_and_every_registry_action(self):
-        for workflow, job in (("ci-kind-stage.yml", "stage"), ("ci-kind-release.yml", "build")):
+        for workflow, job in (("ci-kind-stage.yml", "stage"), ("ci-pipeline.yml", "pipeline")):
             with self.subTest(workflow=workflow):
                 uses = [s.get("uses", "") for s in steps(workflow, job)]
                 self.assertIn("./central-ci/actions/ci-setup", uses)
                 for registry in REGISTRIES:
                     self.assertIn(f"./central-ci/actions/registry-{registry}", uses)
-                document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
-                self.assertIn("registries", (document.get("on") or document[True])["workflow_call"]["inputs"])
+                self.assertIn("options).registries", next(s for s in steps(workflow, job) if s.get("id") == "registries")["env"]["WANTED"])
 
     def test_registry_actions_are_short_shell_and_write_only_into_the_auth_home(self):
         for registry in REGISTRIES:

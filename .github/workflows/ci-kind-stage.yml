@@ -1,4 +1,4 @@
-# One stage (lint, build, test, ui-test, quality) of one project kind, called by the thin <kind>-<stage>.yml workflows that
+# One single operation (quality, ui-test) of one project kind, called by the thin <kind>-quality.yml and <kind>-ui-test.yml workflows that
 # ci-broker dispatches (docs/convention-ci.md). The job runs ONE shell script: the project's own tracked executable
 # .ci/<stage>.sh when it has one, else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
 # this workflow's commit). Everything shared stays here and in the composite actions: source checkout, private network
@@ -16,7 +16,7 @@ name: Central CI kind stage
         type: string
         required: true
       stage:
-        description: lint, build, test, ui-test or quality
+        description: ui-test or quality
         type: string
         required: true
       request_id:
@@ -35,11 +35,6 @@ name: Central CI kind stage
         type: string
         required: false
         default: "{}"
-      registries:
-        description: "Private registries to read: maven, oci, helm, swift (comma separated) or none; empty = options.registries, else the kind's default"
-        type: string
-        required: false
-        default: ""
     secrets:
       SOURCE_APP_ID:
         required: true
@@ -67,18 +62,6 @@ jobs:
     runs-on: ${{ fromJSON(inputs.options).runner_label }}
     timeout-minutes: 180
     steps:
-      - name: stage lint requested
-        if: ${{ inputs.stage == 'lint' }}
-        shell: bash
-        run: echo "lint is part of this request"
-      - name: stage build requested
-        if: ${{ inputs.stage == 'build' }}
-        shell: bash
-        run: echo "build is part of this request"
-      - name: stage test requested
-        if: ${{ inputs.stage == 'test' }}
-        shell: bash
-        run: echo "test is part of this request"
       - name: stage ui-test requested
         if: ${{ inputs.stage == 'ui-test' }}
         shell: bash
@@ -139,14 +122,14 @@ jobs:
           github_git: ${{ contains(fromJSON('["xcode","swiftpm","flutter"]'), inputs.kind) && 'true' || 'false' }}
           gradle_maven: "false"  # Maven credentials: actions/registry-maven below
 
-      # Private registries (git.faruqi.dev) this stage reads, each one small action: inputs.registries, else
-      # options.registries, else the kind's default. Values: maven, oci, helm, swift (comma separated, or none).
+      # Private registries (git.faruqi.dev) this stage reads, each one small action: options.registries, else the kind's
+      # default. Values: maven, oci, helm, swift (comma separated, or none).
       - name: Resolve private registries
         id: registries
         shell: bash
         env:
           KIND: ${{ inputs.kind }}
-          WANTED: ${{ inputs.registries || fromJSON(inputs.options).registries || '' }}
+          WANTED: ${{ fromJSON(inputs.options).registries || '' }}
         run: |
           set -Eeuo pipefail
           case "${KIND}" in
@@ -220,11 +203,11 @@ jobs:
           is_tag: ${{ inputs.is_tag }}
           token: ${{ steps.setup.outputs.token }}
 
-      # The Xcode compilation cache (CAS) of the stages that compile; scripts/ci/xcode passes CI_COMPILATION_CACHE_DIR to
+      # The Xcode compilation cache (CAS) of the stage that compiles (ui-test); scripts/ci/xcode passes CI_COMPILATION_CACHE_DIR to
       # xcodebuild. Saved after a passing stage of the integration branch only.
       - name: Restore the Xcode compilation cache
         id: xcode_cache
-        if: ${{ inputs.kind == 'xcode' && contains(fromJSON('["build","test","ui-test"]'), inputs.stage) }}
+        if: ${{ inputs.kind == 'xcode' && inputs.stage == 'ui-test' }}
         uses: ./central-ci/actions/ci-cache
         with:
           phase: restore
@@ -246,7 +229,7 @@ jobs:
           echo "CI_COMPILATION_CACHE_DIR=${CACHE_DIR}" >> "${GITHUB_ENV}"
 
       - name: Install the Flutter Linux desktop toolchain
-        if: ${{ inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'linux' && (inputs.stage == 'build' || inputs.stage == 'ui-test') && runner.environment == 'github-hosted' }}
+        if: ${{ inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'linux' && inputs.stage == 'ui-test' && runner.environment == 'github-hosted' }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -344,42 +327,6 @@ jobs:
           python3 central-ci/scripts/ci/quality_runs.py send --report source/.quality/report.json \
             --job "${REQUEST_ID}" --stage-result "${STAGE_RESULT}"
 
-      - name: stage lint passed
-        if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result == 'passed' }}
-        shell: bash
-        run: echo "lint passed"
-      - name: stage lint failed
-        if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
-        shell: bash
-        run: echo "lint failed"
-      - name: stage lint skipped
-        if: ${{ always() && inputs.stage == 'lint' && steps.run.outputs.result == 'skipped' }}
-        shell: bash
-        run: echo "lint skipped"
-      - name: stage build passed
-        if: ${{ always() && inputs.stage == 'build' && steps.run.outputs.result == 'passed' }}
-        shell: bash
-        run: echo "build passed"
-      - name: stage build failed
-        if: ${{ always() && inputs.stage == 'build' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
-        shell: bash
-        run: echo "build failed"
-      - name: stage build skipped
-        if: ${{ always() && inputs.stage == 'build' && steps.run.outputs.result == 'skipped' }}
-        shell: bash
-        run: echo "build skipped"
-      - name: stage test passed
-        if: ${{ always() && inputs.stage == 'test' && steps.run.outputs.result == 'passed' }}
-        shell: bash
-        run: echo "test passed"
-      - name: stage test failed
-        if: ${{ always() && inputs.stage == 'test' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
-        shell: bash
-        run: echo "test failed"
-      - name: stage test skipped
-        if: ${{ always() && inputs.stage == 'test' && steps.run.outputs.result == 'skipped' }}
-        shell: bash
-        run: echo "test skipped"
       - name: stage ui-test passed
         if: ${{ always() && inputs.stage == 'ui-test' && steps.run.outputs.result == 'passed' }}
         shell: bash

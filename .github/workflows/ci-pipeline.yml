@@ -2,7 +2,7 @@
 # job carries (inputs.stages: lint, build, test, release, in that order) run in one checkout, each reusing what the
 # stages before it left there, so the project is built at most once per configuration. It is generic: one workflow for every
 # kind, no per-kind workflow. Called with workflow_call or dispatched by ci-broker (workflow_dispatch) with the same inputs; the
-# run name carries the request id as the <kind>-<stage> workflows do.
+# run name carries the request id as the single-operation workflows do.
 #
 # Order (owner decision, 23 Dec 2026, ASS#837: no ui-test stage in a pipeline; a failed lint stops nothing). lint runs in the
 # background beside the build (it does not need it); test starts after the build has passed; release after build and test have
@@ -17,7 +17,7 @@
 # Credentials. Setting up the source and the private registries uses the read credentials of ci-kind-stage.yml. The release
 # credentials (store, registry write, Cloudflare, signing) are named only in steps whose name starts with "Release", which come
 # after the build and test stages: lint, build and test never see them (the pipeline has no job-level or
-# workflow-level env of a secret). Their names and use mirror ci-kind-release.yml and ci-oci-release-stage.yml.
+# workflow-level env of a secret).
 name: Central CI pipeline
 
 run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
@@ -280,7 +280,7 @@ jobs:
           github_git: ${{ contains(fromJSON('["xcode","swiftpm","flutter"]'), inputs.kind) && 'true' || 'false' }}
           gradle_maven: "false"  # Maven credentials: actions/registry-maven below
 
-      # Private registries (git.faruqi.dev) the stages read, as ci-kind-stage.yml: inputs.registries, else options.registries, else the kind's default.
+      # Private registries (git.faruqi.dev) the stages read: inputs.registries, else options.registries, else the kind's default.
       - name: Resolve private registries
         id: registries
         env:
@@ -393,7 +393,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev xvfb dpkg-dev
 
-      # Not secrets: the same variables ci-run-script sets for a stage script, set once for the stages of the job.
+      # Not secrets: the variables of a stage script (those of ci-run-script, plus the release's version, build number and
+      # platform), set once for the stages of the job.
       - name: Export the options as the environment of the stage scripts
         env:
           CI_OPTIONS_JSON: ${{ inputs.options }}
@@ -629,7 +630,7 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
 
-      # The upload keystore as ci-kind-release.yml has it: written under RUNNER_TEMP, read by the project's Gradle build through
+      # The upload keystore: written under RUNNER_TEMP, read by the project's Gradle build through
       # CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH and the like (set for the release step that follows). A DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the DIRECTUS_ upload key. A FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the FINANCE_ upload key.
       - name: "Release: prepare the Android upload keystore"
         id: release_keystore
@@ -743,7 +744,7 @@ jobs:
           echo "publish ${TARGET}: exit ${code}"
           if test "${code}" = 0; then echo "result=passed" >> "${GITHUB_OUTPUT}"; else echo "result=failed" >> "${GITHUB_OUTPUT}"; fi
 
-      # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (ci-oci-release-stage.yml), a container
+      # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (actions/ci-release), a container
       # build that is not the npm, venv or dotnet build, so it is the one image build of the job. Its build context is the checkout
       # as it was checked out: node_modules, .venv, bin and obj of the earlier stages are not copied into the image.
       - name: "Release: clean the source tree for the image build"

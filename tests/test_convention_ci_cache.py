@@ -50,7 +50,7 @@ def identity(kind, root, repository="StreamScapeTV/example-a", ref="main", is_ta
 def steps(path: str) -> list:
     document = yaml.safe_load((ROOT / path).read_text())
     if "jobs" in document:
-        return document["jobs"]["stage" if "stage" in document["jobs"] else "build"]["steps"]
+        return document["jobs"]["stage"]["steps"]
     return document["runs"]["steps"]
 
 
@@ -181,9 +181,91 @@ class XcodeScriptTests(unittest.TestCase):
             self.assertFalse([a for a in args if a.startswith("COMPILATION_CACHE")], name)
 
 
+DEVICES = """== Devices ==
+-- iOS 18.2 --
+    iPhone 16 (11111111-1111-1111-1111-111111111111) (Shutdown)
+-- iOS 27.3 --
+    shots-iphone (22222222-2222-2222-2222-222222222222) (Shutdown)
+    iPad (A16) (33333333-3333-3333-3333-333333333333) (Shutdown)
+    iPhone SE (3rd generation) (AAAAAAAA-4444-4444-4444-444444444444) (Shutdown)
+    iPhone 18 (55555555-5555-5555-5555-555555555555) (Booted)
+-- tvOS 26.5 --
+    Apple TV 4K (3rd generation) (66666666-6666-6666-6666-666666666666) (Shutdown)
+"""
+
+
+class XcodeSchemeAndDestinationTests(unittest.TestCase):
+    """A request that names no scheme or destination (ASS#860): scripts/ci/xcode-common.sh."""
+
+    def run_script(self, name: str, schemes=("One",), devices=DEVICES, **env):
+        repo = Path(tempfile.mkdtemp())
+        folder = repo / "One.xcodeproj/xcshareddata/xcschemes"
+        folder.mkdir(parents=True)
+        for scheme in schemes:
+            (folder / f"{scheme}.xcscheme").write_text("scheme")
+        (repo / "ExportOptions.plist").write_text("plist")
+        (repo / "devices").write_text(devices)
+        (repo / "xcodebuild").write_text('#!/bin/sh\necho "$*" >> "$CI_OUT/args"\n')
+        (repo / "xcrun").write_text(f'#!/bin/sh\ncat "{repo}/devices"\n')
+        for tool in ("xcodebuild", "xcrun"):
+            (repo / tool).chmod(0o755)
+        base = {k: v for k, v in os.environ.items() if k not in ("CI_SCHEME", "CI_DESTINATION", "CI_PRODUCT_TARGET", "CI_OPTIONS_JSON")}
+        full = dict(base, PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_TEST_PLAN="UI", CI_VERSION="1.0",
+                    CI_COMPILATION_CACHE_DIR="", GITHUB_ACTIONS="true", **env)
+        done = subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / name)], env=full, cwd=repo, capture_output=True, text=True)
+        calls = (repo / "args").read_text().splitlines() if (repo / "args").exists() else []
+        return done, calls
+
+    def test_every_script_takes_the_only_shared_scheme(self):
+        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh"):
+            done, calls = self.run_script(name)
+            self.assertEqual(done.returncode, 0, (name, done.stderr))
+            self.assertIn("-scheme One ", calls[0], name)
+
+    def test_several_shared_schemes_without_a_name_end_with_their_names(self):
+        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh"):
+            done, calls = self.run_script(name, schemes=("App", "Tool"))
+            self.assertNotEqual(done.returncode, 0, name)
+            self.assertIn("name one (options.scheme): App, Tool", done.stderr, name)
+            self.assertEqual(calls, [], name)
+        done, calls = self.run_script("build.sh", schemes=("App", "Tool"), CI_SCHEME="Tool")
+        self.assertIn("-scheme Tool ", calls[0])
+
+    def test_no_shared_scheme_is_said(self):
+        done, calls = self.run_script("build.sh", schemes=())
+        self.assertIn("no shared scheme", done.stderr)
+        self.assertEqual((done.returncode != 0, calls), (True, []))
+
+    def test_the_destination_of_a_request_that_names_none(self):
+        cases = {"": "platform=iOS Simulator,id=AAAAAAAA-4444-4444-4444-444444444444",
+                 "ios": "platform=iOS Simulator,id=AAAAAAAA-4444-4444-4444-444444444444",
+                 "tvos": "platform=tvOS Simulator,id=66666666-6666-6666-6666-666666666666", "macos": "platform=macOS"}
+        for name in ("test.sh", "ui-test.sh"):
+            for target, expected in cases.items():
+                with self.subTest(name=name, target=target):
+                    done, calls = self.run_script(name, CI_PRODUCT_TARGET=target)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(len(calls), 2)
+                    for call in calls:
+                        self.assertIn(f"-destination {expected} -derivedDataPath", call)
+
+    def test_a_runners_default_name_is_replaced_and_a_named_destination_is_kept(self):
+        fixed = "platform=iOS Simulator,name=iPhone 16"
+        _done, calls = self.run_script("test.sh", CI_DESTINATION=fixed, CI_OPTIONS_JSON="{}")
+        self.assertIn("id=AAAAAAAA-", calls[0])
+        _done, calls = self.run_script("test.sh", CI_DESTINATION="x", CI_OPTIONS_JSON='{"destination": "platform=macOS"}')
+        self.assertIn("-destination platform=macOS ", calls[0])
+        _done, calls = self.run_script("test.sh", CI_DESTINATION=fixed)  # by hand
+        self.assertIn(f"-destination {fixed} ", calls[0])
+
+    def test_no_simulator_of_the_platform_is_said(self):
+        done, calls = self.run_script("test.sh", devices="== Devices ==\n")
+        self.assertIn("no available iPhone simulator", done.stderr)
+        self.assertEqual((done.returncode != 0, calls), (True, []))
+
+
 class WorkflowTests(unittest.TestCase):
     STAGE = ".github/workflows/ci-kind-stage.yml"
-    RELEASE = ".github/workflows/ci-kind-release.yml"
 
     def test_setup_flutter_restores_both_and_saves_the_sdk_before_any_project_script(self):
         action = steps("actions/setup-flutter/action.yml")
@@ -212,14 +294,6 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(save["with"]["save_partial"], "false")
         self.assertLess(names.index("Restore the Xcode compilation cache"), run)
         self.assertLess(names.index("Point xcodebuild at the compilation cache"), run)
-
-    def test_a_release_restores_and_never_saves(self):
-        release = steps(self.RELEASE)
-        setup = step(self.RELEASE, "Set up Flutter (source .flutter-version, else .fvmrc, else stable)")
-        self.assertEqual(setup["with"]["save"], "false")
-        uses = [s for s in release if "ci-cache" in str(s.get("uses", ""))]
-        self.assertTrue(uses)
-        self.assertTrue(all(s["with"]["phase"] == "restore" for s in uses))
 
     def test_ci_cache_saves_only_from_the_default_branch_of_ci_workflows(self):
         identity_step = next(s for s in steps("actions/ci-cache/action.yml") if s.get("id") == "identity")

@@ -138,15 +138,9 @@ class WorkflowStructure(unittest.TestCase):
         for n in ("Start lint in the background", "Run build", "Run test"):
             self.assertLess(names().index(n), first_release)
 
-    def test_release_secrets_are_passed_as_ci_kind_release_does(self):
-        kind_release = yaml.safe_load((ROOT / ".github/workflows/ci-kind-release.yml").read_text())
-        old = [s for s in kind_release["jobs"]["build"]["steps"] if s.get("name") == "Build the signed release file once"][0]["env"]
-        new = [s for s in steps() if s["name"] == "Release: build the signed release file once"][0]["env"]
-        for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64", "APP_STORE_CONNECT_KEY_ID",
-                     "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_API_KEY_P8_BASE64", "APPLE_TEAM_ID", "PACKAGE_REGISTRY",
-                     "REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN"):
-            self.assertEqual(new[name], old[name], name)
-        self.assertIn("env.FLUTTER_TARGET == 'web'", new["CLOUDFLARE_API_TOKEN"])  # only the web target gets them
+    def test_only_the_web_target_gets_the_cloudflare_credentials(self):
+        env = [s for s in steps() if s["name"] == "Release: build the signed release file once"][0]["env"]
+        self.assertIn("env.FLUTTER_TARGET == 'web'", env["CLOUDFLARE_API_TOKEN"])
         declared = set(((load().get("on") or load()[True])["workflow_call"]["secrets"]))
         self.assertTrue({"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} <= declared)
 

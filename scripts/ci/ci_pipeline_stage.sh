@@ -11,7 +11,7 @@
 # Env: KIND, RUNNER_TEMP, GITHUB_WORKSPACE (checkout of central at central-ci, source at source), GITHUB_OUTPUT, AUTH_HOME, GIT_CONFIG_PATH.
 set -uo pipefail
 mode="${1:-}"; stage="${2:-}"
-[[ "${mode}" =~ ^(run|start|wait)$ && "${stage}" =~ ^(lint|build|test|ui-test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run|start|wait <stage>" >&2; exit 2; }
+[[ "${mode}" =~ ^(run|start|wait)$ && "${stage}" =~ ^(lint|build|test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run|start|wait <stage>" >&2; exit 2; }
 [[ "${KIND:-}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ ]] || { echo "unknown kind" >&2; exit 2; }
 work="${RUNNER_TEMP}/ci-work"; log="${work}/stage-${stage}.log"; result="${work}/result-${stage}"
 workspace="${GITHUB_WORKSPACE:-$(pwd)}"; central="${workspace}/central-ci"; source_dir="${workspace}/source"
