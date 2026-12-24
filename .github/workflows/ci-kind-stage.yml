@@ -252,6 +252,20 @@ jobs:
         if: ${{ inputs.stage == 'quality' && runner.environment == 'github-hosted' }}
         uses: ./central-ci/actions/quality-tools
 
+      # The integration tests of the android target (also the target of a request that names none) need a device: a GitHub
+      # Linux runner gets an emulator, its output in the stage log; a self-hosted runner keeps its own devices.
+      - name: Start the Android emulator
+        id: emulator
+        if: ${{ inputs.kind == 'flutter' && inputs.stage == 'ui-test' && (fromJSON(inputs.options).product_target || 'android') == 'android' && runner.os == 'Linux' && runner.environment == 'github-hosted' }}
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir -p "${RUNNER_TEMP}/ci-work"
+          central-ci/scripts/ci/android-emulator.sh start >> "${RUNNER_TEMP}/ci-work/stage.log" 2>&1 \
+            || { echo "the Android emulator did not start: see the stage log in Grafana (Loki)" >&2; exit 1; }
+
       - name: Run the stage script
         id: run
         uses: ./central-ci/actions/ci-run-script
@@ -264,6 +278,12 @@ jobs:
           options: ${{ inputs.options }}
           auth_home: ${{ steps.setup.outputs.auth_home }}
           git_config: ${{ steps.setup.outputs.git_config }}
+          device: ${{ steps.emulator.outputs.serial }}
+
+      - name: Stop the Android emulator
+        if: ${{ always() && steps.emulator.outcome != 'skipped' && steps.emulator.outcome != '' }}
+        shell: bash
+        run: central-ci/scripts/ci/android-emulator.sh stop >> "${RUNNER_TEMP}/ci-work/stage.log" 2>&1
 
       - name: Stop live log stream and flush the rest
         if: ${{ always() }}

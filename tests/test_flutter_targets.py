@@ -147,6 +147,21 @@ class FlutterTargetScriptTests(unittest.TestCase):
         result, log = box.run("ui-test", "linux", DISPLAY=":1")
         self.assertEqual(log[1:], ["flutter test integration_test -d linux"])
 
+    def test_test_selectors_replace_the_integration_test_folder(self):
+        box = Sandbox()
+        files = "integration_test/a_test.dart integration_test/b_test.dart"
+        expected = {"android": f"flutter test {files} -d emulator-5554", "ios": f"flutter test {files} -d iPhone 16",
+                    "macos": f"flutter test {files} -d macos", "windows": f"flutter test {files} -d windows",
+                    "linux": f"xvfb-run -a flutter test {files} -d linux"}
+        for target, command in expected.items():
+            with self.subTest(target=target):
+                env = {"CI_DEVICE": "emulator-5554"} if target == "android" else {}
+                result, log = box.run("ui-test", target, CI_TEST_SELECTORS=files, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(log[-1], command)
+        result, log = box.run("ui-test", "android", CI_TEST_SELECTORS="  ")
+        self.assertEqual(log[1:], ["flutter test integration_test"])
+
     def test_release_builds_each_target_once_and_publishes_it_from_the_same_script(self):
         box = Sandbox()
         version = "--release --build-name 1.4.0 --build-number 42"
