@@ -14,6 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/prepare-release.yml"
 SET_VERSION = ROOT / "scripts/ci/set-version.sh"
+PUSH = ROOT / "scripts/ci/prepare-push.sh"
 
 
 class PrepareReleaseWorkflowTests(unittest.TestCase):
@@ -53,7 +54,10 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
         self.assertLess(write, ids.index("publish"))
         writes = [i for i, step in enumerate(self.job["steps"]) if step.get("with", {}).get("permission-contents") == "write"]
         self.assertEqual(writes, [write])
-        self.assertIn("--atomic", self.job["steps"][ids.index("publish")]["run"])
+        self.assertIn("scripts/ci/prepare-push.sh", self.job["steps"][ids.index("publish")]["run"])
+        push = PUSH.read_text()
+        self.assertIn("--atomic", push)
+        self.assertNotRegex(push, r"--force|push -f|[ \"']\+(HEAD|refs/)")
 
     def test_the_central_actions_stay_for_their_post_steps(self):
         local = [step["uses"] for step in self.job["steps"] if step.get("uses", "").startswith("./central-ci/")]
@@ -88,9 +92,9 @@ class ChangelogStepTests(unittest.TestCase):
         self.assertTrue(step["run"].rstrip().endswith("exit 0"))
 
     def test_notes_become_the_tag_message(self):
-        publish = self.steps[self.ids.index("publish")]["run"]
+        publish = PUSH.read_text()
         self.assertIn("release-notes.md", publish)
-        self.assertIn('git tag -a --cleanup=verbatim "${TAG}" -F', publish)  # git strips "### Added" lines otherwise
+        self.assertIn('git tag -f -a --cleanup=verbatim "${TAG}" -F', publish)  # git strips "### Added" lines otherwise
 
     def test_tag_message_keeps_markdown_headings(self):
         directory = Path(tempfile.mkdtemp())
@@ -101,6 +105,120 @@ class ChangelogStepTests(unittest.TestCase):
         (directory / "m").write_text("Release 1.1.0\n\n### Added\n\n- One\n")
         run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "tag", "-a", "--cleanup=verbatim", "1.1.0", "-F", "m")
         self.assertEqual(run("tag", "-l", "--format=%(contents)", "1.1.0").strip(), "Release 1.1.0\n\n### Added\n\n- One")
+
+
+class PushTests(unittest.TestCase):
+    """prepare-push.sh against a bare repository as origin, from a checkout of depth 1 like the workflow's."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        self.origin, self.other, self.source = self.dir / "origin.git", self.dir / "other", self.dir / "source"
+        self.git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        self.git(self.dir, "clone", "-q", str(self.origin), str(self.other))
+        self.move("VERSION", "0.1.0\n")
+        self.move("history", "two commits, so that depth 1 is shallow\n")
+        self.git(self.dir, "clone", "-q", "--depth=1", "-b", "main", self.origin.as_uri(), str(self.source))
+        (self.source / "VERSION").write_text("1.0.0\n")  # stamped
+        (self.dir / "temp/ci-work").mkdir(parents=True)
+
+    def git(self, where, *args):
+        return subprocess.run(["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                              env=self.env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def move(self, name, text):
+        """Another commit lands on the branch."""
+        (self.other / name).write_text(text)
+        self.git(self.other, "add", "-A")
+        self.git(self.other, "commit", "-q", "-m", name)
+        self.git(self.other, "push", "-q", "origin", "HEAD:main")
+
+    def hook(self, script):
+        path = self.origin / "hooks/pre-receive"
+        path.write_text("#!/bin/sh\n" + script)
+        path.chmod(0o755)
+
+    def push(self, wrapper="", **env):
+        path = os.environ["PATH"]
+        if wrapper:  # a `git` that does something before each push
+            bin_dir = self.dir / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "git").write_text(f'#!/usr/bin/env bash\ncase " $* " in *" push "*)\n{wrapper}\n;; esac\n'
+                                         f'exec "{shutil.which("git")}" "$@"\n')
+            (bin_dir / "git").chmod(0o755)
+            path = f"{bin_dir}{os.pathsep}{path}"
+        output = self.dir / "output"
+        output.write_text("")
+        return subprocess.run(["bash", str(PUSH)], cwd=self.source, capture_output=True, text=True, env={
+            **self.env, "PATH": path, "TOKEN": "t", "BRANCH": "main", "TAG": "1.0.0", "RUNNER_TEMP": str(self.dir / "temp"),
+            "GITHUB_OUTPUT": str(output), "PUSH_WAIT": "0", **env})
+
+    def log(self):
+        return (self.dir / "temp/ci-work/prepare.log").read_text()
+
+    def move_before_push(self, times):
+        """The wrapper that lands one more commit before each of the first TIMES pushes."""
+        real = shutil.which("git")
+        return (f'n=$(cat "{self.dir}/count" 2>/dev/null || echo 0); echo $((n+1)) > "{self.dir}/count"\n'
+                f'if test "$n" -lt {times}; then ( cd "{self.other}" && echo "$n" > "moved$n" && "{real}" add -A && '
+                f'"{real}" -c user.name=t -c user.email=t@example.invalid commit -qm "moved $n" && '
+                f'env -u GIT_CONFIG_COUNT "{real}" push -q origin HEAD:main ); fi')
+
+    def assert_released(self, done):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.log())
+        head = self.git(self.origin, "rev-parse", "main")
+        self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), head)
+        self.assertIn(f"commit={head}", (self.dir / "output").read_text())
+        self.assertEqual(self.git(self.origin, "show", "main:VERSION"), "1.0.0")
+        self.assertEqual(self.git(self.origin, "log", "--format=%s", "main").splitlines().count("Prepare release 1.0.0"), 1)
+        return self.git(self.origin, "log", "--format=%s", "main").splitlines()
+
+    def assert_nothing_pushed(self, done, reason):
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn(reason, done.stderr)
+        self.assertEqual(self.git(self.origin, "log", "--format=%s", "main").count("Prepare release"), 0)
+
+    def test_an_unmoved_branch_is_pushed_at_once(self):
+        self.assertEqual(self.assert_released(self.push())[1:], ["history", "VERSION"])
+
+    def test_a_branch_that_moved_once_gets_the_commit_and_the_tag_on_its_new_head(self):
+        self.move("late", "x\n")
+        self.assertEqual(self.assert_released(self.push())[:2], ["Prepare release 1.0.0", "late"])
+
+    def test_a_branch_that_moves_before_every_push_fails_after_five_attempts(self):
+        done = self.push(self.move_before_push(99))
+        self.assert_nothing_pushed(done, "main kept moving: 5 attempts")
+        self.assertEqual((self.dir / "count").read_text().strip(), "5")
+        self.assertEqual(self.git(self.origin, "tag"), "")
+
+    def test_a_branch_that_moves_four_times_is_still_released(self):
+        self.assertEqual(self.assert_released(self.push(self.move_before_push(4)))[:2], ["Prepare release 1.0.0", "moved 3"])
+
+    def test_a_conflict_fails_and_names_the_file(self):
+        self.move("VERSION", "9.9.9\n")
+        self.assert_nothing_pushed(self.push(), "conflict in: VERSION")
+        self.assertEqual(self.git(self.origin, "tag"), "")
+
+    def test_an_existing_tag_fails_at_once_and_moves_nothing(self):
+        self.git(self.other, "tag", "1.0.0")
+        self.git(self.other, "push", "-q", "origin", "1.0.0")
+        self.move("late", "x\n")
+        self.assert_nothing_pushed(self.push(), "tag 1.0.0 already exists")
+        self.assertNotIn("attempt 2", self.log())
+
+    def test_another_refusal_fails_at_once(self):
+        self.hook("echo 'branch rule' >&2\nexit 1\n")
+        self.assert_nothing_pushed(self.push(), "the push was refused")
+        self.assertNotIn("attempt 2", self.log())
+        self.assertEqual(self.git(self.origin, "tag"), "")
+
+    def test_nothing_to_stamp_tags_the_new_head(self):
+        self.git(self.source, "checkout", "-q", "VERSION")
+        self.move("late", "x\n")
+        done = self.push()
+        self.assertEqual(done.returncode, 0, done.stderr + self.log())
+        self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), self.git(self.origin, "rev-parse", "main"))
 
 
 class SetVersionTests(unittest.TestCase):
