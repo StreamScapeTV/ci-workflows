@@ -351,12 +351,17 @@ step alone is a pipeline with that one stage.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
-  `Release`, which come after build and test; lint, build and test never see them. A flutter release gets only its target's
+  `Release`, which come after build and test; lint, build and test never see them (but see the next item). A flutter release gets only its target's
   (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
   artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
   image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
   the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
   the upload, with a token made then (the job's first token lasts one hour).
+- **The one secret of a test stage (owner, 24 Dec 2026):** the flutter `test` stage of `StreamScapeTV/directus-front`, and of
+  no other repository (empty there), gets the repository secret `DIRECTUS_LICENSE_KEY` as the environment variable
+  `DIRECTUS_LICENSE_KEY`; lint, build and every other kind do not. Without the secret the variable is empty and nothing
+  fails. The test log shipper gets it as `CI_SECRET_DIRECTUS_LICENSE_KEY` and redacts it. Add no further secret this way
+  without the owner's decision.
 - **Python version:** a python job on a GitHub-hosted runner sets up the source's `.python-version` when it has one, so
   `python3` and the job's `.venv` are that version; without the file they are the runner image's.
 - **Caches:** a lint-only Xcode job neither restores nor saves the compilation cache.
