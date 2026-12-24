@@ -93,6 +93,14 @@ name: Central CI kind release
         required: false
       DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
         required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:
+        required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:
+        required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS:
+        required: false
+      FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:
+        required: false
       DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64:
         required: false
       FORGEJO_REGISTRY_TOKEN:
@@ -290,14 +298,15 @@ jobs:
       # Gradle build reads CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH / _PASSWORD / _KEY_ALIAS / _KEY_PASSWORD. A machine keeps its own.
       # A repository listed in the variable DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES (comma separated, no spaces) signs
       # with the DIRECTUS_ANDROID_PLAY_UPLOAD_* upload key.
+      # A repository listed in FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES signs with the FINANCE_ANDROID_PLAY_UPLOAD_* upload key.
       - name: Prepare the Android upload keystore
         if: ${{ env.FLUTTER_TARGET == 'android' }}
         shell: bash
         env:
-          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
-          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
-          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && secrets.DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '' }}
         run: |
           set -Eeuo pipefail
