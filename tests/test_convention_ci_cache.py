@@ -142,6 +142,11 @@ class XcodeCompilationCacheTests(unittest.TestCase):
         self.assertEqual([e["key"] for e in prune.sweep_plan(rows)], [pub + "b" * 32, base + "20261221"])
 
 
+def env_without_job_options() -> dict:
+    """This process's environment without the CI_* variables of the job that runs the suite: they steer the stage scripts."""
+    return {name: value for name, value in os.environ.items() if not name.startswith("CI_")}
+
+
 class XcodeScriptTests(unittest.TestCase):
     def run_script(self, name: str, cache_dir: str) -> list:
         fake = Path(tempfile.mkdtemp())
@@ -149,7 +154,7 @@ class XcodeScriptTests(unittest.TestCase):
         (fake / "ExportOptions.plist").write_text("plist")
         (fake / "xcodebuild").write_text(f'#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "{log}"\n')
         (fake / "xcodebuild").chmod(0o755)
-        env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
+        env = dict(env_without_job_options(), PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
                    CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
                    CI_COMPILATION_CACHE_DIR=cache_dir,
                    GITHUB_ACTIONS="true")  # release.sh: the archive and export only
@@ -165,7 +170,7 @@ class XcodeScriptTests(unittest.TestCase):
         subprocess.run("git init -q && git add -A", shell=True, cwd=repo, check=True)
         (repo / "xcodebuild").write_text('#!/bin/sh\necho "$(basename "$PWD") $*" >> "$CI_OUT/args"\n')
         (repo / "xcodebuild").chmod(0o755)
-        env = dict(os.environ, PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_SCHEME="", CI_BUILD_NUMBER="",
+        env = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_SCHEME="", CI_BUILD_NUMBER="",
                    CI_VERSION="1.2.3_45", GITHUB_ACTIONS="true")
         subprocess.run(["bash", str(ROOT / "scripts/ci/xcode/release.sh")], env=env, check=True, cwd=repo)
         archive = (repo / "args").read_text().splitlines()[0]
@@ -209,8 +214,7 @@ class XcodeSchemeAndDestinationTests(unittest.TestCase):
         (repo / "xcrun").write_text(f'#!/bin/sh\ncat "{repo}/devices"\n')
         for tool in ("xcodebuild", "xcrun"):
             (repo / tool).chmod(0o755)
-        base = {k: v for k, v in os.environ.items() if k not in ("CI_SCHEME", "CI_DESTINATION", "CI_PRODUCT_TARGET", "CI_OPTIONS_JSON")}
-        full = dict(base, PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_TEST_PLAN="UI", CI_VERSION="1.0",
+        full = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_TEST_PLAN="UI", CI_VERSION="1.0",
                     CI_COMPILATION_CACHE_DIR="", GITHUB_ACTIONS="true", **env)
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / name)], env=full, cwd=repo, capture_output=True, text=True)
         calls = (repo / "args").read_text().splitlines() if (repo / "args").exists() else []
