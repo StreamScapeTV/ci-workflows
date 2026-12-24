@@ -5,6 +5,7 @@ for in the text of a message.
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -64,15 +65,20 @@ def read_junit(path: Path, args) -> tuple:
         owner = node.get("classname")
         if args.tool == "node":  # its classname is always "test"; the describe blocks are the suites
             owner = " > ".join(suites)
-        name = ".".join(x for x in (owner, node.get("name")) if x)
+        case, where = node.get("name") or "", node.get("file")
+        if args.tool == "node" and os.path.isabs(case):
+            where, case = case, ""  # a test file that failed as a whole (Node 20 names it by its full path)
+        name = ".".join(x for x in (owner, case) if x) or None
         message, text = bad.get("message") or "", (bad.text or "").strip()
+        if args.tool == "node":
+            message = html.unescape(message)  # Node's reporter escapes its attributes twice
         if (not message or message in generic) and text:  # the error itself is the traceback's last line
             message = ": ".join(x for x in (message, text.splitlines()[-1].strip()) if x)
         number = node.get("line")
         if number and number.isdigit():
             number = int(number) + (1 if args.tool == "pytest" else 0)  # pytest counts its lines from 0
         found.append(finding("error", message or bad.get("type") or "failed", test=name,
-                             path=inside(node.get("file"), args.root), line=number))
+                             path=inside(where, args.root), line=number))
 
     walk(ET.parse(path).getroot(), [])
     return found, tests

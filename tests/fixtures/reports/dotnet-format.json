@@ -1,0 +1,56 @@
+[
+  {
+    "DocumentId": {
+      "ProjectId": {
+        "Id": "5c4c17e1-13bb-4009-afa5-43f6bca5c829"
+      },
+      "Id": "b77b5d87-89dd-4a1b-a4e3-ff4342b95019"
+    },
+    "FileName": "Cart.cs",
+    "FilePath": "@ROOT@/Lib/Cart.cs",
+    "FileChanges": [
+      {
+        "LineNumber": 2,
+        "CharNumber": 1,
+        "DiagnosticId": "WHITESPACE",
+        "FormatDescription": "Fix whitespace formatting. Insert \u0027\\n\u0027."
+      },
+      {
+        "LineNumber": 2,
+        "CharNumber": 25,
+        "DiagnosticId": "WHITESPACE",
+        "FormatDescription": "Fix whitespace formatting. Replace 1 characters with \u0027\\n\u0027."
+      },
+      {
+        "LineNumber": 3,
+        "CharNumber": 58,
+        "DiagnosticId": "WHITESPACE",
+        "FormatDescription": "Fix whitespace formatting. Insert \u0027\\s\u0027."
+      },
+      {
+        "LineNumber": 3,
+        "CharNumber": 59,
+        "DiagnosticId": "WHITESPACE",
+        "FormatDescription": "Fix whitespace formatting. Insert \u0027\\s\u0027."
+      }
+    ]
+  },
+  {
+    "DocumentId": {
+      "ProjectId": {
+        "Id": "cec4119f-29e3-475d-9307-0fc000e97ada"
+      },
+      "Id": "a858e06d-9cd4-40ad-977f-38b908f30670"
+    },
+    "FileName": "CartTests.cs",
+    "FilePath": "@ROOT@/Tests/CartTests.cs",
+    "FileChanges": [
+      {
+        "LineNumber": 2,
+        "CharNumber": 23,
+        "DiagnosticId": "WHITESPACE",
+        "FormatDescription": "Fix whitespace formatting. Replace 1 characters with \u0027\\n\u0027."
+      }
+    ]
+  }
+]

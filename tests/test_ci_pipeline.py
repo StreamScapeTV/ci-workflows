@@ -381,6 +381,8 @@ class StageRunner(unittest.TestCase):
         self.output.touch()
         self.script_dir = self.tmp / "central-ci/scripts/ci/node"
         self.script_dir.mkdir(parents=True)
+        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py"):
+            shutil.copy(ROOT / "scripts/ci" / name, self.script_dir.parent / name)
 
     def stage_script(self, stage: str, body: str, directory: Path | None = None) -> None:
         path = (directory or self.script_dir) / f"{stage}.sh"
@@ -394,6 +396,18 @@ class StageRunner(unittest.TestCase):
 
     def result(self) -> str:
         return [line for line in self.output.read_text().splitlines() if line.startswith("result=")][-1]
+
+    def test_lint_build_and_test_get_a_report_file_of_their_own_and_a_release_none(self):
+        for stage in OPS:
+            with self.subTest(stage=stage):
+                self.stage_script(stage, 'echo "${CI_REPORT_FILE:-none} ${CI_REPORT_TOOL}" >> "${EVENTS}"\n'
+                                         'test -z "${CI_REPORT_FILE:-}" || "${CI_REPORT_TOOL}" line error "own finding"\n')
+                self.events.write_text("")
+                self.runner("run", stage, CI_REPORT_FILE="/from/outside")
+                got, program = self.events.read_text().split()
+                self.assertTrue(program.endswith("central-ci/scripts/ci/report_lines.py"), program)
+                work = self.tmp / "tmp/ci-work"
+                self.assertEqual(got, "none" if stage == "release" else str(work / f"report-{stage}.log"))
 
     def test_exit_codes_are_passed_skipped_failed_and_the_runner_always_exits_zero(self):
         for code, expected in ((0, "passed"), (78, "skipped"), (1, "failed"), (2, "failed")):

@@ -37,6 +37,30 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
 - **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
 
+## Report lines (Agent State NS-37.6 to 37.8)
+
+The failed tests, errors and warnings of a step come from the report of the tool that found them.
+`scripts/ci/report_lines.py` is the one program that reads reports and writes the lines (logfmt: `level`, `test` or `rule`,
+`file`, `line`, `msg`, and a last `level=info report=...` line with the numbers); its formats are in
+`report_readers.py`. The lines go to the file `CI_REPORT_FILE`, else to the step's output. In `ci-pipeline.yml` (lint,
+build, test) and the ui-test of `ci-kind-stage.yml` that file is shipped as a Loki stream of its own with
+`step="report"`. A stage script takes the variable out of the environment of its tool, keeps the tool's exit code, and a
+tool that writes only its report leaves no text of its own.
+
+| kind | lint | build | test |
+| --- | --- | --- | --- |
+| flutter | `dart format`, `dart analyze --fatal-infos` | - | `flutter test` |
+| node | ESLint | - | `node --test`, Jest, Vitest |
+| python | ruff | - | pytest |
+| xcode | SwiftLint | result bundle | result bundles |
+| swiftpm | SwiftLint | - | Swift Testing only: XCTest writes its file only with `--parallel` |
+| gradle | Android lint (with `app/`) | - | JUnit files |
+| dotnet | `dotnet format` | C# compiler SARIF | TRX |
+
+A node script has a report only when it is one command that begins with `eslint`, `jest`, `vitest` or `node --test`.
+A project's own `.ci/<step>.sh` gets `CI_REPORT_FILE` and `CI_REPORT_TOOL` (the program):
+`"$CI_REPORT_TOOL" junit build/results.xml`, or `"$CI_REPORT_TOOL" line error --rule r --file f --line 3 "message"`.
+
 ## Quality stage
 
 `quality` reports findings; it never gates a merge or a release. It runs **nightly or on demand** (Agent State or

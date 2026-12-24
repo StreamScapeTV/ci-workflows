@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="23be18bf-ee5f-4d85-b7f5-318c50b58f35" name="@runner 2026-12-24 13:43:42" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-24T13:43:42.8226478+00:00" queuing="2026-12-24T13:43:42.8226479+00:00" start="2026-12-24T13:43:40.3161276+00:00" finish="2026-12-24T13:43:42.8269760+00:00" />
+  <TestSettings name="default" id="15f1231e-5175-4579-8eb4-e9c9c42ed580">
+    <Deployment runDeploymentRoot="_runner_2026-12-24_13_43_42" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="4f8cf58f-ec58-4cb0-9941-0482d877413f" testId="92f551dc-05a6-93e0-f1f0-be56f210ec47" testName="CartTests.Passes" computerName="runner" duration="00:00:00.0009156" startTime="2026-12-24T13:43:42.7473702+00:00" endTime="2026-12-24T13:43:42.7473702+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="4f8cf58f-ec58-4cb0-9941-0482d877413f" />
+    <UnitTestResult executionId="43bfd9e7-1981-40fa-bb4a-2cb67a545fb7" testId="f9ea0ced-8ecb-561c-821d-acc6c80c8c91" testName="CartTests.Skipped" computerName="runner" duration="00:00:00.0010000" startTime="2026-12-24T13:43:42.7468394+00:00" endTime="2026-12-24T13:43:42.7468395+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="43bfd9e7-1981-40fa-bb4a-2cb67a545fb7">
+      <Output>
+        <ErrorInfo>
+          <Message>later</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="319bb63b-5497-41bb-95ab-8a946530f191" testId="046e16b0-e664-54cd-6cf4-8a4367968cc7" testName="CartTests.AddsTax" computerName="runner" duration="00:00:00.0291107" startTime="2026-12-24T13:43:42.7431760+00:00" endTime="2026-12-24T13:43:42.7431944+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="319bb63b-5497-41bb-95ab-8a946530f191">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 13
+Actual:   12</Message>
+          <StackTrace>   at CartTests.AddsTax() in @ROOT@/Tests/CartTests.cs:line 3
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="CartTests.Skipped" storage="@ROOT@/tests/bin/release/net8.0/tests.dll" id="f9ea0ced-8ecb-561c-821d-acc6c80c8c91">
+      <Execution id="43bfd9e7-1981-40fa-bb4a-2cb67a545fb7" />
+      <TestMethod codeBase="@ROOT@/Tests/bin/Release/net8.0/Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="CartTests" name="Skipped" />
+    </UnitTest>
+    <UnitTest name="CartTests.Passes" storage="@ROOT@/tests/bin/release/net8.0/tests.dll" id="92f551dc-05a6-93e0-f1f0-be56f210ec47">
+      <Execution id="4f8cf58f-ec58-4cb0-9941-0482d877413f" />
+      <TestMethod codeBase="@ROOT@/Tests/bin/Release/net8.0/Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="CartTests" name="Passes" />
+    </UnitTest>
+    <UnitTest name="CartTests.AddsTax" storage="@ROOT@/tests/bin/release/net8.0/tests.dll" id="046e16b0-e664-54cd-6cf4-8a4367968cc7">
+      <Execution id="319bb63b-5497-41bb-95ab-8a946530f191" />
+      <TestMethod codeBase="@ROOT@/Tests/bin/Release/net8.0/Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="CartTests" name="AddsTax" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="92f551dc-05a6-93e0-f1f0-be56f210ec47" executionId="4f8cf58f-ec58-4cb0-9941-0482d877413f" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f9ea0ced-8ecb-561c-821d-acc6c80c8c91" executionId="43bfd9e7-1981-40fa-bb4a-2cb67a545fb7" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="046e16b0-e664-54cd-6cf4-8a4367968cc7" executionId="319bb63b-5497-41bb-95ab-8a946530f191" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="3" executed="2" passed="1" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 8.0.34)
+[xUnit.net 00:00:00.16]   Discovering: Tests
+[xUnit.net 00:00:00.29]   Discovered:  Tests
+[xUnit.net 00:00:00.30]   Starting:    Tests
+[xUnit.net 00:00:00.42]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.42]       Expected: 13
+[xUnit.net 00:00:00.42]       Actual:   12
+[xUnit.net 00:00:00.42]       Stack Trace:
+[xUnit.net 00:00:00.42]         @ROOT@/Tests/CartTests.cs(3,0): at CartTests.AddsTax()
+[xUnit.net 00:00:00.42]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.42]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.42]       later
+[xUnit.net 00:00:00.43]   Finished:    Tests
+Test 'CartTests.Skipped' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="runner" outcome="Error" timestamp="2026-12-24T13:43:42.7406669+00:00">
+        <Text>[xUnit.net 00:00:00.42]     CartTests.AddsTax [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="runner" outcome="Warning" timestamp="2026-12-24T13:43:42.7466000+00:00">
+        <Text>[xUnit.net 00:00:00.42]     CartTests.Skipped [SKIP]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

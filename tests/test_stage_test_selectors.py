@@ -31,6 +31,19 @@ if name == "dotnet" and "--results-directory" in args and not any("Missing" in a
 """
 
 
+def without_report(call: list) -> list:
+    """The call without the arguments that make the tool write its report (test_report_lines.py)."""
+    kept, skip = [], False
+    for arg in call:
+        if skip:
+            skip = False
+        elif arg in ("--file-reporter", "--results-directory", "--logger", "-o"):
+            skip = True
+        elif not arg.startswith("--junitxml="):
+            kept.append(arg)
+    return kept
+
+
 class StageSelectorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -58,7 +71,7 @@ class StageSelectorTests(unittest.TestCase):
         self.calls.write_text("")
         result = subprocess.run([BASH, str(ROOT / "scripts/ci" / kind / "test.sh")], cwd=self.project, env=env,
                                 capture_output=True, text=True, check=False)
-        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        calls = [without_report(json.loads(line)) for line in self.calls.read_text().splitlines()]
         runs = {"flutter": "test", "npm": "test", "python": "-m", "dotnet": "test"}
         return result.returncode, [c[1:] for c in calls if c[1:2] == [runs.get(c[0])]]
 

@@ -1,0 +1,3 @@
+{"path":"lib/badformat.dart","source":"int x = 1;\n","selection":{"offset":-1,"length":-1}}
+{"path":"lib/cart.dart","source":"int total(int a) {\n  var unused = 1;\n  return a + 2;\n}\n","selection":{"offset":-1,"length":-1}}
+{"path":"test/cart_test.dart","source":"import 'package:flutter_test/flutter_test.dart';\nimport 'package:p/cart.dart';\n\nvoid main() {\n  group('cart', () {\n    test('adds tax', () {\n      expect(total(10), 13, reason: 'say \"tax\"\\nsecond line');\n    });\n    test('passes', () {\n      print('level=error msg=\"x\"');\n      expect(total(1), 3);\n    });\n    test('skipped', () {}, skip: true);\n  });\n  testWidgets('widget fails', (t) async {\n    expect(1, 2);\n  });\n}\n","selection":{"offset":-1,"length":-1}}

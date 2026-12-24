@@ -102,7 +102,8 @@ class Sandbox:
         environment.update({"GITHUB_ACTIONS": "true", "APPLE_TEAM_ID": "", **env})  # a GitHub runner unless a test says otherwise
         result = subprocess.run(["bash", str(self.scripts / "flutter" / f"{stage}.sh")], cwd=self.project,
                                 env=environment, capture_output=True, text=True, timeout=60)
-        return result, self.log.read_text().splitlines()
+        # without the file the test reporter writes (test_report_lines.py)
+        return result, [re.sub(r" --file-reporter json:\S+", "", line) for line in self.log.read_text().splitlines()]
 
 
 class FlutterTargetScriptTests(unittest.TestCase):

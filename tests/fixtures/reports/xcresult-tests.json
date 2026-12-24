@@ -1,0 +1,107 @@
+{
+ "devices": [
+  {
+   "architecture": "arm64",
+   "deviceId": "71f3b35ab4e30b3b62dda45a38f3f2f01f2f5c89",
+   "deviceName": "My Mac",
+   "modelName": "Apple Virtual Machine 1",
+   "osBuildNumber": "25G342",
+   "osVersion": "26.7.3",
+   "platform": "macOS"
+  }
+ ],
+ "testNodes": [
+  {
+   "children": [
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "name": "CartTests.swift:9: Expectation failed: (total(10) \u2192 12) == 13: swift testing tax",
+         "nodeType": "Failure Message"
+        }
+       ],
+       "duration": "0.0092s",
+       "durationInSeconds": 0.009219169616699219,
+       "name": "addsTaxSwiftTesting()",
+       "nodeIdentifier": "addsTaxSwiftTesting()",
+       "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests/addsTaxSwiftTesting()",
+       "nodeType": "Test Case",
+       "result": "Failed"
+      },
+      {
+       "duration": "0.003s",
+       "durationInSeconds": 0.0030341148376464844,
+       "name": "passesSwiftTesting()",
+       "nodeIdentifier": "passesSwiftTesting()",
+       "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests/passesSwiftTesting()",
+       "nodeType": "Test Case",
+       "result": "Passed"
+      },
+      {
+       "children": [
+        {
+         "children": [
+          {
+           "name": "CartTests.swift:5: XCTAssertEqual failed: (\"12\") is not equal to (\"13\") - tax \"quoted\"\nsecond line",
+           "nodeType": "Failure Message"
+          }
+         ],
+         "duration": "1s",
+         "durationInSeconds": 1.3297829627990723,
+         "name": "testAddsTax()",
+         "nodeIdentifier": "CartTests/testAddsTax()",
+         "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests/CartTests/testAddsTax",
+         "nodeType": "Test Case",
+         "result": "Failed"
+        },
+        {
+         "duration": "0.0013s",
+         "durationInSeconds": 0.0013450384140014648,
+         "name": "testPasses()",
+         "nodeIdentifier": "CartTests/testPasses()",
+         "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests/CartTests/testPasses",
+         "nodeType": "Test Case",
+         "result": "Passed"
+        },
+        {
+         "children": [
+          {
+           "name": "Test skipped - later",
+           "nodeType": "Failure Message"
+          }
+         ],
+         "duration": "0.0016s",
+         "durationInSeconds": 0.001631021499633789,
+         "name": "testSkipped()",
+         "nodeIdentifier": "CartTests/testSkipped()",
+         "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests/CartTests/testSkipped",
+         "nodeType": "Test Case",
+         "result": "Skipped"
+        }
+       ],
+       "name": "CartTests",
+       "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests/CartTests",
+       "nodeType": "Test Suite",
+       "result": "Failed"
+      }
+     ],
+     "name": "CartTests",
+     "nodeIdentifierURL": "test://com.apple.xcode/Cart/CartTests",
+     "nodeType": "Unit test bundle",
+     "result": "Failed"
+    }
+   ],
+   "name": "Cart-Package",
+   "nodeType": "Test Plan",
+   "result": "Failed"
+  }
+ ],
+ "testPlanConfigurations": [
+  {
+   "configurationId": "1",
+   "configurationName": "Test Scheme Action"
+  }
+ ]
+}
