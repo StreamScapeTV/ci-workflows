@@ -1,5 +1,5 @@
 # Pinned downloads of the quality tools (quality-tools.sh). Columns, tab separated: tool, version, platform
-# (linux|darwin _ amd64|arm64, or any), kind (file: the binary itself; tgz: tar.gz holding <tool>; zip: PMD; wheel: a
+# (linux|darwin _ amd64|arm64, or any), kind (file: the binary itself; tgz: tar.gz holding <tool>; zip: PMD; unzip: zip holding <tool>; wheel: a
 # pip wheel, installed with its dependencies into a venv), url, sha256 of the downloaded file. A new version changes
 # the version and every sha256 together (the sha256 is from the release's own checksum file or PyPI).
 osv-scanner	2.8.1	linux_amd64	file	https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64	57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
@@ -14,3 +14,7 @@ lizard	1.26.2	any	wheel	https://files.pythonhosted.org/packages/2c/d7/964eefbc48
 lizard	1.26.2	any	wheel	https://files.pythonhosted.org/packages/1e/69/7571ad1e4f4bc84a53d917d18e4cf0b75c2c71b2ee5baeb44637a91c47f6/pygments-2.21.1-py3-none-any.whl	25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6
 lizard	1.26.2	any	wheel	https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl	a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189
 pmd	7.30.0	any	zip	https://github.com/pmd/pmd/releases/download/pmd_releases%2F7.30.0/pmd-dist-7.30.0-bin.zip	14fbf34dbcb51e895e27c33898cd6d7e9d028b1cc22ae23a5e8b100f7538446e
+swiftlint	0.65.1	linux_amd64	unzip	https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip	caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+swiftlint	0.65.1	linux_arm64	unzip	https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_arm64.zip	9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8
+swiftlint	0.65.1	darwin_amd64	unzip	https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip	c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
+swiftlint	0.65.1	darwin_arm64	unzip	https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip	c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0

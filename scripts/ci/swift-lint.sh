@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SwiftLint for the kinds xcode and swiftpm (Agent State NS-51.12): one pinned version (quality-tools.tsv), the same on
+# Linux and macOS, installed when missing (quality-tools.sh). A swiftlint already on the machine is not used. When
+# SwiftLint cannot be installed or started, lint fails; it is never skipped.
+set -euo pipefail
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/quality-tools.sh"
+fail() { echo "lint: $*" >&2; exit 1; }
+
+quality_tool_install swiftlint >&2 || fail "SwiftLint cannot be installed"
+swiftlint="${QUALITY_TOOL_BIN}/swiftlint"
+if test "$(uname -s)" = Linux; then
+  # The release's dynamic binary loads SourceKit from the Swift toolchain (<toolchain>/usr/lib); without it the rules
+  # that need SourceKit cannot run.
+  runtime="$(swiftc -print-target-info | sed -n 's/.*"runtimeResourcePath": *"\([^"]*\)".*/\1/p')" && test -n "${runtime}" \
+    || fail "SwiftLint cannot be started: no Swift toolchain (swiftc)"
+  LINUX_SOURCEKIT_LIB_PATH="$(dirname "${runtime}")"
+  test -f "${LINUX_SOURCEKIT_LIB_PATH}/libsourcekitdInProc.so" \
+    || fail "SwiftLint cannot be started: no libsourcekitdInProc.so in ${LINUX_SOURCEKIT_LIB_PATH}"
+  export LINUX_SOURCEKIT_LIB_PATH
+fi
+unset SWIFTLINT_DISABLE_SOURCEKIT
+version="$("${swiftlint}" version)" || fail "SwiftLint cannot be started"
+echo "lint: SwiftLint ${version}"
+exec "${swiftlint}" lint --strict

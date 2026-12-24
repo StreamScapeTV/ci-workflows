@@ -3,7 +3,8 @@
 # runner and on a developer machine, Linux or macOS (amd64/arm64): the pinned downloads of quality-tools.tsv, each
 # checked against its sha256, into <cache>/<tool>-<version>/ with a bin/ folder; <cache> is
 # ${CI_QUALITY_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ci-quality-tools}. A tool installed before is reused. No sudo,
-# no system package manager; lizard (Python) goes into a venv there. Sourced by quality-common.sh, or run:
+# no system package manager; lizard (Python) goes into a venv there. Sourced by quality-common.sh and
+# swift-lint.sh, or run:
 #   quality-tools.sh install <tool...>   installs them, prints the bin folder of each (a failure only prints a note)
 # CI_QUALITY_TOOLS_TABLE names another table (tests).
 
@@ -38,6 +39,8 @@ _qt_install() {
     case "${kind}" in
       file) mv "${file}" "${dest}/bin/${tool}"; chmod +x "${dest}/bin/${tool}" ;;
       tgz) tar -xzf "${file}" -C "${dest}/bin" "${tool}" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
+      unzip) unzip -q -j "${file}" "${tool}" -d "${dest}/bin" && chmod +x "${dest}/bin/${tool}" \
+             || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
       zip) unzip -q "${file}" -d "${dest}" \
              && printf '#!/bin/sh\nexec "%s/%s-bin-%s/bin/%s" "$@"\n' "${dest}" "${tool}" "${version}" "${tool}" > "${dest}/bin/${tool}" \
              && chmod +x "${dest}/bin/${tool}" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
@@ -54,7 +57,7 @@ _qt_install() {
 }
 
 # quality_tool_install <tool>: puts the pinned tool on PATH (QUALITY_TOOL_BIN is its bin folder). On failure it prints
-# one line saying why, sets QUALITY_TOOL_ERROR and returns 1; the caller skips the analyzer.
+# one line saying why, sets QUALITY_TOOL_ERROR and returns 1; the quality stage skips the analyzer, lint fails.
 quality_tool_install() {
   local tool="$1" platform table rows version dest
   QUALITY_TOOL_BIN="" QUALITY_TOOL_ERROR=""

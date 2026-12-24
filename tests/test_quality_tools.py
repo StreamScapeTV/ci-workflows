@@ -105,9 +105,10 @@ except FileNotFoundError:
             self.assertEqual(len(row), 6, row)
             self.assertRegex(row[5], r"^[0-9a-f]{64}$")
             self.assertTrue(row[4].startswith("https://"), row)
-        for tool in ("osv-scanner", "gitleaks"):
+        for tool in ("osv-scanner", "gitleaks", "swiftlint"):
             self.assertEqual({r[2] for r in rows if r[0] == tool},
                              {"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"})
+        self.assertEqual({r[1] for r in rows if r[0] == "swiftlint"}, {"0.65.1"})  # one version on Linux and macOS
         self.assertEqual({r[2] for r in rows if r[0] == "lizard"}, {"any"})
 
 
