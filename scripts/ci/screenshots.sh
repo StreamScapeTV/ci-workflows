@@ -18,9 +18,10 @@ mkdir -p "${out}"
 steps="${CI_OUT}/screenshot-steps.json"
 rm -f -- "${steps:?}"
 python3 -c 'import json, os, sys
-steps = json.loads(os.environ.get("CI_OPTIONS_JSON") or "{}").get("screenshot_steps")
-if steps:
-    json.dump(steps, open(sys.argv[1], "w"))' "${steps}"
+options = json.loads(os.environ.get("CI_OPTIONS_JSON") or "{}")
+# An issue without a step that has a route draws nothing: an empty list, not every screen.
+if options.get("screenshot_issue") or options.get("screenshot_steps"):
+    json.dump(options.get("screenshot_steps") or [], open(sys.argv[1], "w"))' "${steps}"
 if test -f "${steps}"; then export SCREENSHOT_STEPS="${steps}"; else unset SCREENSHOT_STEPS; fi
 
 # The bucket's key is for the upload alone, never for the project's code.

@@ -133,6 +133,7 @@ class UploadTests(StandInTest):
     def test_the_pictures_of_an_issue_never_replace_those_of_the_integration_branch(self):
         self.run_upload({"iphone/accounts.png": b"main"})
         shot = "iphone/accounts@412-menu-open.png"
+        self.assertTrue(upload.safe_picture("accounts@dark@412-menu-open.png"))
         for content in (b"one", b"two"):
             upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7")
         folder = "screenshots/example/issues/EX#7/iphone"
@@ -257,6 +258,10 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         self.assertEqual(json.loads((self.ci_out / "steps").read_text()), steps)
         self.assertIn("screenshots/example/issues/EX#7/android-phone/settings.png", self.server.objects)
         self.assertIn(b"gone.png", self.server.objects["screenshots/example/android-phone/index.json"])
+
+    def test_an_issue_without_a_step_to_draw_asks_for_no_screen_at_all(self):
+        self.stage(self.checkout(self.PROJECT), CI_OPTIONS_JSON='{"screenshot_issue": "EX#7", "screenshot_steps": []}')
+        self.assertEqual(json.loads((self.ci_out / "steps").read_text()), [])
 
     def test_a_failed_screen_fails_the_stage_and_the_others_are_uploaded(self):
         source = self.checkout(self.PROJECT)

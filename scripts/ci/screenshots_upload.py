@@ -36,8 +36,8 @@ from pathlib import Path
 
 DEVICES = ("iphone", "ipad", "android-phone", "android-tablet", "macos", "windows", "linux", "web")
 CURRENT, PREVIOUS = "screenshots", "screenshots-previous"
-# One part of a route: a name or a [value], the last one with its state after @.
-PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]-]+(@[A-Za-z0-9_-]+)?")
+# One part of a route: a name or a [value], the last one with its state after @ and the shot of a step after a second @.
+PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]-]+(@[A-Za-z0-9_-]+){0,2}")
 NAME = re.compile(r"(?!\.)[A-Za-z0-9_.-]+")
 ISSUE = re.compile(r"(?!\.)[A-Za-z0-9_.#-]{1,64}")
 TRIES = 3
