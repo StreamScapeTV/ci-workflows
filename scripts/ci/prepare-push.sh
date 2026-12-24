@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# The publish step of prepare-release.yml, run in the stamped checkout once the write token exists: commit the version, tag it,
+# push branch and tag together. It runs git only, never a file of the project. When the branch moved meanwhile, the finished
+# commit is moved onto the new head (cherry-pick, nothing is stamped again), tagged again and pushed again, at most
+# PUSH_ATTEMPTS times. Every other refusal fails at once. Never forced; the two refs go together or not at all.
+# Needs TOKEN, BRANCH, TAG, RUNNER_TEMP (with ci-work/); writes tag and commit to GITHUB_OUTPUT.
+set -Eeuo pipefail
+work="${RUNNER_TEMP}/ci-work"
+log="${work}/prepare.log"
+attempts="${PUSH_ATTEMPTS:-5}"
+say() { echo "$1" | tee -a "${log}"; }
+fail() { say "prepare failed: $1" >&2; exit 1; }
+
+header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
+echo "::add-mask::${header#AUTHORIZATION: basic }"
+repo() { git -c core.hooksPath=/dev/null "$@"; }
+remote() {
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="${header}" \
+    git -c core.hooksPath=/dev/null "$@"
+}
+
+git config user.name "github-actions[bot]"
+git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+base="$(git rev-parse HEAD)"
+version_commit=""
+git add --all
+if git diff --cached --quiet; then
+  say "nothing to stamp: tagging the branch head as it is"
+else
+  repo commit --quiet --no-verify -m "Prepare release ${TAG}"
+  version_commit="$(git rev-parse HEAD)"
+fi
+message="${work}/tag-message.txt"
+printf 'Release %s\n' "${TAG}" > "${message}"
+if [[ -s "${work}/release-notes.md" ]]; then
+  { echo; cat "${work}/release-notes.md"; } >> "${message}"
+fi
+
+attempt=1
+while :; do
+  git tag -f -a --cleanup=verbatim "${TAG}" -F "${message}" > /dev/null
+  status="${work}/push-status.txt"
+  code=0
+  remote push --porcelain --atomic --no-verify origin "HEAD:refs/heads/${BRANCH}" "refs/tags/${TAG}:refs/tags/${TAG}" \
+    > "${status}" 2>> "${log}" || code=$?
+  cat "${status}" >> "${log}"
+  test "${code}" != 0 || break
+  branch_line="$(grep -F "HEAD:refs/heads/${BRANCH}"$'\t' "${status}" || true)"
+  tag_line="$(grep -F "refs/tags/${TAG}:refs/tags/${TAG}"$'\t' "${status}" || true)"
+  refused="the push was refused: ${branch_line##*$'\t'}; tag: ${tag_line##*$'\t'} (see the prepare log in Grafana)"
+  [[ "${tag_line}" != *"already exists"* ]] || fail "tag ${TAG} already exists"
+  case "${branch_line}" in
+    *"(fetch first)"*|*"(non-fast-forward)"*|*"cannot lock ref"*) ;;
+    *) fail "${refused}" ;;
+  esac
+  remote fetch --quiet --no-tags --depth=1 origin "refs/heads/${BRANCH}" >> "${log}" 2>&1 || fail "cannot fetch ${BRANCH}"
+  head="$(git rev-parse FETCH_HEAD)"
+  test "${head}" != "${base}" || fail "${refused}"
+  test "${attempt}" -lt "${attempts}" || fail "${BRANCH} kept moving: ${attempts} attempts to push were refused"
+  attempt=$((attempt + 1))
+  say "${BRANCH} moved to ${head}: attempt ${attempt} of ${attempts}"
+  sleep "${PUSH_WAIT:-5}"
+  repo checkout --quiet --detach "${head}"
+  if [[ -n "${version_commit}" ]]; then
+    if ! repo cherry-pick --allow-empty --keep-redundant-commits "${version_commit}" >> "${log}" 2>&1; then
+      conflicts="$(git diff --name-only --diff-filter=U | tr '\n' ' ')"
+      repo cherry-pick --abort >> "${log}" 2>&1 || true
+      fail "the version commit does not apply to the new head of ${BRANCH}; conflict in: ${conflicts:-see the prepare log}"
+    fi
+  fi
+  base="${head}"
+done
+
+commit="$(git rev-parse HEAD)"
+[[ "${commit}" =~ ^[0-9a-f]{40}$ ]]
+say "pushed ${BRANCH} and ${TAG} at ${commit}"
+echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+echo "commit=${commit}" >> "${GITHUB_OUTPUT}"

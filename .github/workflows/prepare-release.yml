@@ -5,7 +5,8 @@
 # before any write token exists. The same release commit also carries the changelog: scripts/ci/changelog.py promotes
 # "## [Unreleased]" of the project's CHANGELOG.md to "## [X.Y.Z] - date" and the section body becomes the body of the
 # annotated tag message (the release notes); a missing or not understood CHANGELOG.md is a notice, never a failure
-# (docs/ci-conventions/changelog.md). ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
+# (docs/ci-conventions/changelog.md). A branch that moved meanwhile gets the finished commit and the tag again on its new
+# head, at most five times (scripts/ci/prepare-push.sh). ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
 # State records the tag (the release version it asked for) and the release job checks it out. The job name is never an operation name.
 name: Central CI release preparation
 
@@ -199,34 +200,8 @@ jobs:
           TOKEN: ${{ steps.write_token.outputs.token }}
           BRANCH: ${{ inputs.ref }}
           TAG: ${{ fromJSON(inputs.options).tag }}
-        run: |
-          set -Eeuo pipefail
-          log="${RUNNER_TEMP}/ci-work/prepare.log"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add --all
-          if git diff --cached --quiet; then
-            echo "nothing to stamp: tagging the branch head as it is" | tee -a "${log}"
-          else
-            git -c core.hooksPath=/dev/null commit --quiet --no-verify -m "Prepare release ${TAG}"
-          fi
-          message="${RUNNER_TEMP}/ci-work/tag-message.txt"
-          printf 'Release %s\n' "${TAG}" > "${message}"
-          if [[ -s "${RUNNER_TEMP}/ci-work/release-notes.md" ]]; then
-            { echo; cat "${RUNNER_TEMP}/ci-work/release-notes.md"; } >> "${message}"
-          fi
-          git tag -a --cleanup=verbatim "${TAG}" -F "${message}"
-          commit="$(git rev-parse HEAD)"
-          [[ "${commit}" =~ ^[0-9a-f]{40}$ ]]
-          header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
-          echo "::add-mask::${header#AUTHORIZATION: basic }"
-          # Not forced: a branch that moved or a tag that appeared meanwhile rejects both refs.
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="${header}" \
-            git -c core.hooksPath=/dev/null push --atomic --no-verify origin \
-            "HEAD:refs/heads/${BRANCH}" "refs/tags/${TAG}:refs/tags/${TAG}" >> "${log}" 2>&1
-          echo "pushed ${BRANCH} and ${TAG} at ${commit}" | tee -a "${log}"
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
+        # git only, never a file of the project: a moved branch gets the finished commit cherry-picked, not stamped again
+        run: bash "${GITHUB_WORKSPACE}/central-ci/scripts/ci/prepare-push.sh"
 
       - name: Stop live log stream and flush the rest
         if: ${{ always() }}
