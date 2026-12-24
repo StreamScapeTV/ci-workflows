@@ -31,7 +31,8 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 - **Test selectors:** `options.test_selectors` reaches `test.sh` as `CI_TEST_SELECTORS`, split at spaces; empty runs the
   whole suite. A selector is a test file or folder (flutter), a file or node id (pytest), an argument of the project's
   `npm test` script (node; its runner must accept it and fail on no match), part of a fully qualified test name (dotnet,
-  VSTest), a `--tests` pattern (gradle), a `--filter` pattern (swiftpm) or an `-only-testing` id (xcode). On a
+  VSTest), a `--tests` pattern (gradle), a `--filter` pattern (swiftpm) or an `-only-testing` id (xcode). Flutter's
+  `ui-test.sh` reads them too (test files or folders under `integration_test/`; not the web target). On a
   GitHub-hosted runner the Flutter stage runs as many test files at once as there are cores, unless `dart_test.yaml`
   sets `concurrency`.
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
@@ -212,6 +213,15 @@ A Flutter project with the Agent State setting `ci_targets` gets one job per tar
 `CI_PRODUCT_TARGET`) and `options.runner_label`, on a machine of the target's OS or on that runner. lint, test and quality
 stay one job. Every step of `ci-pipeline.yml` and `ci-kind-stage.yml` is `shell: bash`, so GitHub's Windows runner runs
 them in Git Bash (a `python3` shim is added there for the shared steps).
+
+**Android emulator (ui-test on GitHub).** For the android target (also when a request names none) `ci-kind-stage.yml`
+starts an emulator on a GitHub-hosted Linux runner before the script and ends it after it, also after a failure
+(`scripts/ci/android-emulator.sh`): `/dev/kvm` made usable, the system image
+`system-images;android-34;google_apis;x86_64`, a headless emulator with animations off, its serial passed as `CI_DEVICE`
+(it wins over `options.device`). Its output is part of the stage log. It takes 3 GB of memory and 2 processors, so a test
+may start Docker containers (Compose) on the same machine; the app in the emulator reaches their published ports at
+`10.0.2.2`. A self-hosted runner and a machine run the script on their own devices. An `options.ci_scripts_ref` older
+than this script fails the android ui-test on GitHub.
 
 | target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
 | --- | --- | --- | --- | --- | --- |

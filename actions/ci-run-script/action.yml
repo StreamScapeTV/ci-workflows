@@ -18,6 +18,10 @@ inputs:
   git_config:
     required: false
     default: ""
+  device:
+    description: The device this job started for the stage (CI_DEVICE), else options.device
+    required: false
+    default: ""
 
 outputs:
   result:
@@ -42,7 +46,7 @@ runs:
         CI_DESTINATION: ${{ fromJSON(inputs.options).destination || (fromJSON(inputs.options).product_target == 'macos' && 'platform=macOS') || (fromJSON(inputs.options).product_target == 'tvos' && 'platform=tvOS Simulator,name=Apple TV') || 'platform=iOS Simulator,name=iPhone 16' }}
         CI_TEST_PLAN: ${{ fromJSON(inputs.options).ui_test_plan || '' }}
         CI_TEST_SELECTORS: ${{ join(fromJSON(inputs.options).test_selectors || fromJSON('[]'), ' ') }}
-        CI_DEVICE: ${{ fromJSON(inputs.options).device || '' }}
+        CI_DEVICE: ${{ inputs.device || fromJSON(inputs.options).device || '' }}
       run: |
         set -uo pipefail
         mkdir -p "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out"
