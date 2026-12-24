@@ -548,7 +548,18 @@ class EveryScriptRunsWithoutTheStepsBeforeIt(FakeTools):
     """A step left out (NS-51.9): each stage script of each kind runs on a fresh checkout, with no earlier stage."""
 
     def test_each_stage_of_each_kind_alone(self):
-        for tool in ("flutter", "dart", "swift", "swiftlint", "xcodebuild", "dotnet", "npx"):
+        # SwiftLint is never taken from PATH (scripts/ci/swift-lint.sh): the installed pinned one and its toolchain are stubbed.
+        installed = self.tmp / "tools/swiftlint-0.65.1"
+        (installed / "bin").mkdir(parents=True)
+        (installed / ".ok").touch()
+        stub = installed / "bin/swiftlint"
+        stub.write_text('#!/usr/bin/env bash\necho "swiftlint $*" >> "${CALLS}"\n')
+        stub.chmod(0o755)
+        self.env["CI_QUALITY_TOOLS_DIR"] = str(self.tmp / "tools")
+        (self.tmp / "usr/lib/swift").mkdir(parents=True)
+        (self.tmp / "usr/lib/libsourcekitdInProc.so").touch()
+        self.tool("swiftc", f'''echo '{{"paths": {{"runtimeResourcePath": "{self.tmp}/usr/lib/swift"}}}}'\n''')
+        for tool in ("flutter", "dart", "swift", "xcodebuild", "dotnet", "npx"):
             self.tool(tool, f'echo "{tool} $*" >> "${{CALLS}}"\n')
         self.tool("npm", 'echo "npm $*" >> "${CALLS}"; test "$1" != ci || mkdir -p node_modules\n')
         self.tool("node", 'echo v22.1.0\n')

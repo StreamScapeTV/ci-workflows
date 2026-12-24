@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-# Swift lint.
+# Swift lint (scripts/ci/swift-lint.sh).
 set -euo pipefail
-swiftlint lint --strict
+exec bash "$(dirname "${BASH_SOURCE[0]}")/../swift-lint.sh"
