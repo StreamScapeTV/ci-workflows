@@ -215,7 +215,9 @@ class NodeScripts(unittest.TestCase):
 STUB = f"""#!{sys.executable}
 import os, shutil, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
-if args[:1] in (["pub"], ["ci"]) or name == "nproc":
+if args[:1] == ["ci"]:
+    os.makedirs("node_modules", exist_ok=True)
+if args[:1] in (["pub"], ["ci"]) or name in ("nproc", "pip"):
     print(4)
     sys.exit()
 with open(os.environ["SEEN"], "a") as seen:

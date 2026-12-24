@@ -3,10 +3,7 @@
 set -euo pipefail
 if test -d app; then task="testDebugUnitTest"; else task="test"; fi
 . "$(dirname "$0")/../report-common.sh"
-results() { find . -path "*/build/test-results/${task}/*.xml" "$@"; }  # every module
-results -delete  # of an earlier run
+find . -path "*/build/test-results/${task}/*.xml" -delete  # of an earlier run
 run_tool ./gradlew "${task}" ${CI_TEST_SELECTORS:+$(printf -- " --tests %s" ${CI_TEST_SELECTORS})}
-files=()
-while IFS= read -r file; do files+=("${file}"); done < <(results)
-report junit ${files[@]+"${files[@]}"} --tool gradle
+report_found junit gradle . -path "*/build/test-results/${task}/*.xml"  # every module
 exit "${tool_code}"

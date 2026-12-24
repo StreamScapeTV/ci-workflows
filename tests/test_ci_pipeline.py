@@ -618,7 +618,8 @@ for tool in pip python ruff; do printf '#!/usr/bin/env bash\\necho "%s $*" >> "$
     def test_the_test_reuses_the_venv_of_the_build(self):
         self.assertEqual(self.run_script("python", "build").returncode, 0)
         self.assertEqual(self.run_script("python", "test").returncode, 0)
-        self.assertEqual(self.recorded(), ["python3 -m venv .venv", "pip install --quiet build", "python -m build", "pip install --quiet pytest",
+        recorded = [re.sub(r" -o junit_family=xunit1 --junitxml=\S+", "", line) for line in self.recorded()]  # the report
+        self.assertEqual(recorded, ["python3 -m venv .venv", "pip install --quiet build", "python -m build", "pip install --quiet pytest",
                                            "pip install --quiet -r requirements-test.txt", "python -m pytest -q"])
 
     def test_the_test_creates_the_venv_when_it_runs_alone(self):

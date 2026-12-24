@@ -8,6 +8,4 @@ read -r -a selectors <<< "${CI_TEST_SELECTORS:-}"
 # all of them there, unless the project sets its own concurrency (the flag would override it).
 jobs=""
 if test "${RUNNER_ENVIRONMENT:-}" = github-hosted && ! grep -qs '^concurrency:' dart_test.yaml; then jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"; fi
-run_tool flutter test ${jobs:+"--concurrency=${jobs}"} --file-reporter "json:${report_dir}/test.jsonl" ${selectors[0]+--} "${selectors[@]+"${selectors[@]}"}"
-report flutter-test "${report_dir}/test.jsonl" --tool flutter-test
-exit "${tool_code}"
+flutter_reported flutter test ${jobs:+"--concurrency=${jobs}"} ${selectors[0]+--} "${selectors[@]+"${selectors[@]}"}"
