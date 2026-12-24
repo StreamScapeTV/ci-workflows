@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="TestResults" errors="0" tests="2" failures="1" skipped="0" time="0.001407411">
+    <testcase classname="CartTests" name="passesSwiftTesting()" time="0.000456208" />
+    <testcase classname="CartTests" name="addsTaxSwiftTesting()" time="0.001032604" >
+      <failure message="Expectation failed: total(10) == 13 (error): swift testing tax" />
+    </testcase>
+  </testsuite>
+</testsuites>
+

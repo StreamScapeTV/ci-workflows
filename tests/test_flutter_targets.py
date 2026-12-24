@@ -84,7 +84,9 @@ class Sandbox:
         self.scripts = self.root / "scripts/ci"
         shutil.copytree(ROOT / "scripts/ci/flutter", self.scripts / "flutter")
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
-        shutil.copy(ROOT / "scripts/ci/apple_signing_keychain.py", self.scripts)
+        for name in ("apple_signing_keychain.py", "report-common.sh", "report_lines.py", "report_readers.py", "quality_runs.py",
+                     "quality_sarif.py"):
+            shutil.copy(ROOT / "scripts/ci" / name, self.scripts)
         (self.scripts / "apple_manual_signing.py").write_text(SIGNING_STUB)
         if stub_publish:
             for name in ("play.sh", "testflight.sh", "registry.sh", "cloudflare.sh"):
@@ -105,7 +107,8 @@ class Sandbox:
         environment.update({"GITHUB_ACTIONS": "true", "APPLE_TEAM_ID": "", **env})  # a GitHub runner unless a test says otherwise
         result = subprocess.run(["bash", str(self.scripts / "flutter" / f"{stage}.sh")], cwd=self.project,
                                 env=environment, capture_output=True, text=True, timeout=60)
-        return result, self.log.read_text().splitlines()
+        # without the file the test reporter writes (test_report_lines.py)
+        return result, [re.sub(r" --file-reporter json:\S+", "", line) for line in self.log.read_text().splitlines()]
 
 
 class FlutterTargetScriptTests(unittest.TestCase):

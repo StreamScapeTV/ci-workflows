@@ -244,6 +244,7 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: ${{ inputs.stage }}
           log_path: ${{ runner.temp }}/ci-work/stage.log
+          report_path: ${{ inputs.stage == 'ui-test' && format('{0}/ci-work/report.log', runner.temp) || '' }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 

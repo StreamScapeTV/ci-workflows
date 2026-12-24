@@ -381,6 +381,8 @@ class StageRunner(unittest.TestCase):
         self.output.touch()
         self.script_dir = self.tmp / "central-ci/scripts/ci/node"
         self.script_dir.mkdir(parents=True)
+        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py"):
+            shutil.copy(ROOT / "scripts/ci" / name, self.script_dir.parent / name)
 
     def stage_script(self, stage: str, body: str, directory: Path | None = None) -> None:
         path = (directory or self.script_dir) / f"{stage}.sh"
@@ -394,6 +396,18 @@ class StageRunner(unittest.TestCase):
 
     def result(self) -> str:
         return [line for line in self.output.read_text().splitlines() if line.startswith("result=")][-1]
+
+    def test_lint_build_and_test_get_a_report_file_of_their_own_and_a_release_none(self):
+        for stage in OPS:
+            with self.subTest(stage=stage):
+                self.stage_script(stage, 'echo "${CI_REPORT_FILE:-none} ${CI_REPORT_TOOL}" >> "${EVENTS}"\n'
+                                         'test -z "${CI_REPORT_FILE:-}" || "${CI_REPORT_TOOL}" line error "own finding"\n')
+                self.events.write_text("")
+                self.runner("run", stage, CI_REPORT_FILE="/from/outside")
+                got, program = self.events.read_text().split()
+                self.assertTrue(program.endswith("central-ci/scripts/ci/report_lines.py"), program)
+                work = self.tmp / "tmp/ci-work"
+                self.assertEqual(got, "none" if stage == "release" else str(work / f"report-{stage}.log"))
 
     def test_exit_codes_are_passed_skipped_failed_and_the_runner_always_exits_zero(self):
         for code, expected in ((0, "passed"), (78, "skipped"), (1, "failed"), (2, "failed")):
@@ -604,7 +618,8 @@ for tool in pip python ruff; do printf '#!/usr/bin/env bash\\necho "%s $*" >> "$
     def test_the_test_reuses_the_venv_of_the_build(self):
         self.assertEqual(self.run_script("python", "build").returncode, 0)
         self.assertEqual(self.run_script("python", "test").returncode, 0)
-        self.assertEqual(self.recorded(), ["python3 -m venv .venv", "pip install --quiet build", "python -m build", "pip install --quiet pytest",
+        recorded = [re.sub(r" -o junit_family=xunit1 --junitxml=\S+", "", line) for line in self.recorded()]  # the report
+        self.assertEqual(recorded, ["python3 -m venv .venv", "pip install --quiet build", "python -m build", "pip install --quiet pytest",
                                            "pip install --quiet -r requirements-test.txt", "python -m pytest -q"])
 
     def test_the_test_creates_the_venv_when_it_runs_alone(self):

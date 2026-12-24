@@ -31,6 +31,10 @@ inputs:
     description: TS_OAUTH_SECRET, used only when Loki is not reachable and this runner has not joined the private network yet (never a second connection)
     required: false
     default: ""
+  report_path:
+    description: Optional file of the step's report lines (start only), sent by the same shipper as a stream of its own with step="report"
+    required: false
+    default: ""
   interval_seconds:
     description: Seconds between pushes
     required: false
@@ -94,6 +98,7 @@ runs:
         STREAM_REQUEST_ID: ${{ inputs.request_id }}
         STREAM_STAGE: ${{ inputs.stage }}
         STREAM_LOG_PATH: ${{ inputs.log_path }}
+        STREAM_REPORT_PATH: ${{ inputs.report_path }}
         STREAM_INTERVAL: ${{ inputs.interval_seconds }}
       run: |
         set -Eeuo pipefail
@@ -108,7 +113,7 @@ runs:
             ( python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" stream \
                 --loki-url "${STREAM_LOKI_URL}" \
                 --repository "${STREAM_REPOSITORY}" --request-id "${STREAM_REQUEST_ID}" --stage "${STREAM_STAGE}" \
-                --log-path "${STREAM_LOG_PATH}" --stop-file "${state}.stop" --interval "${STREAM_INTERVAL}"; echo "$?" > "${state}.exit" ) \
+                --log-path "${STREAM_LOG_PATH}" --report-path "${STREAM_REPORT_PATH}" --stop-file "${state}.stop" --interval "${STREAM_INTERVAL}"; echo "$?" > "${state}.exit" ) \
               >"${state}.out" 2>&1 &
             printf '%s\n' "$!" > "${state}.pid"
             ;;

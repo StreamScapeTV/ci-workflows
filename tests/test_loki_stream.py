@@ -16,6 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import loki_stream  # noqa: E402
+import report_lines  # noqa: E402
 
 URL = "https://loki.example.test"
 SECRET = "s3cr3t-Value/with+chars=1234"
@@ -103,6 +104,25 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(loki_stream.DEFAULT_URL, "https://loki.faruqi.dev")
         self.assertIn('default: "https://loki.faruqi.dev"',
                       (Path(__file__).resolve().parents[1] / "actions" / "loki-log-stream" / "action.yml").read_text())
+
+
+class ReportStreamTests(unittest.TestCase):
+    def test_the_report_file_is_a_second_target_and_only_it_has_step(self):
+        config = loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", expression=None, report_path="/tmp/report.log",
+                                          labels={"request_id": "r"})
+        targets = config.split("path_targets = [", 1)[1].split("]\n", 1)[0].split("}, {")
+        self.assertEqual(len(targets), 2)
+        self.assertNotIn("step", targets[0])
+        self.assertIn('"__path__" = "/tmp/report.log"', targets[1])
+        self.assertIn('"step" = "report"', targets[1])
+        alone = loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", expression=None, labels={})
+        self.assertNotIn("step", alone)
+
+    def test_a_secret_is_found_as_a_report_line_writes_it(self):
+        for secret in ('pa"ss\\word-é', 'line "one"\nsecond\ttab'):
+            expression = loki_stream.scrub_expression(loki_stream.scrub_values({"CI_SECRET_A": secret}))
+            line = report_lines.line_of(report_lines.finding("error", f"it is {secret} here"))
+            self.assertEqual(re.sub(expression, "[REDACTED]", line), 'level=error msg="it is [REDACTED] here"')
 
 
 class BinaryTests(unittest.TestCase):

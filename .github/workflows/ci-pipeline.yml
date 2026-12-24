@@ -10,7 +10,8 @@
 # release: they all run, and the job is failed at its end with a summary naming lint. Exit 78 of a stage script is a skipped stage and counts as passed for the later ones.
 #
 # Stages are static steps ci-broker reads (stages_from_steps): "stage <op> requested" first, then exactly one of
-# "stage <op> passed|failed|skipped" once the stage is decided. Each stage has its own Loki log stream (stage label); the Actions log
+# "stage <op> passed|failed|skipped" once the stage is decided. Each stage has its own Loki log stream (stage label), and a second
+# one with step="report" for the report lines of lint, build and test (NS-37.6); the Actions log
 # shows only status lines. A stage is the project's own tracked executable .ci/<stage>.sh, else scripts/ci/<kind>/<stage>.sh,
 # run by scripts/ci/ci_pipeline_stage.sh. Options reach the scripts as environment variables (docs/convention-ci.md).
 #
@@ -427,7 +428,8 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/ci-work"
           for stage in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["STAGES"])))'); do
             : > "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
-            chmod 600 "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
+            : > "${RUNNER_TEMP}/ci-work/report-${stage}.log"
+            chmod 600 "${RUNNER_TEMP}/ci-work/stage-${stage}.log" "${RUNNER_TEMP}/ci-work/report-${stage}.log"
           done
 
       - name: Start live log stream to Loki (lint)
@@ -439,6 +441,7 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: lint
           log_path: ${{ runner.temp }}/ci-work/stage-lint.log
+          report_path: ${{ runner.temp }}/ci-work/report-lint.log
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
@@ -451,6 +454,7 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: build
           log_path: ${{ runner.temp }}/ci-work/stage-build.log
+          report_path: ${{ runner.temp }}/ci-work/report-build.log
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
@@ -463,6 +467,7 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: test
           log_path: ${{ runner.temp }}/ci-work/stage-test.log
+          report_path: ${{ runner.temp }}/ci-work/report-test.log
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
