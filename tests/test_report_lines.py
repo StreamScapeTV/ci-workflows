@@ -2,7 +2,8 @@
 
 tests/fixtures/reports/ holds what ruff, pytest, ESLint, Node, Jest, Vitest, Flutter, Dart, SwiftLint, swift test,
 xcresulttool, Gradle, Android lint, the C# compiler, dotnet format and dotnet test wrote on GitHub's runners (ASS#865);
-``@ROOT@`` stands for the checkout they ran in.
+``@ROOT@`` stands for the checkout they ran in. xcresult-location.json is of Xcode 27.3 on a Mac, which states the
+place of a failed test.
 """
 from __future__ import annotations
 
@@ -122,6 +123,12 @@ class EveryFormat(Checkout):
                    'level=warn rule="No-usage" file="Sources/Cart/Cart.swift" line=2',
                    'level=error test="CartTests.testAddsTax()" msg="CartTests.swift:5: XCTAssertEqual failed',
                    'level=error test="addsTaxSwiftTesting()" msg="')
+
+    def test_xcresult_failed_test_names_its_file_and_line(self):
+        lines = self.lines("xcresult", "xcresult-location.json")
+        self.check(lines, 'level=info report="xcresult" errors=1 warnings=0 tests=1 passed=0 failed=1 skipped=0',
+                   'level=error test="oneBrokenExpectation()" '
+                   'file="Packages/KubeCore/Tests/KubeModelTests/ReportLiveCheckTests.swift" line=6 msg="Expectation failed')
 
     def test_gradle_and_android_lint(self):
         lines = self.lines("junit", "gradle-junit.xml", extra=("--tool", "gradle"))
