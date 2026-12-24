@@ -28,6 +28,12 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node), the Loki log
   stream, and running the script with its log (`ci-run-script`). The two reusable workflows are `ci-kind-stage.yml`
   (lint/build/test/ui-test/quality) and `ci-kind-release.yml`.
+- **Test selectors:** `options.test_selectors` reaches `test.sh` as `CI_TEST_SELECTORS`, split at spaces; empty runs the
+  whole suite. A selector is a test file or folder (flutter), a file or node id (pytest), an argument of the project's
+  `npm test` script (node; its runner must accept it and fail on no match), part of a fully qualified test name (dotnet,
+  VSTest), a `--tests` pattern (gradle), a `--filter` pattern (swiftpm) or an `-only-testing` id (xcode). On a
+  GitHub-hosted runner the Flutter stage runs as many test files at once as there are cores, unless `dart_test.yaml`
+  sets `concurrency`.
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
 - **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
 
