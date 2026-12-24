@@ -8,8 +8,11 @@ workflows:
   ci_kind_stage: .github/workflows/ci-kind-stage.yml
   ci_pipeline: .github/workflows/ci-pipeline.yml
   flutter_ui_test: .github/workflows/flutter-ui-test.yml
+  flutter_screenshots: .github/workflows/flutter-screenshots.yml
   gradle_ui_test: .github/workflows/gradle-ui-test.yml
+  gradle_screenshots: .github/workflows/gradle-screenshots.yml
   xcode_ui_test: .github/workflows/xcode-ui-test.yml
+  xcode_screenshots: .github/workflows/xcode-screenshots.yml
   dotnet_quality: .github/workflows/dotnet-quality.yml
   flutter_quality: .github/workflows/flutter-quality.yml
   gradle_quality: .github/workflows/gradle-quality.yml
@@ -55,12 +58,14 @@ scripts:
   android_upload_key_sh: scripts/ci/publish/android-upload-key.sh
   flutter_test_sh: scripts/ci/flutter/test.sh
   flutter_ui_test_sh: scripts/ci/flutter/ui-test.sh
+  flutter_screenshots_sh: scripts/ci/flutter/screenshots.sh
   android_emulator_sh: scripts/ci/android-emulator.sh
   gradle_build_sh: scripts/ci/gradle/build.sh
   gradle_lint_sh: scripts/ci/gradle/lint.sh
   gradle_release_sh: scripts/ci/gradle/release.sh
   gradle_test_sh: scripts/ci/gradle/test.sh
   gradle_ui_test_sh: scripts/ci/gradle/ui-test.sh
+  gradle_screenshots_sh: scripts/ci/gradle/screenshots.sh
   node_build_sh: scripts/ci/node/build.sh
   node_lint_sh: scripts/ci/node/lint.sh
   node_test_sh: scripts/ci/node/test.sh
@@ -80,6 +85,7 @@ scripts:
   xcode_release_sh: scripts/ci/xcode/release.sh
   xcode_test_sh: scripts/ci/xcode/test.sh
   xcode_ui_test_sh: scripts/ci/xcode/ui-test.sh
+  xcode_screenshots_sh: scripts/ci/xcode/screenshots.sh
   dotnet_quality_sh: scripts/ci/dotnet/quality.sh
   flutter_quality_sh: scripts/ci/flutter/quality.sh
   gradle_quality_sh: scripts/ci/gradle/quality.sh
@@ -99,3 +105,5 @@ scripts:
   quality_sarif: scripts/ci/quality_sarif.py
   quality_runs: scripts/ci/quality_runs.py
   vault_sync: scripts/ci/vault_sync.py
+  screenshots_sh: scripts/ci/screenshots.sh
+  screenshots_upload: scripts/ci/screenshots_upload.py

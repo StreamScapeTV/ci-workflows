@@ -1,4 +1,4 @@
-"""The single-operation workflows (<kind>-quality, <kind>-ui-test) and the stage scripts of every kind (docs/convention-ci.md)."""
+"""The single-operation workflows (<kind>-quality, <kind>-ui-test, <kind>-screenshots) and the stage scripts of every kind (docs/convention-ci.md)."""
 from __future__ import annotations
 
 import os
@@ -13,7 +13,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 KINDS = ("flutter", "xcode", "swiftpm", "gradle", "node", "python", "dotnet")
-SINGLE = [(kind, "quality") for kind in KINDS] + [(kind, "ui-test") for kind in ("flutter", "xcode", "gradle")]
+SINGLE = [(kind, "quality") for kind in KINDS] + [(kind, stage) for kind in ("flutter", "xcode", "gradle") for stage in ("ui-test", "screenshots")]
 
 
 def load(path: Path) -> dict:
@@ -41,7 +41,7 @@ class KindStageWorkflowTests(unittest.TestCase):
 
     def test_the_stage_job_carries_every_marker_the_broker_reads(self):
         names = [s.get("name", "") for s in load(WORKFLOWS / "ci-kind-stage.yml")["jobs"]["stage"]["steps"]]
-        for stage in ("ui-test", "quality"):
+        for stage in ("ui-test", "quality", "screenshots"):
             for state in ("requested", "passed", "failed", "skipped"):
                 self.assertIn(f"stage {stage} {state}", names)
 
@@ -54,7 +54,7 @@ class KindStageWorkflowTests(unittest.TestCase):
         self.assertIn("always()", upload["if"])
         self.assertLess(names.index("Upload the quality results"), names.index("Remove credentials, source and the stage log"))
         action = (ROOT / "actions/ci-run-script/action.yml").read_text()
-        self.assertIn("^(ui-test|quality)$", action)
+        self.assertIn("^(ui-test|quality|screenshots)$", action)
 
     def test_scripts_are_valid_bash_and_short(self):
         scripts = sorted((ROOT / "scripts/ci").glob("*/*.sh"))
