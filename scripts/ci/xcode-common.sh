@@ -20,7 +20,7 @@ xcode_setup() {
 xcode_enter() {
   local folder
   folder="$(xcode_yaml folder)" || return
-  cd "${folder}" || return
+  cd "${folder:-.}" || return
 }
 
 # The tracked script a key of ci.yaml names, run in the project's root; nothing without the key. It may write report

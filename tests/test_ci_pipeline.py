@@ -396,7 +396,7 @@ class StageRunner(unittest.TestCase):
         self.output.touch()
         self.script_dir = self.tmp / "central-ci/scripts/ci/node"
         self.script_dir.mkdir(parents=True)
-        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py", "ci_yaml.py"):
+        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py"):
             shutil.copy(ROOT / "scripts/ci" / name, self.script_dir.parent / name)
 
     def stage_script(self, stage: str, body: str, directory: Path | None = None) -> None:
