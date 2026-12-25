@@ -244,9 +244,9 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   `build.sh`, `test.sh`, `ui-test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
   `*.xcodeproj` (several: the step fails and names them). Tests run on `options.destination`, else macOS for the macOS
   target, else the first iPhone (Apple TV for tvos) of the newest installed simulator runtime.
-- **An xcode project needs no `.ci/release.sh`:** `ExportOptions.plist` may be in a subfolder (`App/`), found when it is
-  the only one; the scheme is `options.scheme`, else the only shared scheme there; `APPLE_TEAM_ID`, when given, is the
-  `DEVELOPMENT_TEAM`.
+- **An xcode project needs no `.ci/release.sh`:** the release runs in `xcode.folder` of ci.yaml, else where
+  `ExportOptions.plist` is: the root, else the one folder that has it (`App/`); the scheme is `options.scheme`, else the
+  only shared scheme there; `APPLE_TEAM_ID`, when given, is the `DEVELOPMENT_TEAM`.
 - **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
   build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
   exists other than the tag the release is built from. For the stores see "A repeated release" below. For OCI releases, the registry refuses an existing image or chart version.
@@ -350,6 +350,57 @@ refused.
 - **A machine:** `bash scripts/ci/flutter/release-check.sh` with `CI_PRODUCT_TARGET` and `CI_OUT`; with a `ci.yaml`,
   through `ci_yaml.py exec --kind flutter --stage release-check --target T`. Xcode's account signs; the export only writes
   the file. `options.release_check: true` in `CI_OPTIONS_JSON` makes `release.sh` a check here as on GitHub.
+
+## Xcode projects in ci.yaml (Agent State NS-50.17, owner 25 Dec 2026, CW#1319)
+
+The kinds `xcode` and `swiftpm` add what they need to the shared steps in the same `ci.yaml`. Every section and key is
+optional; without one the step runs the same commands as before. `xcode:` is for the kind `xcode`; `build:` and `lint:`
+are for both. A section on a project of another kind, an unknown key, or a script, folder or package that is not there
+fails the step at its start with the name.
+
+```yaml
+xcode:
+  folder: App                     # where the project or workspace lies
+  build:                          # one build per line, in this order
+    - Debug, generic/platform=iOS Simulator
+    - Debug, generic/platform=macOS
+    - Release, generic/platform=iOS
+  packages:                       # local Swift packages whose tests are the test stage; a path, or a pattern with *
+    - Packages/KubeCore
+    - Packages/Modules/*
+  package_plugins: trusted        # pinned packages may run their build plugins (-skipPackagePluginValidation)
+  build_minutes: 60               # limit for one xcodebuild call
+  test_seconds: 300               # limit for one test, at most twice that
+build:
+  before: tools/check_app.sh      # tracked script, before the first build of the build stage
+lint:
+  swift_format: App Packages      # `swift format lint --strict --recursive` over these folders
+  also: tools/module_rules.sh     # tracked script, after the linter
+```
+
+- **Folder.** `xcode.folder`; else the root when it has a `*.xcodeproj`, `*.xcworkspace` or `Package.swift`; else the
+  only folder with a tracked `*.xcodeproj` (several: the step fails and names them), else the root. `build.sh`,
+  `test.sh` and `ui-test.sh` use this rule; `release.sh` uses `xcode.folder`, else the folder of `ExportOptions.plist`.
+- **Builds.** Without `build` the one build of the request's target. With it, a request with a `build_configuration` takes
+  the lines of that configuration and a request for `ios`, `macos` or `tvos` those whose destination is of that platform
+  (none left: the step fails). One derived data folder and compilation cache; each build has its own result bundle and
+  report; the first failed build ends the stage.
+- **Package tests.** With `packages` the test stage builds one generated workspace (under `CI_OUT`, not in the checkout)
+  once and runs all test targets on `platform=macOS`, one after another: no simulator is started. A `*` matches within one
+  path part. Targets and platforms are what `swift package dump-package` reads: each package declares macOS and a test
+  target, and one that cannot be read fails by name. The workspace pins the versions of the `Package.resolved` files
+  tracked below the packages; two that pin one dependency differently fail. Test selectors are package paths; the run
+  must execute a test, with selectors each named package. A Debug build of the build stage compiles these tests too.
+  `ui-test` is not changed by `packages`.
+- **Plugins.** `package_plugins: trusted` needs a tracked `Package.resolved`, and with `packages` every remote dependency
+  of a tested package pinned in one below the packages.
+- **Limits.** A call that reaches `build_minutes` is stopped with everything it started, exit 124; the log and the report
+  name the last test that started and the last output line. Without the keys there is no limit.
+- **Scripts.** `build.before` and `lint.also` run from the repository root (executable, else with `bash`) with
+  `CI_REPORT_TOOL` and `CI_REPORT_FILE`; a failure fails the stage. `build.before` runs in the build stage only, `lint.also`
+  runs also when the linter found something.
+- **Lint.** `swift_format` uses the `swift format` of the runner's Swift toolchain, in place of SwiftLint unless the
+  repository root has a `.swiftlint.yml` (then both run). Its findings are report lines of the tool `swift-format`.
 
 ## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
 

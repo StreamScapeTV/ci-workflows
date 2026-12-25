@@ -233,17 +233,53 @@ def read_android_lint(path: Path, args) -> tuple:
     return found, None
 
 
+SWIFT_FORMAT = re.compile(r"(?:(?P<file>.+?):(?P<line>\d+):\d+: )?(?P<level>error|warning): "
+                          r"(?:\[(?P<rule>[^\]]+)\] )?(?P<msg>.*)")
+
+
+def read_swift_format(path: Path, args) -> tuple:
+    """What `swift format lint` printed: FILE:LINE:COLUMN: error|warning: [Rule] message, or a line without a place."""
+    found = []
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = SWIFT_FORMAT.fullmatch(raw.strip())
+        if not match:
+            continue
+        item = finding("error" if match["level"] == "error" or args.strict else "warn", match["msg"],
+                       rule=match["rule"], path=inside(match["file"], args.root),
+                       line=int(match["line"]) if match["line"] else None)
+        if item not in found:  # it prints some findings twice
+            found.append(item)
+    return found, None
+
+
 def xcresult(*query: str) -> dict:
     out = subprocess.run(["xcrun", "xcresulttool", "get", *query], capture_output=True, text=True, check=True)
     return json.loads(out.stdout)
 
 
-def read_xcresult(path: Path, args) -> tuple:
+def xcresult_parts(path: Path) -> list:
     if path.is_dir():
-        parts = [xcresult("build-results", "--path", str(path)),
-                 xcresult("test-results", "tests", "--path", str(path))]
-    else:  # the JSON xcresulttool printed
-        parts = [json.loads(path.read_text(encoding="utf-8"))]
+        return [xcresult("build-results", "--path", str(path)), xcresult("test-results", "tests", "--path", str(path))]
+    return [json.loads(path.read_text(encoding="utf-8"))]  # the JSON xcresulttool printed
+
+
+def executed(path: Path) -> dict:
+    """{test bundle: the tests it executed, skipped ones not counted} of a result."""
+    ran: dict = {}
+    pending = [(node, "") for part in xcresult_parts(path) for node in part.get("testNodes") or []]
+    while pending:
+        node, bundle = pending.pop()
+        kind = node.get("nodeType", "")
+        if kind.endswith("test bundle"):
+            bundle = node.get("name", "")
+        if kind == "Test Case" and node.get("result") != "Skipped":
+            ran[bundle] = ran.get(bundle, 0) + 1
+        pending += [(child, bundle) for child in node.get("children") or []]
+    return ran
+
+
+def read_xcresult(path: Path, args) -> tuple:
+    parts = xcresult_parts(path)
     found, tests = [], None
     for part in parts:
         for key, level in (("errors", "error"), ("warnings", "warn"), ("analyzerWarnings", "warn")):
@@ -287,4 +323,4 @@ def walk_xcresult(node: dict, suites: list, found: list, tests: dict, root: Path
 READERS = {"junit": read_junit, "trx": read_trx, "xcresult": read_xcresult, "sarif": read_sarif,
            "eslint": read_eslint, "jest": read_jest, "flutter-test": read_flutter_test,
            "dart-analyze": read_dart_analyze, "dart-format": read_dart_format,
-           "dotnet-format": read_dotnet_format, "android-lint": read_android_lint}
+           "dotnet-format": read_dotnet_format, "android-lint": read_android_lint, "swift-format": read_swift_format}
