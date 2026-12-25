@@ -21,6 +21,8 @@ STATE_KEY = "stand-in-agent-state-key"
 # The project's script: notes each call, then draws what it is asked for.
 PROJECT = """#!/usr/bin/env python3
 import json, os, sys
+with open(os.path.join(os.environ["CI_OUT"], "environ"), "a") as log:
+    log.write(json.dumps(dict(os.environ)))
 if sys.argv[1] == "--supports":
     print(open("supports").read())
     sys.exit(0)
@@ -32,8 +34,6 @@ appearances = os.environ.get("SCREENSHOT_APPEARANCES", "light").split()
 with open(os.path.join(os.environ["CI_OUT"], "calls"), "a") as log:
     log.write(json.dumps({"routes": routes, "steps": None if steps is None else [s["step"] for s in steps],
                           "devices": devices, "appearances": appearances}) + "\\n")
-with open(os.path.join(os.environ["CI_OUT"], "environ"), "a") as log:
-    log.write(json.dumps(dict(os.environ)))
 names = []
 if steps is None:
     names = [r.strip("/") or "index" for r in routes or ["/", "/settings"]]
@@ -136,7 +136,6 @@ class ReadAndReportTests(JobTest):
             self.assertIn(fact, entry)
 
     def test_the_project_gets_no_key_and_none_is_printed(self):
-        (self.source / "tools/screenshots.sh").write_text(PROJECT)
         done = self.job({"scope": "missing"})
         self.passed(done)
         seen = (self.ci_out / "environ").read_text()
@@ -231,6 +230,13 @@ class ScopeTests(JobTest):
         self.passed(self.job({"devices": ["iphone", "web"]}, answer=inventory(devices=["iphone", "web"])))
         self.assertEqual({p["device"] for p in self.reported()["pictures"]}, {"iphone"})
         self.assertNotIn("screenshots/example/web/settings.png", self.server.fake.objects)
+
+    def test_a_job_whose_devices_are_all_of_another_target_passes_with_nothing_to_draw(self):
+        self.supports("")
+        done = self.job({"devices": ["web"]}, answer=inventory(devices=["web"]))
+        self.passed(done)
+        self.assertIn("nothing to draw", done.stdout)
+        self.assertEqual((self.calls(), self.reported()["pictures"]), ([], []))
 
     def test_an_option_the_script_does_not_support_is_refused_and_nothing_is_drawn(self):
         cases = {"missing": {"scope": "missing"}, "appearances": {"appearances": ["dark"]}, "discover": {"discover": True},

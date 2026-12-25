@@ -48,7 +48,7 @@ class Job:
         asked, own = list(source.get("devices") or []), TARGET_DEVICES.get(self.target)
         # None: any device the script draws; an empty list: none of the enabled devices is of this target.
         self.devices = [d for d in asked if not own or d in own] if asked else list(own) if own else None
-        self.narrowed = bool(asked and own and set(own) - set(asked))
+        self.narrowed = bool(asked and own and self.devices and set(own) - set(self.devices))
         if self.inventory is None and (self.scope == "missing" or self.kind or self.discover):
             raise Refused("missing, kind and discover need a job of Agent State: CI_SCREENSHOT_JOB, AGENT_STATE_URL and "
                           "AGENT_STATE_KEY (update the client)")
