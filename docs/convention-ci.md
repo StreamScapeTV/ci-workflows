@@ -275,8 +275,8 @@ Names only, never values; any existing secret name, there is no naming rule. Wit
 list, nothing changes. It is read at the commit that is built, by one script, `scripts/ci/ci_yaml.py`, for every kind and
 for a project's own `.ci` scripts too: GitHub looks the named secret up (one step gives out the names, each step that
 takes a secret reads `secrets[<mapped or default name>]`), a machine's job sets the standard variable from the named
-vault secret (agent-client runs the stage through `ci_yaml.py exec`). A mapping wins over the `FINANCE_` and `DIRECTUS_`
-upload-key repository lists.
+vault secret (agent-client runs the stage through `ci_yaml.py exec`). A mapping wins over the `DIRECTUS_`
+upload-key repository list.
 
 - **Standard names:** `DIRECTUS_LICENSE_KEY` (test stage) and, of the release stage, `APP_STORE_CONNECT_KEY_ID`,
   `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`, the six
@@ -370,23 +370,19 @@ than this script fails the android ui-test on GitHub.
 
 | target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
 | --- | --- | --- | --- | --- | --- |
-| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; with `FINANCE_` in the same way for a repository listed in `FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES`, which fails when one of its secrets is missing and never takes another app's key; the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own, except a repository of the `FINANCE_` list (below) |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own, except a project whose `ci.yaml` maps these names (below) |
 | ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | simulator `CI_DEVICE` (else iPhone 16) | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with manual signing (`apple_manual_signing.py`, [apple-signing-keychain.md](apple-signing-keychain.md); export options from `ios/ExportOptions.plist`) → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`); the bundle id registered in the Apple account |
 | macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
 | windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
 | linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `-d linux` (under `xvfb-run` without a display) | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
 | web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
 
-- **The `FINANCE_` upload key on a machine:** an agent-client job gets every vault value as an environment variable, but not
-  the repository variables of GitHub. So the vault also holds `FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES`, the same list.
-  A name `ci.yaml` maps (above) is taken first, in any repository, from its standard variable; all four names must then
-  be there. Otherwise `publish/android-upload-key.sh`, sourced by `release.sh` for the appbundle build only, acts when the `owner/name` of
-  `origin` is in that list and the environment holds `FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`, `…_KEYSTORE_PASSWORD`,
-  `…_KEY_ALIAS` and `…_KEY_PASSWORD`: it writes the keystore with mode 600 into a new temporary folder, sets the
-  `CI_ANDROID_PLAY_UPLOAD_*` variables for that build and removes the folder when the build ends, also when it fails or the
-  job is stopped (not on a `SIGKILL`). With only some of the four the release fails; with none, in any other repository, or
-  when `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set (GitHub), nothing changes and the machine's own key signs.
-  `vault-sync.yml` copies the five names; agent-client redacts their values in every job's log.
+- **A mapped upload key on a machine:** when `ci.yaml` maps a name of the upload key (above), `publish/android-upload-key.sh`,
+  sourced by `release.sh` for the appbundle build only, takes all four from their standard variables: it writes the keystore
+  with mode 600 into a new temporary folder, sets the `CI_ANDROID_PLAY_UPLOAD_*` variables for that build and removes the
+  folder when the build ends, also when it fails or the job is stopped (not on a `SIGKILL`). With only some of the four the
+  release fails; with no mapping, or when `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set (GitHub), nothing changes and
+  the machine's own key signs.
 - **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
   `<package>_<version>_amd64.deb`. With a build number (`options.build_number`) the version there is `<version>.<build>` for
   MSIX and `<version>-<build>` for Debian, so every build of a version has its own package.

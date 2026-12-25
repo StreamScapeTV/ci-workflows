@@ -44,7 +44,8 @@ def sarif_with(uri: str, rule: str = "R1", text: str = "a finding") -> str:
          "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"startLine": 2}}}]}]}]})
 
 
-def stub(path: Path, stdout: str = "", code: int = 0, write_flag: str = "", write: str = "", log: str = "") -> None:
+def stub(path: Path, stdout: str = "", code: int = 0, write_flag: str = "", write: str = "", log: str = "",
+         version: str = "") -> None:
     """A Python stub: prints its version, or stdout, and may write a file named by an argument; with log it appends
     its name and arguments (a JSON list) to that file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +53,7 @@ def stub(path: Path, stdout: str = "", code: int = 0, write_flag: str = "", writ
 import json, sys
 args = sys.argv[1:]
 if args[:1] in (["--version"], ["version"]):
-    print("{path.name} 9.9.9"); sys.exit(0)
+    print({version or path.name + " 9.9.9"!r}); sys.exit(0)
 if {log!r}:
     open({log!r}, "a").write(json.dumps([{path.name!r}] + args) + "\\n")
 flag, body = {write_flag!r}, {write!r}
@@ -97,6 +98,10 @@ class QualityStageScripts(unittest.TestCase):
     def common_stubs(self, skip: tuple = ()) -> None:
         tools = {"lizard": dict(stdout=LIZARD, code=1), "pmd": dict(stdout=CPD.format(root=self.root), code=4),
                  "osv-scanner": dict(stdout=sarif_with(f"file://{self.root}/pubspec.lock", "GHSA-1"), code=1)}
+        # What the real tools print for --version: PMD draws a banner first, lizard the bare number.
+        for name, version in (("lizard", "1.26.2"), ("pmd", "  \u2588\u2588\u2588\u2588    \u2588\u2588\u2588\u2588\nPMD 7.30.0 (c07be4e7, 2026-11-27T07:56:20Z)"),
+                              ("osv-scanner", "osv-scanner version: 2.8.1\nosv-scalibr version: 0.5.4")):
+            tools[name]["version"] = version
         for name, spec in tools.items():
             if name not in skip:
                 stub(self.bin / name, **spec)
@@ -141,6 +146,10 @@ class QualityStageScripts(unittest.TestCase):
         result, summary = self.run_kind("flutter")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_ran(summary, ["lizard", "cpd", "osv", "flutter-analyze", "custom-lint"])
+        self.assertEqual({a["name"]: a["version"] for a in summary["analyzers"]},
+                         {"lizard": "1.26.2", "cpd": "7.30.0", "osv": "2.8.1", "flutter-analyze": "3.9.0",
+                          "custom-lint": "3.9.0"})
+        self.assertIn("quality: cpd (dart) running (7.30.0)", result.stdout)
         self.assertEqual(self.assert_sarif("lizard", 1)[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
                          "lib/a.dart")
         cpd = self.assert_sarif("cpd", 1)[0]

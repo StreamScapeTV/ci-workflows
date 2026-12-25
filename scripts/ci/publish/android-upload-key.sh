@@ -1,23 +1,13 @@
 #!/usr/bin/env bash
 # Sourced by flutter/release.sh in the subshell of the Android build, so the variables and the EXIT trap end with it.
-# A machine's job holds the vault's values as environment variables. Its upload key is, for each of the four names:
-#   - a name ci.yaml maps (CI_YAML_MAPPED, set by ci_yaml.py): the variable ANDROID_PLAY_UPLOAD_*, which holds the named
-#     secret; the mapping wins over the list;
-#   - else, for a repository in FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES (the list GitHub reads as a variable) with any
-#     FINANCE_ name held: the FINANCE_ANDROID_PLAY_UPLOAD_* variable.
+# A machine's job holds the vault's values as environment variables. When ci.yaml maps a name of the upload key
+# (CI_YAML_MAPPED, set by ci_yaml.py), each of the four ANDROID_PLAY_UPLOAD_* variables holds its named secret.
 # The key is written to a new temporary folder that is removed when the build ends (docs/convention-ci.md, "Targets").
-# With neither, or CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH already set (GitHub), nothing is done and the machine's own key signs.
-origin="$(git remote get-url origin 2>/dev/null | sed -E 's#/$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#' | tr 'A-Z' 'a-z' || true)"
-listed="$(printf ',%s,' "${FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES:-}" | tr 'A-Z' 'a-z')"
-held="${FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64:-}${FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD:-}${FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS:-}${FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD:-}"
-finance=""
-if [[ -n "${held}" && -n "${origin}" && "${listed}" == *",${origin},"* ]]; then finance=yes; fi
-mapped=" ${CI_YAML_MAPPED:-} "
-if [[ -z "${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH:-}" && ( -n "${finance}" || "${mapped}" == *" ANDROID_PLAY_UPLOAD_"* ) ]]; then
+# With no mapping, or CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH already set (GitHub), nothing is done and the machine's own key signs.
+if [[ -z "${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH:-}" && " ${CI_YAML_MAPPED:-} " == *" ANDROID_PLAY_UPLOAD_"* ]]; then
   upload=() # keystore (base64), its password, the key alias, the key password
   for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
     from="ANDROID_PLAY_UPLOAD_${name}"
-    if [[ -n "${finance}" && "${mapped}" != *" ${from} "* ]]; then from="FINANCE_${from}"; fi
     test -n "${!from:-}" || { echo "Android upload signing secret is unavailable: ${from}" >&2; exit 2; }
     upload+=("${!from}")
   done
