@@ -174,7 +174,8 @@ class FlutterTargetScriptTests(unittest.TestCase):
         apple = {"CI_SIGNING_KEYCHAIN": str(box.root / "signing.keychain-db"), "HOME": str(box.root / "home"),
                  "STUB_IDENTITIES": "\n".join(IDENTITIES.values()), "APP_STORE_CONNECT_KEY_ID": "KEY1"}
         expected = {
-            "android": [f"flutter build appbundle {version}", "publish/play.sh  || altool=android dist=app-release.aab "],
+            "android": ["publish/play.sh --check || altool=android dist=", f"flutter build appbundle {version}",
+                        "publish/play.sh  || altool=android dist=app-release.aab "],
             "ios": [f"flutter build ios --config-only {version}",
                     f"apple_manual_signing.py ios {dist} -destination generic/platform=iOS",
                     "publish/testflight.sh  | APP_STORE_CONNECT_KEY_ID| altool=ios dist=Runner.ipa "],

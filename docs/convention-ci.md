@@ -240,8 +240,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   `DEVELOPMENT_TEAM`.
 - **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
   build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
-  exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or
-  Play already has. For OCI releases, the registry refuses an existing image or chart version.
+  exists other than the tag the release is built from. For the stores see "A repeated release" below. For OCI releases, the registry refuses an existing image or chart version.
 
 ## ci.yaml: another secret behind a standard name (Agent State NS-45.3, owner 25 Dec 2026, CW#1317)
 
@@ -264,7 +263,8 @@ upload-key repository lists.
   `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`, the six
   `APPLE_{DISTRIBUTION,DEVELOPMENT,INSTALLER}_P12_{BASE64,PASSWORD}` (GitHub only: a Mac signs with its own keychain),
   `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`, `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`,
-  `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD`, `REVENUECAT_IOS_KEY`, `REVENUECAT_ANDROID_KEY`, `REGISTRY_USERNAME`,
+  `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD`, `REVENUECAT_IOS_KEY`, `REVENUECAT_ANDROID_KEY`,
+  `ANDROID_GOOGLE_SERVICES_JSON_BASE64` (android; below), `REGISTRY_USERNAME`,
   `REGISTRY_WRITE_TOKEN` (the publishing account; on GitHub the setup still reads private dependencies with CI's own read
   account), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DOCKERHUB_USERNAME`, `DOCKERHUB_READ_TOKEN`.
 - **Keys built into a flutter app:** `REVENUECAT_ANDROID_KEY` (android) and `REVENUECAT_IOS_KEY` (ios, macos) are built
@@ -281,9 +281,56 @@ upload-key repository lists.
   every stage fails before its script, and the release before any release step. A named secret that is missing or empty
   fails the stage and target that need it, with `ci.yaml: STANDARD is mapped to SECRET, which is missing or empty`; the
   standard secret is never used in its place.
-- The file is read by a small parser of its own (runners and machines need not have PyYAML): the shape above, comments,
+- The file is read by a small parser of its own (runners and machines need not have PyYAML): the shapes here, comments,
   blank lines and quoted names; anything else is refused.
 - An `options.ci_scripts_ref` older than `ci_yaml.py` fails a job of a project that has a `ci.yaml`.
+
+## An app's own checks in the shared release (Agent State NS-50.15, owner 25 Dec 2026, CW#1318)
+
+A flutter project adds them in the same `ci.yaml`; every key is optional, and without one nothing changes. A section on a
+project of another kind, an unknown key, a path outside the repository or a file that is not tracked fails at the start.
+
+```yaml
+release:
+  before_build: PATH    # before the release build
+  before_upload: PATH   # after the build, before any upload
+  cocoapods: 1.16.2     # ios, macos: this version, installed for the job alone, then `pod install --deployment`
+  apple_sdk: 27         # ios, macos: lowest major version of Xcode and of the platform SDK, checked before the build
+test:
+  also: PATH            # after a passed `flutter test`; not run when single tests are named
+```
+
+- A script runs from the repository root (executable, else with `bash`) with `CI_PRODUCT_TARGET`, `CI_VERSION`,
+  `CI_BUILD_NUMBER`, and `CI_RELEASE_CHECK=1` in a release check (no tag exists then). `before_upload` also gets
+  `CI_RELEASE_FILE` (aab, ipa, pkg, msix, deb, or the web folder), `CI_RELEASE_ARCHIVE` (the xcarchive, else empty) and
+  `CI_RELEASE_EVIDENCE` (an empty folder). No script gets a store's upload credential, under its standard or its mapped
+  name; the upload keystore stays, for a signer check. A script that fails (78 included) or changes a tracked file fails
+  the release before anything is uploaded.
+- On a machine `before_upload` (ios, macos) gets an ipa or pkg exported from the archive; the archive is what is uploaded.
+- **google-services.json:** with `CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH` (GitHub), or on a machine the secret `ci.yaml`
+  maps to `ANDROID_GOOGLE_SERVICES_JSON_BASE64`, the shared release puts it at `android/app/google-services.json` (mode
+  600) for the build alone and removes it however the build ends (not on a `SIGKILL`). A checkout that has the file is
+  refused. On GitHub the mapped secret wins over the `DIRECTUS_` repository list.
+- **A repeated release** is no second upload. Google Play: the version code in a completed release of the requested track
+  passes, "already released", before the build; the same code on another track, in a draft or only among the uploaded
+  bundles is refused with the place. App Store Connect, after the build: on GitHub the same version and build passes; on a
+  machine only Apple's "Redundant Binary Upload" answer that names this version and build passes.
+- **A first release:** releases stay completed releases. When Google refuses because the app was never published, the job
+  fails with Google's message; do the first rollout once in Play Console. No draft is made.
+
+## release-check: a release without publishing (Agent State NS-50.16)
+
+The release of one flutter target (`android`, `ios`, `macos`) up to the upload: `scripts/ci/flutter/release-check.sh`,
+the same steps as `release.sh`, with the version and build of `pubspec.yaml`. No tag, no version input, no store
+credential, no upload script; it ends with `checked, nothing uploaded`. A project with its own `.ci/release.sh` is
+refused.
+
+- **GitHub:** `ci-pipeline.yml` with `operation` `release-check`, `kind` `flutter`, `stages` `["release"]` and
+  `options.product_target` (`options.release_check: true` says the same). `android` only: the signed Apple build needs the
+  App Store Connect key for its provisioning profile there, so `ios` and `macos` are refused.
+- **A machine:** `bash scripts/ci/flutter/release-check.sh` with `CI_PRODUCT_TARGET` and `CI_OUT`; with a `ci.yaml`,
+  through `ci_yaml.py exec --kind flutter --stage release-check --target T`. Xcode's account signs; the export only writes
+  the file.
 
 ## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
 
@@ -333,7 +380,7 @@ than this script fails the android ui-test on GitHub.
   `CLOUDFLARE_DOMAIN`); without both the web release fails with that message. A Pages deployment carries the commit
   message `release <version>`, a Workers version the tag `<version>`; afterwards `https://<cloudflare_domain>/` must answer.
 - **Never twice, per target:** a version the destination already has is refused, never overwritten: the registry and
-  Cloudflare before the build (`--check`), Play and App Store Connect before the upload. `check-unpublished.sh` gets
+  Cloudflare before the build (`--check`); Play and App Store Connect pass an exact repeat (above). `check-unpublished.sh` gets
   `PRODUCT_TARGET` for a flutter release: a GitHub release of the version no longer refuses a target (other targets of the
   version publish from the same tag), only a tag of the version other than the one the release is built from does.
 - **Secrets per target:** on GitHub the release job gets only its own target's names (the repository secrets above, passed
