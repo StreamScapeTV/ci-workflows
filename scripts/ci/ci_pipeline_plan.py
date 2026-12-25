@@ -4,11 +4,13 @@
 ``ci_pipeline_plan.py check <kind> <stages-json> [<options-json>]`` exits 0 when the job is well formed, else 2 with the reason on
 stderr. The stages are a JSON array in the order of the kind (lint, build, test, release), without a repeat, each one the
 kind has; a pipeline of one target (NS-51.5) may leave lint out and a shared lint job carries lint alone. A release needs
-options.version (the version is never the caller's guess).
+options.version (the version is never the caller's guess). A release check (RELEASE_CHECK=true, NS-50.16) is the release
+stage of a flutter target android, ios or macos; it takes the version from pubspec.yaml and needs none here.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 ORDER = ("lint", "build", "test", "release")  # no ui-test in a pipeline (owner, 23 Dec 2026, ASS#837)
@@ -23,7 +25,7 @@ STAGES_OF_KIND = {
 }
 
 
-def check(kind: str, stages_json: str, options_json: str = "{}") -> list[str]:
+def check(kind: str, stages_json: str, options_json: str = "{}", release_check: bool = False) -> list[str]:
     errors: list[str] = []
     if kind not in STAGES_OF_KIND:
         return [f"unknown kind {kind!r}"]
@@ -41,7 +43,10 @@ def check(kind: str, stages_json: str, options_json: str = "{}") -> list[str]:
             errors.append(f"{kind} has no {stage} stage")
     if not errors and stages != [stage for stage in ORDER if stage in stages]:
         errors.append("stages must be in the order lint, build, test, release, each once")
-    if "release" in stages and not str(options.get("version") or "").strip():
+    if release_check and (kind != "flutter" or "release" not in stages
+                          or options.get("product_target") not in ("android", "ios", "macos")):
+        errors.append("release-check is the release stage of a flutter target android, ios or macos")
+    if "release" in stages and not release_check and not str(options.get("version") or "").strip():
         errors.append("a release needs options.version")
     if not str(options.get("runner_label") or "").strip():
         errors.append("options.runner_label is required")
@@ -52,7 +57,7 @@ def main(argv: list[str]) -> int:
     if len(argv) not in (4, 5) or argv[1] != "check":
         print("usage: ci_pipeline_plan.py check <kind> <stages-json> [<options-json>]", file=sys.stderr)
         return 2
-    errors = check(argv[2], argv[3], argv[4] if len(argv) == 5 else "{}")
+    errors = check(argv[2], argv[3], argv[4] if len(argv) == 5 else "{}", os.environ.get("RELEASE_CHECK") == "true")
     for error in errors:
         print(f"ci-pipeline: {error}", file=sys.stderr)
     return 2 if errors else 0

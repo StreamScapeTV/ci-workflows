@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Upload the app bundle in CI_OUT/dist to Google Play track CI_PLAY_TRACK (default internal) for package CI_PACKAGE_NAME,
-# unless Play already has that version code. CI_PACKAGE_NAME, else options.package_name, else the applicationId of
-# android/app/build.gradle(.kts); CI_PLAY_TRACK, else options.play_track, else internal.
+# Upload the app bundle in CI_OUT/dist to Google Play track CI_PLAY_TRACK (default internal) for package CI_PACKAGE_NAME.
+# A version code already in a completed release of that track ends as passed, "already released" (NS-50.15); the code
+# anywhere else (another track, a draft, only an uploaded bundle) is refused with the place. `play.sh --check` only reads
+# that before the build: 0 go on, 10 already released, else refused.
+# CI_PACKAGE_NAME, else options.package_name, else the applicationId of android/app/build.gradle(.kts); CI_PLAY_TRACK, else
+# options.play_track, else internal. The release is a completed one; Google's own message is printed when it refuses.
 # Env: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 (the service account's JSON key, base64).
 set -euo pipefail
-aab="$(ls "${CI_OUT}"/dist/*.aab)"
+mode="${1:-}"
 opt() { printf '%s' "${CI_OPTIONS_JSON:-}" | jq -r --arg k "$1" '.[$k] // empty' 2>/dev/null || true; }
 CI_PACKAGE_NAME="${CI_PACKAGE_NAME:-$(opt package_name)}"; CI_PLAY_TRACK="${CI_PLAY_TRACK:-$(opt play_track)}"
 if test -z "${CI_PACKAGE_NAME}"; then
@@ -21,16 +24,51 @@ claims="$(jq -nc --arg iss "$(jq -r .client_email <<<"${GOOGLE_PLAY_SERVICE_ACCO
   '{iss: $iss, scope: "https://www.googleapis.com/auth/androidpublisher", aud: "https://oauth2.googleapis.com/token", iat: $now, exp: ($now + 600)}')"
 unsigned="$(printf '{"alg":"RS256","typ":"JWT"}' | b64).$(printf '%s' "${claims}" | b64)"
 assertion="${unsigned}.$(printf '%s' "${unsigned}" | openssl dgst -sha256 -sign "${work}/key.pem" | b64)"
-token="$(curl -fsS -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer -d "assertion=${assertion}" https://oauth2.googleapis.com/token | jq -r .access_token)"
+# request <curl arguments>: the answer's body; a refusal prints Google's own message and ends the script.
+request() {
+  local status message
+  status="$(curl -sS -o "${work}/reply" -w '%{http_code}' "$@")" || { echo "Google could not be reached" >&2; exit 1; }
+  if test "${status}" -ge 300; then
+    message="$(jq -r '.error.message? // .error_description // empty' "${work}/reply" 2>/dev/null || true)"
+    echo "Google Play answered ${status}: ${message:-no message}" >&2
+    [[ "${message}" != *"draft app"* ]] ||
+      echo "This app was never published: do its first rollout once in Play Console. No draft release is made here." >&2
+    exit 1
+  fi
+  cat "${work}/reply"
+}
+reply="$(request -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer -d "assertion=${assertion}" https://oauth2.googleapis.com/token)"
+token="$(jq -r .access_token <<<"${reply}")"
 api="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${CI_PACKAGE_NAME}/edits"
-call() { curl -fsS -H "Authorization: Bearer ${token}" "$@"; }
-edit="$(call -X POST -H 'Content-Type: application/json' -d '{}' "${api}" | jq -r .id)"
-if call "${api}/${edit}/bundles" | jq -e --argjson code "${CI_BUILD_NUMBER}" 'any(.bundles[]?; .versionCode == $code)' >/dev/null; then
-  echo "version code ${CI_BUILD_NUMBER} is already on Google Play: not uploaded again" >&2; exit 1
+call() { request -H "Authorization: Bearer ${token}" "$@"; }
+reply="$(call -X POST -H 'Content-Type: application/json' -d '{}' "${api}")"
+edit="$(jq -r .id <<<"${reply}")"
+track="${CI_PLAY_TRACK:-internal}"
+# where the version code is: "track status" for each release that has it
+tracks="$(call "${api}/${edit}/tracks")"
+places="$(jq -r --arg code "${CI_BUILD_NUMBER}" '.tracks[]? | .track as $track | .releases[]?
+  | select(any(.versionCodes[]?; tostring == $code)) | "\($track) \(.status)"' <<<"${tracks}")"
+if grep -qxF "${track} completed" <<<"${places}"; then
+  echo "version code ${CI_BUILD_NUMBER} is in a completed release of ${track}: already released, not uploaded again"
+  test "${mode}" != --check || exit 10
+  exit 0
 fi
-code="$(call -X POST -H 'Content-Type: application/octet-stream' --data-binary "@${aab}" \
-  "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${CI_PACKAGE_NAME}/edits/${edit}/bundles?uploadType=media" | jq -r .versionCode)"
-call -X PUT -H 'Content-Type: application/json' "${api}/${edit}/tracks/${CI_PLAY_TRACK:-internal}" \
+if test -z "${places}"; then
+  bundles="$(call "${api}/${edit}/bundles")"
+  if jq -e --arg code "${CI_BUILD_NUMBER}" 'any(.bundles[]?; .versionCode | tostring == $code)' <<<"${bundles}" >/dev/null; then
+    places="no track (an uploaded bundle only)"
+  fi
+fi
+if test -n "${places}"; then
+  echo "version code ${CI_BUILD_NUMBER} is already on Google Play, not in a completed release of ${track}: $(paste -sd ',' - <<<"${places}"); not uploaded again" >&2
+  exit 1
+fi
+test "${mode}" != --check || exit 0
+aab="$(ls "${CI_OUT}"/dist/*.aab)"
+reply="$(call -X POST -H 'Content-Type: application/octet-stream' --data-binary "@${aab}" \
+  "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${CI_PACKAGE_NAME}/edits/${edit}/bundles?uploadType=media")"
+code="$(jq -r .versionCode <<<"${reply}")"
+call -X PUT -H 'Content-Type: application/json' "${api}/${edit}/tracks/${track}" \
   -d "$(jq -nc --arg name "${CI_VERSION}" --arg code "${code}" '{releases: [{name: $name, versionCodes: [$code], status: "completed"}]}')" >/dev/null
 call -X POST "${api}/${edit}:commit" >/dev/null
-echo "uploaded version code ${code} to ${CI_PLAY_TRACK:-internal}"
+echo "uploaded version code ${code} to ${track}"

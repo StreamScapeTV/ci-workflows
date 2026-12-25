@@ -8,4 +8,7 @@ read -r -a selectors <<< "${CI_TEST_SELECTORS:-}"
 # all of them there, unless the project sets its own concurrency (the flag would override it).
 jobs=""
 if test "${RUNNER_ENVIRONMENT:-}" = github-hosted && ! grep -qs '^concurrency:' dart_test.yaml; then jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"; fi
-flutter_reported flutter test ${jobs:+"--concurrency=${jobs}"} ${selectors[0]+--} "${selectors[@]+"${selectors[@]}"}"
+# in a subshell: a failed test ends the stage with its exit code, a passed one goes on
+(flutter_reported flutter test ${jobs:+"--concurrency=${jobs}"} ${selectors[0]+--} "${selectors[@]+"${selectors[@]}"}")
+# ci.yaml test.also (NS-50.15), not when single tests are named
+test "${#selectors[@]}" != 0 || bash "$(dirname "$0")/../test-also.sh"
