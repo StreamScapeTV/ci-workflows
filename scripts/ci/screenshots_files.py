@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Upload pictures that were taken on a machine (Agent State NS-55.16): screenshots_files.py LIST.json
+"""Upload pictures that were taken on a machine (Agent State NS-55.16): screenshots_files.py LIST.json | -
 
-For the client of Agent State, which runs it with the key of the bucket in this process alone. LIST.json is
+For the client of Agent State, which runs it with the key of the bucket in this process alone. LIST.json (``-``: standard input) is
 ``{"project": P, "issue": KEY?, "files": [{"id", "path", "sha256", "device", "route"?, "state"?, "step"?, "action",
 "appearance", "commit", "committed_at"}]}``. Each file goes to the name of a walker's picture (NS-55.3, ``__walk``) by
 the publishing of the CI pictures (NS-55.14): one of an earlier commit never replaces a later one; ``commit``
@@ -110,7 +110,7 @@ def work(listed: dict, environ) -> dict:
 
 def main(argv: list, environ=os.environ) -> int:
     try:
-        listed = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
+        listed = json.loads(sys.stdin.read() if argv[0] == "-" else Path(argv[0]).read_text(encoding="utf-8"))
         out = work(listed, environ)
     except upload.UploadError as error:
         print(f"screenshots upload failed: {error}", file=sys.stderr)
