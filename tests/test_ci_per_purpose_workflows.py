@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import datetime
 import importlib.util
 import json
@@ -27,7 +26,6 @@ def load(name: str):
 
 
 cache = load("ci_cache")
-scrub = load("ci_scrub_log")
 auth = load("ci_registry_auth")
 STAGE_WORKFLOWS = ("ci-pipeline.yml",)
 
@@ -115,15 +113,14 @@ class CacheIdentityTests(unittest.TestCase):
 
 
 class SecretAndLogTests(unittest.TestCase):
-    def test_scrub_redacts_forms_but_not_short_values(self):
-        secret = 'p@ss"word/1234'
-        data = "\n".join([secret, json.dumps(secret)[1:-1], base64.b64encode(secret.encode()).decode(), "abc"]).encode()
-        forms = list(scrub.variants(secret) | scrub.variants("abc"))
-        cleaned, count = scrub.scrub(data, forms)
-        self.assertNotIn(b"word/1234", cleaned)
-        self.assertNotIn(base64.b64encode(secret.encode()), cleaned)
-        self.assertIn(b"abc", cleaned)
-        self.assertGreaterEqual(count, 3)
+    def test_scrub_redacts_the_values_of_a_log_in_place(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "log"
+            log.write_text("p@ss/1234 kept abc\n")
+            done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/ci_scrub_log.py"), str(log)],
+                                  env={**os.environ, "CI_SECRET_A": "p@ss/1234"}, capture_output=True, text=True, check=True)
+            self.assertEqual(log.read_text(), "[REDACTED] kept abc\n")
+            self.assertNotIn("p@ss", done.stdout)
 
     def test_registry_auth_writes_private_files_and_only_requested_kinds(self):
         with tempfile.TemporaryDirectory() as directory:

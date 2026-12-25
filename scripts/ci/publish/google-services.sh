@@ -20,5 +20,6 @@ if [[ -n "${services_from}${services_base64}" ]]; then
     (umask 077 && printf '%s' "${services_base64}" | tr -d ' \r\n' | openssl base64 -d -A > "${services_to}")
   fi
   test -s "${services_to}" || { echo "the google-services.json secret holds no file" >&2; exit 2; }
+  python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register < "${services_to}"  # the decoded file (NS-37.12)
   unset services_base64
 fi

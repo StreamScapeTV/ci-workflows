@@ -455,6 +455,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir -p "${RUNNER_TEMP}/ci-work"
+          # The register of the values made while the job runs (NS-37.12); scripts older than it have none.
+          test ! -f central-ci/scripts/ci/log_redact.py || python3 central-ci/scripts/ci/log_redact.py init
           for stage in $(python3 -c 'import json,os; print(" ".join(json.loads(os.environ["STAGES"])))'); do
             : > "${RUNNER_TEMP}/ci-work/stage-${stage}.log"
             : > "${RUNNER_TEMP}/ci-work/report-${stage}.log"
@@ -464,6 +466,45 @@ jobs:
       - name: Start live log stream to Loki (lint)
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
         uses: ./central-ci/actions/loki-log-stream
+        # The log shipper replaces these values in the stage's log and report before Loki (NS-37.12): every secret a
+        # step of this job gives to a stage or its setup, the same for each stream. Only the shipper gets them.
+        env: &log_secrets
+          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          CI_SECRET_SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+          CI_SECRET_DIRECTUS_LICENSE_KEY: ${{ contains(inputs.stages, 'test') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DIRECTUS_LICENSE_KEY || 'DIRECTUS_LICENSE_KEY'] || '' }}
+          CI_SECRET_REGISTRY_WRITE_USERNAME: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] || '' }}
+          CI_SECRET_REGISTRY_TOKEN: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] || '' }}
+          CI_SECRET_DOCKERHUB_USERNAME: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] || '' }}
+          CI_SECRET_DOCKERHUB_READ_TOKEN: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] || '' }}
+          CI_SECRET_APP_STORE_CONNECT_KEY_ID: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] || '' }}
+          CI_SECRET_APP_STORE_CONNECT_ISSUER_ID: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] || '' }}
+          CI_SECRET_APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] || '' }}
+          CI_SECRET_APPLE_TEAM_ID: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] || '' }}
+          CI_SECRET_APPLE_DISTRIBUTION_P12_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_BASE64 || 'APPLE_DISTRIBUTION_P12_BASE64'] || '' }}
+          CI_SECRET_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_PASSWORD || 'APPLE_DISTRIBUTION_P12_PASSWORD'] || '' }}
+          CI_SECRET_APPLE_DEVELOPMENT_P12_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_BASE64 || 'APPLE_DEVELOPMENT_P12_BASE64'] || '' }}
+          CI_SECRET_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_PASSWORD || 'APPLE_DEVELOPMENT_P12_PASSWORD'] || '' }}
+          CI_SECRET_APPLE_INSTALLER_P12_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_BASE64 || 'APPLE_INSTALLER_P12_BASE64'] || '' }}
+          CI_SECRET_APPLE_INSTALLER_P12_PASSWORD: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_PASSWORD || 'APPLE_INSTALLER_P12_PASSWORD'] || '' }}
+          CI_SECRET_GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64'] || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 || contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64']) || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD']) || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS']) || '' }}
+          CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || contains(format(',{0},', vars.FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'FINANCE_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD']) || '' }}
+          CI_SECRET_ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64' || '-'] || '' }}
+          CI_SECRET_REVENUECAT_IOS_KEY: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_IOS_KEY || 'REVENUECAT_IOS_KEY'] || '' }}
+          CI_SECRET_REVENUECAT_ANDROID_KEY: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_ANDROID_KEY || 'REVENUECAT_ANDROID_KEY'] || '' }}
+          CI_SECRET_CLOUDFLARE_API_TOKEN: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_API_TOKEN || 'CLOUDFLARE_API_TOKEN'] || '' }}
+          CI_SECRET_CLOUDFLARE_ACCOUNT_ID: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_ACCOUNT_ID || 'CLOUDFLARE_ACCOUNT_ID'] || '' }}
+          CI_SECRET_S3_ACCESS_KEY: ${{ contains(inputs.stages, 'release') && secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY || '' }}
+          CI_SECRET_S3_SECRET_KEY: ${{ contains(inputs.stages, 'release') && secrets.S3_GITHUB_TRANSPORT_SECRET_KEY || '' }}
+          CI_SECRET_S3_ENDPOINT: ${{ contains(inputs.stages, 'release') && secrets.S3_ENDPOINT || '' }}
+          CI_SECRET_S3_BUCKET: ${{ contains(inputs.stages, 'release') && secrets.S3_BUCKET || '' }}
         with:
           phase: start
           repository: ${{ inputs.repository }}
@@ -477,6 +518,7 @@ jobs:
       - name: Start live log stream to Loki (build)
         if: ${{ contains(fromJSON(inputs.stages), 'build') }}
         uses: ./central-ci/actions/loki-log-stream
+        env: *log_secrets
         with:
           phase: start
           repository: ${{ inputs.repository }}
@@ -490,9 +532,7 @@ jobs:
       - name: Start live log stream to Loki (test)
         if: ${{ contains(fromJSON(inputs.stages), 'test') }}
         uses: ./central-ci/actions/loki-log-stream
-        # The stage log is a file GitHub does not mask: the shipper redacts the CI_SECRET_* values before Loki.
-        env:
-          CI_SECRET_DIRECTUS_LICENSE_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DIRECTUS_LICENSE_KEY || 'DIRECTUS_LICENSE_KEY'] }}
+        env: *log_secrets
         with:
           phase: start
           repository: ${{ inputs.repository }}
@@ -506,6 +546,7 @@ jobs:
       - name: Start live log stream to Loki (release)
         if: ${{ contains(fromJSON(inputs.stages), 'release') }}
         uses: ./central-ci/actions/loki-log-stream
+        env: *log_secrets
         with:
           phase: start
           repository: ${{ inputs.repository }}
@@ -639,6 +680,15 @@ jobs:
           permission-contents: read
           permission-metadata: read
 
+      # Made after the log streams started: the shipper learns it from the register.
+      - name: "Release: hide the fresh token in the job log"
+        if: ${{ !cancelled() && steps.release_token.outputs.token != '' }}
+        continue-on-error: true
+        env:
+          TOKEN: ${{ steps.release_token.outputs.token }}
+        shell: bash
+        run: printf '%s' "${TOKEN}" | python3 central-ci/scripts/ci/log_redact.py register --basic x-access-token
+
       - name: "Release: refuse an already published version"
         id: release_guard
         if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && env.RELEASE_CHECK != 'true' }}
@@ -742,6 +792,7 @@ jobs:
           if test -n "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}"; then
             google_services_path="${root}/google-services.json"
             (umask 077 && printf '%s' "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}" | base64 --decode > "${google_services_path}")
+            python3 central-ci/scripts/ci/log_redact.py register < "${google_services_path}"  # the decoded file (NS-37.12)
             test -s "${google_services_path}"
           fi
           {

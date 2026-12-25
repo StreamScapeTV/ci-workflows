@@ -5,20 +5,19 @@ Central CI jobs push their log lines straight to Loki over the private network w
 decisions, 2 and 4 Dec 2026: no log object goes to S3; nothing is hand-built that an open-source shipper does).
 The tailing, batching, retrying and pushing is Grafana Alloy (loki.source.file, loki.process, loki.write); this file
 only supervises it: it fetches the pinned Alloy release (sha256 checked), writes its configuration (the labels
-project, request_id, stage, source=github, service_name=ci and os, and one stage.replace that redacts the job's
-CI_SECRET_* values, also as \\n-escaped, JSON-escaped, URL-quoted and base64), starts it, and at the stop file
-waits until Alloy has sent every line it read before it ends it. The level of a line is not computed anywhere: the
+project, request_id, stage, source=github, service_name=ci and os), starts it, and at the stop file waits until
+Alloy has sent every line it read before it ends it. Alloy never reads the stage's own files: this process copies their
+whole lines into `sent/` beside them with the job's secret values replaced (log_redact.py, NS-37.12), so the values are
+in this process's memory only. Without the values nothing is sent. The level of a line is not computed anywhere: the
 repository writes `[ERROR]`, `[WARNING]`, logfmt or JSON and Loki's own detection reads it (`detected_level`).
 
-The configuration holds the secret values, so it is written 0600 and deleted as soon as Alloy is ready; Alloy runs
-with a minimal environment. A push that Loki refuses or drops fails the job: every error names Loki and the cause,
+Alloy runs with a minimal environment. A push that Loki refuses or drops fails the job: every error names Loki and the cause,
 and the process exits 1.
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import ipaddress
 import json
@@ -40,7 +39,7 @@ from pathlib import Path
 from typing import Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from report_lines import escape  # noqa: E402
+import log_redact  # noqa: E402
 
 try:
     import fcntl
@@ -63,7 +62,6 @@ FLUSH_TIMEOUT_SECONDS = 60
 BATCH_WAIT = "1s"
 CHECK_ATTEMPTS = 4
 CHECK_PAUSE_SECONDS = 3
-MIN_VARIANT_BYTES = 6
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\Z")
 SERVICE_NAME = "ci"
 
@@ -71,45 +69,6 @@ SERVICE_NAME = "ci"
 class LokiError(RuntimeError):
     def __init__(self, cause: str) -> None:
         super().__init__(f"Loki log push failed: {cause}")
-
-
-def scrub_values(environ: Mapping[str, str]) -> list[bytes]:
-    """Every form of every CI_SECRET_* value a log line must never carry, longest first."""
-    values: list[bytes] = []
-    for name, value in environ.items():
-        if not value or not name.startswith("CI_SECRET_"):
-            continue
-        raw = value.encode()
-        # escape: as a report line writes it (report_lines.py)
-        candidates = [raw, raw.replace(b"\n", b"\\n"), escape(value).encode(), json.dumps(value)[1:-1].encode(),
-                      urllib.parse.quote(value, safe="").encode(), base64.b64encode(raw), base64.urlsafe_b64encode(raw)]
-        for line in value.splitlines():
-            if len(line.strip().encode()) >= MIN_VARIANT_BYTES:
-                candidates += [line.strip().encode(), escape(line.strip()).encode()]
-        for candidate in candidates:
-            if candidate and (candidate == raw or len(candidate) >= MIN_VARIANT_BYTES) and candidate not in values:
-                values.append(candidate)
-    return sorted(values, key=len, reverse=True)
-
-
-def go_quote(text: str) -> str:
-    """The text as a literal in a Go (RE2) regular expression."""
-    return re.sub(r"([\\.+*?()|\[\]{}^$])", r"\\\1", text)
-
-
-def scrub_expression(values: list[bytes]) -> str | None:
-    """One capture group matching any secret form, for Alloy's stage.replace; None when there is no secret."""
-    texts: list[str] = []
-    for value in values:
-        try:
-            text = value.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        if text and text not in texts:
-            texts.append(text)
-    if not texts:
-        return None
-    return "(" + "|".join(go_quote(text) for text in sorted(texts, key=len, reverse=True)) + ")"
 
 
 def alloy_string(text: str) -> str:
@@ -124,21 +83,13 @@ def push_url(base: str) -> str:
     return base + PUSH_PATH
 
 
-def build_config(*, loki_url: str, log_path: str, labels: Mapping[str, str], expression: str | None,
-                 report_path: str = "") -> str:
+def build_config(*, loki_url: str, log_path: str, labels: Mapping[str, str], report_path: str = "") -> str:
     targets = [{"__path__": log_path, **labels}]
     if report_path:
         targets.append({"__path__": report_path, **labels, "step": "report"})  # NS-37.6: only this stream has `step`
     paths = ", ".join("{" + ", ".join(f"{alloy_string(k)} = {alloy_string(v)}" for k, v in t.items()) + "}" for t in targets)
-    scrub = ""
-    forward = "loki.write.loki.receiver"
-    if expression is not None:
-        scrub = (f'loki.process "scrub" {{\n  stage.replace {{\n    expression = {alloy_string(expression)}\n'
-                 f'    replace    = "[REDACTED]"\n  }}\n  forward_to = [loki.write.loki.receiver]\n}}\n')
-        forward = "loki.process.scrub.receiver"
     return (f'local.file_match "job" {{\n  path_targets = [{paths}]\n  sync_period = "1s"\n}}\n'
-            f'loki.source.file "job" {{\n  targets    = local.file_match.job.targets\n  forward_to = [{forward}]\n}}\n'
-            f'{scrub}'
+            f'loki.source.file "job" {{\n  targets    = local.file_match.job.targets\n  forward_to = [loki.write.loki.receiver]\n}}\n'
             f'loki.write "loki" {{\n  endpoint {{\n    url        = {alloy_string(push_url(loki_url))}\n'
             f'    batch_wait = "{BATCH_WAIT}"\n  }}\n}}\n')
 
@@ -251,8 +202,7 @@ def count_lines(log_path: Path | None) -> int:
         return 0
 
 
-def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | None = None,
-              report_path: Path | None = None, port: int | None = None,
+def supervise(*, binary: str, config: str, stop_file: Path, filters: tuple = (), port: int | None = None,
               ready_timeout: float = READY_TIMEOUT_SECONDS, flush_timeout: float = FLUSH_TIMEOUT_SECONDS,
               poll: float = 0.5) -> int:
     port = port or free_port()
@@ -301,15 +251,31 @@ def supervise(*, binary: str, config: str, stop_file: Path, log_path: Path | Non
         if time.monotonic() > deadline:
             return finish(1, f"Alloy was not ready within {int(ready_timeout)} s ({tail()})")
         time.sleep(0.2)
-    config_path.unlink(missing_ok=True)  # the secret values are in memory only from here on
+
+    def pump(final: bool = False) -> str:
+        """Empty, or why the lines cannot be passed on; nothing is sent unredacted."""
+        try:
+            for one in filters:
+                one.pump(final)
+        except log_redact.RedactError as error:
+            return str(error)
+        except OSError as error:
+            return f"the stage log cannot be filtered ({error.strerror})"
+        return ""
 
     while not stop_file.exists() and not stopping["now"]:
         if process.poll() is not None:
             return finish(1, f"Alloy stopped while the job ran ({tail()})")
+        problem = pump()
+        if problem:
+            return finish(1, problem)
         time.sleep(poll)
 
+    problem = pump(final=True)
+    if problem:
+        return finish(1, problem)
     # everything Alloy read must be sent before it is ended: it has read every line the log holds and sent every line it read
-    expected = count_lines(log_path) + count_lines(report_path)
+    expected = sum(count_lines(one.target) for one in filters)
     deadline = time.monotonic() + flush_timeout
     last = None
     stable = 0
@@ -397,7 +363,9 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
     if args.secrets_stdin:
         try:
             given = json.loads(sys.stdin.read())
-            environ = {**environ, **{k: v for k, v in given.items() if k.startswith("CI_SECRET_") and isinstance(v, str)}}
+            if not all(isinstance(v, str) for v in given.values()):
+                raise ValueError
+            environ = {**environ, **{k: v for k, v in given.items() if k.startswith("CI_SECRET_")}}
         except (ValueError, AttributeError):
             print("Loki log push failed: the secret values on stdin are not a JSON object", file=sys.stderr)
             return 1
@@ -416,17 +384,20 @@ def main(argv: list[str] | None = None, environ: Mapping[str, str] | None = None
         runner_os = str(environ.get("RUNNER_OS", "")).lower()
         if SEGMENT.match(runner_os):
             labels["os"] = runner_os
+    redactor = log_redact.Redactor(log_redact.values_from(environ), environ.get(log_redact.REGISTER, ""))
+    filters = tuple(log_redact.LineFilter(source, source.parent / "sent" / source.name, redactor)
+                    for source in (Path(name).absolute() for name in (args.log_path, args.report_path) if name))
     try:
+        redactor.refresh()
+        for one in filters:
+            one.prepare()
         binary = ensure_binary(environ)
-        report_path = Path(args.report_path).absolute() if args.report_path else None
-        config = build_config(loki_url=args.loki_url, log_path=str(Path(args.log_path).absolute()), labels=labels,
-                              expression=scrub_expression(scrub_values(environ)),
-                              report_path=str(report_path or ""))
-    except LokiError as exc:
-        print(exc, file=sys.stderr)
+        config = build_config(loki_url=args.loki_url, log_path=str(filters[0].target), labels=labels,
+                              report_path=str(filters[1].target) if args.report_path else "")
+    except (LokiError, log_redact.RedactError, OSError) as exc:
+        print(exc if isinstance(exc, LokiError) else LokiError(str(exc)), file=sys.stderr)
         return 1
-    return supervise(binary=binary, config=config, stop_file=Path(args.stop_file), log_path=Path(args.log_path),
-                     report_path=report_path)
+    return supervise(binary=binary, config=config, stop_file=Path(args.stop_file), filters=filters)
 
 
 if __name__ == "__main__":

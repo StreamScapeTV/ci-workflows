@@ -249,8 +249,26 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev xvfb
 
+      # The register of the values made while the job runs (NS-37.12); scripts older than it have none.
+      - name: Make the register of the job's made secrets
+        shell: bash
+        run: test ! -f central-ci/scripts/ci/log_redact.py || python3 central-ci/scripts/ci/log_redact.py init
+
       - name: Start live log stream to Loki
         uses: ./central-ci/actions/loki-log-stream
+        # The shipper replaces these values in the stage's log and report before Loki (NS-37.12).
+        env:
+          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          CI_SECRET_SOURCE_APP_ID: ${{ secrets.SOURCE_APP_ID }}
+          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
+          CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+          CI_SECRET_S3_ACCESS_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY || '' }}
+          CI_SECRET_S3_SECRET_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_SECRET_KEY || '' }}
+          CI_SECRET_S3_ENDPOINT: ${{ inputs.stage == 'screenshots' && secrets.S3_ENDPOINT || '' }}
+          CI_SECRET_S3_BUCKET: ${{ inputs.stage == 'screenshots' && secrets.S3_BUCKET || '' }}
         with:
           phase: start
           repository: ${{ inputs.repository }}

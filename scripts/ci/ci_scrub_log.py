@@ -1,40 +1,19 @@
 #!/usr/bin/env python3
-"""Redact configured credential values from one private text log, in place.
+"""Redact the job's secret values from one private text log, in place (log_redact.py, Agent State NS-37.12).
 
-Values come from environment variables named ``CI_SECRET_*``. A value is also redacted in its JSON
-escaped, base64 and URL-quoted forms. Short values (under 6 bytes) are ignored so that ordinary
-words are not mangled. The log is rewritten atomically; nothing is printed except a count.
+The log is rewritten atomically; nothing is printed except a count.
 """
 from __future__ import annotations
 
-import base64
-import json
 import os
 from pathlib import Path
 import sys
 import tempfile
-import urllib.parse
 
-MIN_SECRET_BYTES = 6
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import log_redact  # noqa: E402
+
 MAX_LOG_BYTES = 16 * 1024 * 1024
-
-
-def variants(value: str) -> set:
-    raw = value.encode()
-    forms = {raw, json.dumps(value)[1:-1].encode(), urllib.parse.quote(value, safe="").encode(),
-             base64.b64encode(raw), base64.urlsafe_b64encode(raw)}
-    for line in value.splitlines():
-        if len(line.strip().encode()) >= MIN_SECRET_BYTES:
-            forms.add(line.strip().encode())
-    return {form for form in forms if len(form) >= MIN_SECRET_BYTES}
-
-
-def scrub(data: bytes, secrets: list) -> tuple:
-    count = 0
-    for secret in sorted(secrets, key=len, reverse=True):
-        count += data.count(secret)
-        data = data.replace(secret, b"***")
-    return data, count
 
 
 def main() -> int:
@@ -43,15 +22,20 @@ def main() -> int:
         raise SystemExit("log must be one regular non-symlink file")
     if path.stat().st_size > MAX_LOG_BYTES:
         raise SystemExit("log exceeds the reviewed text-evidence bound")
-    secrets = set()
-    for name, value in os.environ.items():
-        if name.startswith("CI_SECRET_") and value:
-            secrets |= variants(value)
-    data, count = scrub(path.read_bytes(), list(secrets))
+    redactor = log_redact.Redactor(log_redact.values_from(os.environ), os.environ.get(log_redact.REGISTER, ""))
+    try:
+        redactor.refresh()
+    except log_redact.RedactError as error:
+        raise SystemExit(f"log redaction: {error}") from None
+    count, lines = 0, []
+    for line in path.read_bytes().splitlines(keepends=True):
+        clean, found = log_redact.replace(log_redact.plain(line), redactor.needles)
+        lines.append(clean)
+        count += found
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".scrub-")
     try:
         with os.fdopen(handle, "wb") as stream:
-            stream.write(data)
+            stream.write(b"".join(lines))
         os.chmod(temporary, 0o600)
         os.replace(temporary, path)
     finally:
