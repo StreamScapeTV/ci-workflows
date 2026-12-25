@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by release.sh: what ci.yaml's release: section adds (Agent State NS-50.15), the release check (NS-50.16) and the
 # targets whose release takes more than a line. Uses release.sh's here, p, t, d, n, b and v.
-# shellcheck disable=SC2154  # set by release.sh, which sources this
+# shellcheck disable=SC2034,SC2154  # set by release.sh, which sources this; hook_* are read by name in run_hook
 
 fail() { echo "$*" >&2; exit 2; }
 ci_yaml() { python3 "${here}/../ci_yaml.py" "$@"; }

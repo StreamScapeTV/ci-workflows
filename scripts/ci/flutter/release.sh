@@ -9,6 +9,7 @@
 # The registry holds one file per version, so a build number (options.build_number) is part of the version there.
 # ci.yaml's release: section adds hooks and pinned tools (../publish/release-steps.sh, which has each target's steps).
 # With CI_RELEASE_CHECK (release-check.sh, NS-50.16) the same steps run up to the upload, with no store credential and no upload script.
+# shellcheck disable=SC2034  # n and v are read by the sourced release-steps.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; p="${here}/../publish"; t="${CI_PRODUCT_TARGET:-android}"; d="${CI_OUT:?}/dist"; n="$(basename "$(git remote get-url origin 2>/dev/null || pwd)" .git | tr 'A-Z_' 'a-z-')"
 . "${p}/release-steps.sh"; [[ -z "${CI_RELEASE_CHECK:-}" ]] || start_release_check
