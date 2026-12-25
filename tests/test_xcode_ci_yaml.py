@@ -73,7 +73,7 @@ class Folder(XcodeCase):
 
     def test_several_are_refused_with_their_names_and_one_is_named(self) -> None:
         self.files({**self.xcode_project("App"), **self.xcode_project("Demo")})
-        for script in ("xcode/build.sh", "xcode/release.sh"):
+        for script in ("xcode/build.sh", "xcode/test.sh"):
             done = self.run_script(script)
             self.assertNotEqual(done.returncode, 0, script)
             self.assertIn("name one (ci.yaml xcode.folder): App, Demo", done.stderr)
@@ -89,10 +89,46 @@ class Folder(XcodeCase):
         self.assertEqual((done.returncode != 0, self.calls()), (True, []))
 
 
+class ReleaseFolder(XcodeCase):
+    """Without xcode.folder the release takes the folder it took before ci.yaml: the one with ExportOptions.plist."""
+
+    def released_in(self, files: dict) -> set:
+        self.files(files)
+        self.passed(self.run_script("xcode/release.sh"))
+        return set(self.folders())
+
+    def test_a_package_at_the_root_beside_the_app_folder(self) -> None:
+        self.assertEqual(self.released_in({**self.xcode_project("App"), "Package.swift": ""}), {"App"})
+
+    def test_another_project_in_another_folder(self) -> None:
+        other = {"Tools/Gen.xcodeproj/project.pbxproj": ""}
+        self.assertEqual(self.released_in({**self.xcode_project("App"), **other}), {"App"})
+
+    def test_the_named_folder(self) -> None:
+        both = {**self.xcode_project("App"), **self.xcode_project("Demo"), "ci.yaml": "xcode:\n  folder: Demo\n"}
+        self.assertEqual(self.released_in(both), {"Demo"})
+
+
+class Swiftpm(XcodeCase):
+    """A machine starts the stage script itself, so the script checks ci.yaml."""
+
+    def test_an_xcode_section_and_an_unknown_key_fail_every_stage(self) -> None:
+        cases = {"xcode:\n  build_minutes: 5\n": "xcode: is for", "test:\n  nope: x\n": "'nope' is not a key"}
+        for text, message in cases.items():
+            self.files({"ci.yaml": text})
+            for script in ("swiftpm/build.sh", "swiftpm/test.sh"):
+                with self.subTest(script=script, text=text):
+                    done = self.run_script(script)
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn(message, done.stderr)
+                    self.assertEqual(self.calls("swift"), [])
+
+
 class Builds(XcodeCase):
     def setUp(self) -> None:
         super().setUp()
-        self.files({**self.xcode_project("App"), "ci.yaml": THREE + "  package_plugins: trusted\n"})
+        self.files({**self.xcode_project("App"), "ci.yaml": THREE + "  package_plugins: trusted\n",
+                    "App/One.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved": "{}"})
 
     def built(self, **env: str) -> list:
         self.passed(self.run_script("xcode/build.sh", **env))
@@ -178,6 +214,12 @@ class Lint(XcodeCase):
         done = self.run_script("xcode/lint.sh", ALSO_EXIT="78")
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn("lint.also (tools/rules.sh) failed with exit 78", done.stderr)
+
+    def test_a_folder_without_swift_files_fails(self) -> None:
+        self.files({"ci.yaml": "lint:\n  swift_format: Docs\n", "Docs/a.md": ""})
+        done = self.run_script("xcode/lint.sh")
+        self.assertIn("lint.swift_format names Docs, which holds no tracked .swift file", done.stderr)
+        self.assertEqual((done.returncode, self.calls("swift")), (1, []))
 
     def test_a_folder_that_is_not_there_fails(self) -> None:
         self.files({"ci.yaml": "lint:\n  swift_format: Sources\n"})

@@ -21,6 +21,19 @@ import json, os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(json.dumps([name, os.path.basename(os.getcwd()), *args]) + "\\n")
+if name == "swift" and "dump-package" in args:  # the package's dump.json stands for what the toolchain reads
+    try:
+        print(open(os.path.join(args[args.index("--package-path") + 1], "dump.json")).read())
+    except OSError:
+        sys.exit("error: the manifest cannot be compiled")
+    sys.exit(0)
+if name == "xcodebuild" and args[:1] == ["test-without-building"]:  # the result: a passed test per chosen target
+    idle = os.environ.get("STUB_NO_TESTS", "").split()
+    targets = [a.split(":", 1)[1] for a in args if a.startswith("-only-testing:")]
+    case = {{"nodeType": "Test Case", "name": "works()", "result": "Passed"}}
+    nodes = [{{"nodeType": "Unit test bundle", "name": t, "children": [] if t in idle else [case]}} for t in targets]
+    with open(args[args.index("-resultBundlePath") + 1], "w") as result:
+        json.dump({{"testNodes": nodes}}, result)
 if name == "swift" and args[:1] == ["format"]:
     sys.stderr.write(os.environ.get("STUB_FORMAT", ""))
     sys.exit(1 if os.environ.get("STUB_FORMAT") else 0)
@@ -29,10 +42,15 @@ sys.exit(65 if word and any(word in a for a in args) else 0)
 """
 
 
-def package(name: str, macos: bool = True, tests: bool = True) -> str:
+def package(folder: str, name: str, macos: bool = True, tests: bool = True, swift: str = "", remote: tuple = ()) -> dict:
+    """A package's manifest and, in dump.json, what `swift package dump-package` says of it."""
     platforms = ".macOS(.v15)" if macos else ".iOS(.v18)"
     test = f', .testTarget(name: "{name}Tests", dependencies: ["{name}"])' if tests else ""
-    return f'let package = Package(name: "{name}", platforms: [{platforms}], targets: [.target(name: "{name}"){test}])\n'
+    text = f'let package = Package(name: "{name}", platforms: [{platforms}], targets: [.target(name: "{name}"){test}])\n'
+    dump = {"platforms": [{"platformName": "macos" if macos else "ios"}],
+            "targets": [{"name": name, "type": "regular"}, *([{"name": f"{name}Tests", "type": "test"}] if tests else [])],
+            "dependencies": [{"sourceControl": [{"identity": identity}]} for identity in remote]}
+    return {f"{folder}/Package.swift": swift or text, f"{folder}/dump.json": json.dumps(dump)}
 
 
 class XcodeCase(unittest.TestCase):

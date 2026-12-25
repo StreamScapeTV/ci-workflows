@@ -1,15 +1,11 @@
-"""Package tests and time limits of ci.yaml (Agent State NS-50.17): scripts/ci/xcode/test.sh, package_workspace.py and
-time_limit.py with stubbed xcodebuild."""
+"""Package tests of ci.yaml (Agent State NS-50.17): scripts/ci/xcode/test.sh and package_workspace.py with stubbed tools."""
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import sys
-import time
 import unittest
 
-from tests.xcode_fixture import ROOT, XcodeCase, package
+from tests.xcode_fixture import XcodeCase, package
 
 YAML = "xcode:\n  packages:\n    - Packages/Core\n    - Packages/Modules/*\n"
 
@@ -22,9 +18,9 @@ class Packages(XcodeCase):
     def setUp(self) -> None:
         super().setUp()
         self.files({**self.xcode_project("App"), "ci.yaml": YAML,
-                    "Packages/Core/Package.swift": package("Core"),
+                    **package("Packages/Core", "Core", remote=("alpha",)),
                     "Packages/Core/Package.resolved": pin("alpha", "1.0.0"),
-                    "Packages/Modules/Flux/Package.swift": package("Flux"),
+                    **package("Packages/Modules/Flux", "Flux"),
                     "Packages/Modules/Flux/Package.resolved": pin("beta", "2.0.0")})
         self.workspace = self.out / "package-tests.xcworkspace"
 
@@ -72,10 +68,10 @@ class Packages(XcodeCase):
         self.refused("Packages/None is not a package of ci.yaml xcode.packages", CI_TEST_SELECTORS="Packages/None")
 
     def test_a_package_without_macos_or_tests_fails_with_its_name(self) -> None:
-        self.files({"Packages/Modules/Flux/Package.swift": package("Flux", macos=False)})
+        self.files(package("Packages/Modules/Flux", "Flux", macos=False))
         self.refused("Packages/Modules/Flux declares no macOS platform")
-        self.files({"Packages/Modules/Flux/Package.swift": package("Flux", tests=False)})
-        self.refused("Packages/Modules/Flux declares no .testTarget")
+        self.files(package("Packages/Modules/Flux", "Flux", tests=False))
+        self.refused("Packages/Modules/Flux declares no test target")
 
     def test_a_package_that_is_not_there_fails(self) -> None:
         self.files({"ci.yaml": YAML + "    - Packages/Gone\n"})
@@ -91,48 +87,54 @@ class Packages(XcodeCase):
         done = self.run_script("xcode/test.sh", STUB_FAIL="build-for-testing")
         self.assertEqual((done.returncode, len(self.calls())), (65, 1), done.stderr)
 
+    def test_the_targets_are_those_the_toolchain_reads_not_those_the_text_seems_to_name(self) -> None:
+        manifest = ('// .testTarget(name: "GoneTests")\n.target(name: "Flux"),\n'
+                    '.testTarget(name: base + "Tests"),\n.testTarget(/* c */ name: "OtherTests")\n.macOS(.v15)\n')
+        dump = {"platforms": [{"platformName": "macos"}], "dependencies": [],
+                "targets": [{"name": "Flux", "type": "regular"}, {"name": "FluxTests", "type": "test"},
+                            {"name": "OtherTests", "type": "test"}]}
+        self.files({"Packages/Modules/Flux/Package.swift": manifest,
+                    "Packages/Modules/Flux/dump.json": json.dumps(dump)})
+        _, run = self.tested(CI_TEST_SELECTORS="Packages/Modules/Flux")
+        self.assertEqual([a for a in run if a.startswith("-only-testing")],
+                         ["-only-testing:FluxTests", "-only-testing:OtherTests"])
 
-class Limits(XcodeCase):
-    def test_the_limit_of_one_test_is_passed_to_the_test_run_only(self) -> None:
-        self.files({**self.xcode_project(), "ci.yaml": "xcode:\n  test_seconds: 300\n"})
-        self.passed(self.run_script("xcode/test.sh"))
-        build, run = self.calls()
-        self.assertNotIn("-test-timeouts-enabled", build)
-        self.assertEqual(run[run.index("-test-timeouts-enabled"):][:6],
-                         ["-test-timeouts-enabled", "YES", "-default-test-execution-time-allowance", "300",
-                          "-maximum-test-execution-time-allowance", "600"])
+    def test_a_package_whose_targets_cannot_be_read_fails_with_its_name(self) -> None:
+        (self.project / "Packages/Modules/Flux/dump.json").unlink()
+        self.files({})
+        self.refused("Packages/Modules/Flux cannot be read")
 
-    def test_a_call_within_its_limit_keeps_its_arguments_and_exit_code(self) -> None:
-        self.files(self.xcode_project())
-        self.passed(self.run_script("xcode/build.sh"))
-        unlimited = self.calls()
-        self.files({"ci.yaml": "xcode:\n  build_minutes: 60\n"})
-        self.passed(self.run_script("xcode/build.sh"))
-        self.assertEqual(self.calls(), unlimited)
-        self.assertEqual(self.run_script("xcode/build.sh", STUB_FAIL="build").returncode, 65)
+    def test_a_run_that_executes_no_test_fails(self) -> None:
+        done = self.run_script("xcode/test.sh", STUB_NO_TESTS="CoreTests FluxTests")
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("no test ran", done.stdout + done.stderr)
 
-    def limited(self, program: str, seconds: int) -> subprocess.CompletedProcess:
-        report = self.tmp / "report"
-        return subprocess.run([sys.executable, str(ROOT / "scripts/ci/xcode/time_limit.py"), "--seconds", str(seconds),
-                               "--report", str(report), "--", "sh", "-c", program], capture_output=True, text=True,
-                              timeout=60, env={k: v for k, v in os.environ.items() if k != "CI_REPORT_FILE"})
+    def test_each_selected_package_must_run_a_test(self) -> None:
+        both = "Packages/Core Packages/Modules/Flux"
+        done = self.run_script("xcode/test.sh", STUB_NO_TESTS="FluxTests", CI_TEST_SELECTORS=both)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("no test ran in Packages/Modules/Flux", done.stdout + done.stderr)
+        self.tested(STUB_NO_TESTS="FluxTests")  # the whole suite ran tests
 
-    def test_a_call_over_its_limit_is_stopped_and_names_the_last_test(self) -> None:
-        program = ("echo \"Test Case '-[A first]' started.\"; echo '◇ Test second() started.'; "
-                   "echo 'Test Suite X started'; echo waiting; sleep 40")
-        began = time.monotonic()
-        done = self.limited(program, 2)
-        self.assertEqual(done.returncode, 124, done.stderr)
-        self.assertLess(time.monotonic() - began, 30)  # the sleeping child was stopped too
-        self.assertIn("waiting", done.stdout)
-        report = (self.tmp / "report").read_text()
-        self.assertIn('level=error rule="time-limit"', report)
-        self.assertIn("last test started: ◇ Test second() started.; last output: waiting", report)
+    def test_two_pins_of_one_dependency_fail_naming_both_files(self) -> None:
+        self.files({"Packages/Modules/Flux/Package.resolved": pin("alpha", "2.0.0")})
+        self.refused("alpha is pinned differently in Packages/Core/Package.resolved and "
+                     "Packages/Modules/Flux/Package.resolved")
 
-    def test_a_call_that_ends_in_time_is_not_reported(self) -> None:
-        done = self.limited("echo done; exit 3", 30)
-        self.assertEqual((done.returncode, done.stdout), (3, "done\n"))
-        self.assertFalse((self.tmp / "report").exists())
+    def test_trusted_plugins_need_every_remote_dependency_pinned(self) -> None:
+        self.files({"ci.yaml": YAML + "  package_plugins: trusted\n",
+                    **package("Packages/Modules/Flux", "Flux", remote=("gamma",))})
+        self.refused("Packages/Modules/Flux depends on gamma, which no Package.resolved pins")
+
+    def test_trusted_plugins_need_a_package_resolved(self) -> None:
+        for path in self.project.glob("Packages/**/Package.resolved"):
+            path.unlink()
+        self.files({"ci.yaml": "xcode:\n  package_plugins: trusted\n"})
+        for script in ("xcode/build.sh", "xcode/test.sh", "xcode/release.sh"):
+            done = self.run_script(script)
+            self.assertNotEqual(done.returncode, 0, script)
+            self.assertIn("needs a tracked Package.resolved", done.stderr, script)
+            self.assertEqual(self.calls(), [], script)
 
 
 if __name__ == "__main__":
