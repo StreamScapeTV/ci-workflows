@@ -185,7 +185,7 @@ class Runner:
     """Runs one command, streaming its scrubbed output into the stage log."""
 
     def __init__(self, log_path: Path, base_env: dict):
-        self.log = ci_run_stage.LogFile(log_path, ci_run_stage.secrets_from_environment())
+        self.log = ci_run_stage.LogFile(log_path, ci_run_stage.redactor_from_environment())
         self.env = {k: v for k, v in base_env.items()
                     if not k.startswith(("CI_SECRET_", "CI_REGISTRY_", "INPUT_", "ACTIONS_RUNTIME", "ACTIONS_ID_TOKEN"))}
 

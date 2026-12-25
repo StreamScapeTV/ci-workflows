@@ -25,6 +25,9 @@ import subprocess
 import sys
 from typing import Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import log_redact  # noqa: E402
+
 DIRECTORY_NAME = "central-apple-signing-v1"
 KEYCHAIN_NAME = "signing.keychain-db"
 ENV_PATH = "CI_SIGNING_KEYCHAIN"
@@ -58,6 +61,7 @@ class SigningKeychain:
     def create(self, password: str | None = None) -> str:
         """Create, unlock and set the timeout; the keychain is NOT added to any list. Returns its password."""
         self.password = password or secrets.token_urlsafe(36)
+        log_redact.register(self.password)  # before its first use: the job's log hides it (NS-37.12)
         self._run(["security", "create-keychain", "-p", self.password, str(self.path)])
         self.unlock()
         self._run(["security", "set-keychain-settings", "-lut", "21600", str(self.path)])

@@ -130,7 +130,8 @@ class WorkflowStructure(unittest.TestCase):
         release_only = set()
         for step in steps():
             used = secrets_in({k: v for k, v in step.items() if k != "name"}) - SETUP_SECRETS - TEST_SECRETS
-            if used:
+            # The log shippers hold every value of the job to replace it (NS-37.12); no stage script gets them.
+            if used and not step["name"].startswith("Start live log stream"):
                 self.assertTrue(step["name"].startswith("Release"), f"{step['name']} uses {used}")
                 release_only |= used
         self.assertTrue({"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FORGEJO_REGISTRY_TOKEN", "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64",
@@ -142,6 +143,17 @@ class WorkflowStructure(unittest.TestCase):
                 self.assertLess(names().index(step["name"]), first_release if step["name"] != "Wait for lint" else len(names()))
         for n in ("Start lint in the background", "Run build", "Run test"):
             self.assertLess(names().index(n), first_release)
+
+    def test_every_log_stream_gets_every_secret_a_step_of_the_job_gets(self):
+        streams = [step for step in steps() if step["name"].startswith("Start live log stream")]
+        self.assertEqual(len(streams), len(OPS))
+        for step in streams:
+            self.assertEqual(step["env"], streams[0]["env"], step["name"])
+            self.assertTrue(all(name.startswith("CI_SECRET_") for name in step["env"]))
+        # the ci.yaml check gets the word "set" in place of each value
+        given = set().union(*(secrets_in(step) for step in steps()
+                              if step not in streams and step["name"] != "Release: check the secrets ci.yaml names"))
+        self.assertEqual(given - secrets_in(streams[0]["env"]), set())
 
     def test_only_the_web_target_gets_the_cloudflare_credentials(self):
         env = [s for s in steps() if s["name"] == "Release: build the signed release file once"][0]["env"]

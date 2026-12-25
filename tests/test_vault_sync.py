@@ -33,12 +33,10 @@ RELEASE_NAMES = [
 SOURCES = {**{n: n for n in RELEASE_NAMES}, "REGISTRY_USERNAME": "FORGEJO_REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN": "FORGEJO_REGISTRY_TOKEN"}
 BACKUP_NAMES = ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_REGION", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"]
 SOURCES.update({n: n for n in BACKUP_NAMES})
-# The FINANCE_ Android upload key (owner, 24 Dec 2026) and its repository list (a variable); no other upload keystore goes into the vault.
+# The FINANCE_ Android upload key (owner, 24 Dec 2026); no other upload keystore goes into the vault.
 FINANCE_KEY_NAMES = [f"FINANCE_ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
 SOURCES.update({n: n for n in FINANCE_KEY_NAMES})
 ALLOWED = [*RELEASE_NAMES, "REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN", *BACKUP_NAMES, *FINANCE_KEY_NAMES]
-VARIABLE = "FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES"
-ALLOWED.append(VARIABLE)
 # The RevenueCat public SDK keys (owner, 24 Dec 2026), under the same names here and in the vault.
 REVENUECAT_NAMES = ["REVENUECAT_IOS_KEY", "REVENUECAT_ANDROID_KEY", "FINANCE_REVENUECAT_IOS_KEY", "FINANCE_REVENUECAT_ANDROID_KEY",
                     "INFRANIVO_INFRA_REVENUECAT_IOS_KEY", "INFRANIVO_INFRA_REVENUECAT_ANDROID_KEY"]
@@ -92,9 +90,7 @@ class VaultSyncWorkflowTests(unittest.TestCase):
         copies = [s for s in steps if s.get("name", "").startswith("Copy ")]
         self.assertEqual([s["name"] for s in copies], [f"Copy {n}" for n in ALLOWED])
         for name, step in zip(ALLOWED, copies):
-            # Between commas: agent-client redacts vault values, so the plain repository name must not be one.
-            source = f"vars.{name} && format(',{{0}},', vars.{name}) || ''" if name == VARIABLE else "secrets.%s" % SOURCES[name]
-            self.assertEqual(step["env"]["VAULT_VALUE"], "${{ %s }}" % source)
+            self.assertEqual(step["env"]["VAULT_VALUE"], "${{ secrets.%s }}" % SOURCES[name])
             self.assertEqual(step["if"], "${{ contains(steps.names.outputs.names, ',%s,') }}" % name)
             self.assertEqual(step["run"], f"python3 central-ci/scripts/ci/vault_sync.py set {name}")
         # Only the copy steps see a release secret or the client key; the check step sees neither.

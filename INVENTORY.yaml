@@ -41,6 +41,7 @@ scripts:
   apple_manual_signing: scripts/ci/apple_manual_signing.py
   ci_registry_auth: scripts/ci/ci_registry_auth.py
   ci_scrub_log: scripts/ci/ci_scrub_log.py
+  log_redact: scripts/ci/log_redact.py
   ci_release: scripts/ci/ci_release.py
   set_version: scripts/ci/set-version.sh
   changelog: scripts/ci/changelog.py

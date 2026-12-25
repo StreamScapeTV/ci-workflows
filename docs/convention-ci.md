@@ -107,8 +107,9 @@ Agent State imports them and deduplicates findings by fingerprint. The same scri
 machine: in the project folder, `<ci-workflows copy>/scripts/ci/<kind>/quality.sh`.
 
 Every `scripts/ci/<kind>/quality.sh` sources `scripts/ci/quality-common.sh`, which runs over the tracked files
-(`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages),
-**osv-scanner** (known vulnerabilities of the dependencies) and **gitleaks** (secrets in the Git history, redacted).
+(`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages) and
+**osv-scanner** (known vulnerabilities of the dependencies). Nothing scans the source for secrets: Gitleaks was removed
+(owner, 25 Dec 2026, CW#1321).
 The kind adds its own analyzers, each with the project's own configuration file; an architecture tool runs only when
 the project has its configuration:
 
@@ -127,9 +128,9 @@ git-ignored path, so a run in a project folder that holds agent worktrees report
 (`--force-exclude`), detekt and dependency-cruiser are given the tracked files of their languages, and `dart analyze` the
 top-level folders that hold tracked Dart files (so the `analysis_options.yaml` excludes still apply). A tool that walks
 the folder skips the git-ignored paths: ESLint by `--ignore-pattern` from the same helper, ruff, knip and osv-scanner
-by themselves. gitleaks reads the history of the checked-out commit (`--log-opts=HEAD`), not the agent branches. A
+by themselves. A
 finding a tool still reports in a project file that is not tracked (custom_lint takes no paths) is dropped when the
-SARIF files are written; gitleaks findings are kept, as they may name a file deleted since.
+SARIF files are written.
 
 Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
 as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.
@@ -137,7 +138,7 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 ### Output contract
 
 * Every analyzer that ran writes **one SARIF 2.1.0 file** to `${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif` in the
-  project folder. `<analyzer>` is a short stable name: `lizard`, `cpd`, `osv`, `gitleaks`, `flutter-analyze`,
+  project folder. `<analyzer>` is a short stable name: `lizard`, `cpd`, `osv`, `flutter-analyze`,
   `custom-lint`, `swiftlint`, `periphery`, `detekt`, `eslint`, `knip`, `dependency-cruiser`, `ruff`, `vulture`,
   `import-linter`. Tools without SARIF output (lizard, `dart analyze`, custom_lint, CPD XML, the Code Climate JSON of
   knip and Periphery, ESLint JSON, dependency-cruiser JSON, import-linter, vulture) are converted by
@@ -151,8 +152,16 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
   it covered the whole project without reporting files it could not analyze), `results`, `sarif` (file name, `null`
   when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
   names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
+* A file an analyzer could not read is never left out silently: the stage log prints
+  `quality: <analyzer>: not analyzed: <file>: <why>` for each, the analyzer's `note` in `summary.json` names them,
+  `complete` is `false`, and its run in `report.json` is incomplete (`outcome` `failed`), so Agent State does not take
+  a finding that is missing there as solved. The findings in the other files are kept, and the stage does not fail.
+* PMD CPD's Dart lexer (7.30.0) stops at valid code inside `${…}`, such as `${pair.$1}`, a `{…}` literal or a `'…$'`,
+  and would leave the whole file out. So CPD reads a view of the Dart files (`scripts/ci/cpd_dart_view.py`, in a
+  temporary folder; the repository is not touched): each string that interpolates is replaced by a string of its hash
+  on the same lines. CPD compares a string as one token, so equal strings stay equal and no line number moves.
 * A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
-* lizard, osv-scanner and gitleaks, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
+* lizard and osv-scanner, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
   (amd64/arm64), on a developer machine and on a hosted runner (`actions/quality-tools` runs the same installer, with
   PMD): the versions and sha256 checksums are pinned in `scripts/ci/quality-tools.tsv`, the files go to
   `${XDG_CACHE_HOME:-$HOME/.cache}/ci-quality-tools/<tool>-<version>/` (lizard into a venv there) and are reused; no
@@ -242,6 +251,16 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
   exists other than the tag the release is built from. For the stores see "A repeated release" below. For OCI releases, the registry refuses an existing image or chart version.
 
+## What a job's log hides (Agent State NS-37.12)
+
+The literal secret values of the job, in their escaped, URL-quoted and base64 forms, and nothing that only looks like a
+secret. `scripts/ci/log_redact.py` holds the rules. On GitHub the log shipper copies each stage log and report file line by
+line into `ci-work/sent/` with the values replaced, and Alloy reads only those copies. Its values are the `CI_SECRET_*`
+variables of the step that starts the stream (every secret a step of the job gives to a stage or its setup; a new secret is
+added there) and the register, the file `CI_LOG_SECRETS_FILE`: one JSON string per line. A script registers a value it makes
+before its first use, with `printf '%s' "$value" | python3 …/log_redact.py register` or `log_redact.register(value)`;
+without the variable nothing happens. A register that cannot be read fails the job and nothing more is sent.
+
 ## ci.yaml: another secret behind a standard name (Agent State NS-45.3, owner 25 Dec 2026, CW#1317)
 
 A project may say which existing secret stands behind a standard secret name, in an optional `ci.yaml` in the root of its
@@ -256,8 +275,8 @@ Names only, never values; any existing secret name, there is no naming rule. Wit
 list, nothing changes. It is read at the commit that is built, by one script, `scripts/ci/ci_yaml.py`, for every kind and
 for a project's own `.ci` scripts too: GitHub looks the named secret up (one step gives out the names, each step that
 takes a secret reads `secrets[<mapped or default name>]`), a machine's job sets the standard variable from the named
-vault secret (agent-client runs the stage through `ci_yaml.py exec`). A mapping wins over the `FINANCE_` and `DIRECTUS_`
-upload-key repository lists.
+vault secret (agent-client runs the stage through `ci_yaml.py exec`). A mapping wins over the `DIRECTUS_`
+upload-key repository list.
 
 - **Standard names:** `DIRECTUS_LICENSE_KEY` (test stage) and, of the release stage, `APP_STORE_CONNECT_KEY_ID`,
   `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`, the six
@@ -398,23 +417,19 @@ than this script fails the android ui-test on GitHub.
 
 | target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
 | --- | --- | --- | --- | --- | --- |
-| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; with `FINANCE_` in the same way for a repository listed in `FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES`, which fails when one of its secrets is missing and never takes another app's key; the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own, except a repository of the `FINANCE_` list (below) |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own, except a project whose `ci.yaml` maps these names (below) |
 | ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | simulator `CI_DEVICE` (else iPhone 16) | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with manual signing (`apple_manual_signing.py`, [apple-signing-keychain.md](apple-signing-keychain.md); export options from `ios/ExportOptions.plist`) → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`); the bundle id registered in the Apple account |
 | macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
 | windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
 | linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `-d linux` (under `xvfb-run` without a display) | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
 | web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
 
-- **The `FINANCE_` upload key on a machine:** an agent-client job gets every vault value as an environment variable, but not
-  the repository variables of GitHub. So the vault also holds `FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES`, the same list.
-  A name `ci.yaml` maps (above) is taken first, in any repository, from its standard variable; all four names must then
-  be there. Otherwise `publish/android-upload-key.sh`, sourced by `release.sh` for the appbundle build only, acts when the `owner/name` of
-  `origin` is in that list and the environment holds `FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`, `…_KEYSTORE_PASSWORD`,
-  `…_KEY_ALIAS` and `…_KEY_PASSWORD`: it writes the keystore with mode 600 into a new temporary folder, sets the
-  `CI_ANDROID_PLAY_UPLOAD_*` variables for that build and removes the folder when the build ends, also when it fails or the
-  job is stopped (not on a `SIGKILL`). With only some of the four the release fails; with none, in any other repository, or
-  when `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set (GitHub), nothing changes and the machine's own key signs.
-  `vault-sync.yml` copies the five names; agent-client redacts their values in every job's log.
+- **A mapped upload key on a machine:** when `ci.yaml` maps a name of the upload key (above), `publish/android-upload-key.sh`,
+  sourced by `release.sh` for the appbundle build only, takes all four from their standard variables: it writes the keystore
+  with mode 600 into a new temporary folder, sets the `CI_ANDROID_PLAY_UPLOAD_*` variables for that build and removes the
+  folder when the build ends, also when it fails or the job is stopped (not on a `SIGKILL`). With only some of the four the
+  release fails; with no mapping, or when `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set (GitHub), nothing changes and
+  the machine's own key signs.
 - **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
   `<package>_<version>_amd64.deb`. With a build number (`options.build_number`) the version there is `<version>.<build>` for
   MSIX and `<version>-<build>` for Debian, so every build of a version has its own package.
@@ -525,7 +540,7 @@ step alone is a pipeline with that one stage.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
-  `Release`, which come after build and test; lint, build and test never see them. A flutter release gets only its target's
+  `Release`, which come after build and test; lint, build and test never see them (the log shippers hold them, to replace them). A flutter release gets only its target's
   (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
   artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
   image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in

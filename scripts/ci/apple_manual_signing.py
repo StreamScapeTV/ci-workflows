@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 
 import apple_credential_preflight as preflight
+import log_redact
 import repository_apple_physical_device as signing
 
 API = "https://api.appstoreconnect.apple.com/v1"
@@ -239,6 +240,7 @@ def token(directory: Path) -> str:
     """A JWT for the API key; the key is in ``directory`` only while it is made."""
     try:
         key = base64.b64decode("".join(os.environ["APP_STORE_CONNECT_API_KEY_P8_BASE64"].split()), validate=True)
+        log_redact.register(key.decode("utf-8", "replace"))  # the decoded key (NS-37.12)
         preflight._write_secret(directory / "api.p8", key, limit=preflight.MAX_P8_BYTES)
         return preflight._jwt(directory / "api.p8", os.environ["APP_STORE_CONNECT_KEY_ID"],
                               os.environ["APP_STORE_CONNECT_ISSUER_ID"])

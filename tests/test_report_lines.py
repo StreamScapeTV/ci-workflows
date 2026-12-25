@@ -180,10 +180,8 @@ class TheLine(Checkout):
         self.assertTrue(msg.endswith('\\" [cut]'))
         self.assertLessEqual(len(value.split('test="')[1].split('"')[0]), 256)
 
-    def test_a_private_key_is_replaced_to_its_end_or_the_end_of_the_message(self):
-        key = "-----BEGIN RSA PRIVATE KEY-----\nMIIsecret\n-----END RSA PRIVATE KEY-----"
-        self.assertEqual(self.one(f"a {key} b"), 'level=error msg="a [redacted private key] b"')
-        self.assertNotIn("MIIsecret", self.one("a -----BEGIN PRIVATE KEY-----\nMIIsecret"))
+    def test_text_is_hidden_by_no_pattern_here(self):  # NS-37.12: the job's values are replaced where the line is sent
+        self.assertEqual(self.one("token=abc -----BEGIN PRIVATE KEY-----"), 'level=error msg="token=abc -----BEGIN PRIVATE KEY-----"')
 
     def test_lines_go_to_the_report_file_and_only_there(self):
         target = self.tmp / "report"
