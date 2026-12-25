@@ -1,0 +1,287 @@
+"""The screenshots stage (Agent State NS-55): the shared script and the upload, against a local stand-in of the bucket."""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("screenshots_upload", ROOT / "scripts/ci/screenshots_upload.py")
+upload = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(upload)
+
+KEY_ID, SECRET = "stand-in-key-id", "stand-in-secret-value"
+COMMIT, LATER = "a" * 40, "b" * 40
+BACKUP = "backups/agent-state/2026-12-24.dump"
+
+
+class StandIn(BaseHTTPRequestHandler):
+    """Objects in memory; a request whose signature does not fit the key is refused."""
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status: int, body: bytes = b""):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_call(self):
+        store = self.server
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        key = urllib.parse.unquote(self.path).removeprefix("/pictures/")
+        store.requests.append((self.command, key))
+        headers = {n: self.headers[n] for n in self.headers["Authorization"].split("SignedHeaders=")[1].split(",")[0].split(";")}
+        expected = upload.sign(self.command, self.path, headers, hashlib.sha256(body).hexdigest(), "us-east-1", KEY_ID, SECRET)
+        if expected != self.headers["Authorization"]:
+            return self.reply(403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>")
+        if store.refuse:
+            status = 404 if store.refuse == "NoSuchBucket" else 403
+            return self.reply(status, f"<Error><Code>{store.refuse}</Code><Message>secret detail</Message></Error>".encode())
+        if store.no_list and self.command in ("GET", "PUT"):
+            # A key that may not list is refused, not told "not found", for an object that is not there.
+            wanted = urllib.parse.unquote(self.headers.get("x-amz-copy-source", "")).removeprefix("/pictures/")
+            wanted = wanted or (key if self.command == "GET" else "")
+            if wanted and wanted not in store.objects:
+                return self.reply(403, b"<Error><Code>AccessDenied</Code></Error>")
+        if store.broken and self.command == "PUT" and key.endswith(store.broken):
+            return self.reply(400, b"<Error><Code>IncompleteBody</Code><Message>secret detail</Message></Error>")
+        if self.command == "PUT" and (source := self.headers.get("x-amz-copy-source")):
+            source = urllib.parse.unquote(source).removeprefix("/pictures/")
+            if source not in store.objects:
+                return self.reply(404, b"<Error><Code>NoSuchKey</Code></Error>")
+            store.objects[key] = store.objects[source]
+            return self.reply(200, b"<CopyObjectResult/>")
+        if self.command == "PUT":
+            store.objects[key] = body
+        elif self.command == "DELETE":
+            store.objects.pop(key, None)
+            return self.reply(204)
+        elif key not in store.objects:
+            return self.reply(404, b"<Error><Code>NoSuchKey</Code></Error>")
+        self.reply(200, store.objects[key] if self.command == "GET" else b"")
+
+    do_GET = do_PUT = do_DELETE = handle_call
+
+
+class StandInTest(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+        self.server.objects, self.server.requests, self.server.broken = {BACKUP: b"the backup"}, [], ""
+        self.server.refuse, self.server.no_list = "", False
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.env = {"BACKUP_S3_ENDPOINT": f"http://127.0.0.1:{self.server.server_port}", "BACKUP_S3_BUCKET": "pictures",
+                    "BACKUP_S3_REGION": "", "BACKUP_S3_ACCESS_KEY_ID": KEY_ID, "BACKUP_S3_SECRET_ACCESS_KEY": SECRET}
+
+    def out(self, pictures: dict) -> Path:
+        out = Path(tempfile.mkdtemp(dir=self.work))
+        for name, content in pictures.items():
+            path = out / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        return out
+
+    def run_upload(self, pictures: dict, commit=COMMIT, whole=True):
+        return upload.upload(self.out(pictures), "example", commit, whole, self.env)
+
+    def objects(self, folder: str) -> dict:
+        prefix = f"{folder}/example/iphone/"
+        return {k.removeprefix(prefix): v for k, v in self.server.objects.items() if k.startswith(prefix)}
+
+    def index(self) -> dict:
+        return json.loads(self.objects("screenshots")["index.json"])["pictures"]
+
+
+class UploadTests(StandInTest):
+    def test_first_second_and_third_run_keep_the_newest_and_the_one_before(self):
+        route = "iphone/accounts/[id]@dark.png"
+        for number, commit in ((1, COMMIT), (2, LATER), (3, LATER)):
+            self.run_upload({route: f"run {number}".encode()}, commit)
+        self.assertEqual(self.objects("screenshots")["accounts/[id]@dark.png"], b"run 3")
+        self.assertEqual(self.objects("screenshots-previous"), {"accounts/[id]@dark.png": b"run 2"})
+        entry = self.index()["accounts/[id]@dark.png"]
+        self.assertEqual(entry["commit"], LATER)
+        datetime.datetime.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ")
+        document = json.loads(self.objects("screenshots")["index.json"])
+        self.assertEqual((document["project"], document["device"]), ("example", "iphone"))
+
+    def test_a_whole_run_moves_a_removed_screen_and_a_run_of_one_route_does_not(self):
+        self.run_upload({"iphone/settings.png": b"s", "iphone/settings/about.png": b"a"})
+        self.run_upload({"iphone/settings.png": b"s2"}, LATER, whole=False)
+        self.assertEqual(sorted(self.index()), ["settings.png", "settings/about.png"])
+        self.assertEqual(self.index()["settings/about.png"]["commit"], COMMIT)
+        self.run_upload({"iphone/settings.png": b"s3"}, LATER)
+        self.assertEqual(sorted(self.index()), ["settings.png"])
+        self.assertNotIn("settings/about.png", self.objects("screenshots"))
+        self.assertEqual(self.objects("screenshots-previous")["settings/about.png"], b"a")
+
+    def test_the_pictures_of_an_issue_never_replace_those_of_the_integration_branch(self):
+        self.run_upload({"iphone/accounts.png": b"main"})
+        shot = "iphone/accounts@412-menu-open.png"
+        self.assertTrue(upload.safe_picture("accounts@dark@412-menu-open.png"))
+        for content in (b"one", b"two"):
+            upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7")
+        folder = "screenshots/example/issues/EX#7/iphone"
+        self.assertEqual(self.server.objects[f"{folder}/accounts@412-menu-open.png"], b"two")
+        self.assertEqual(self.server.objects[f"{folder}/previous/accounts@412-menu-open.png"], b"one")
+        self.assertEqual(list(json.loads(self.server.objects[f"{folder}/index.json"])["pictures"]),
+                         ["accounts@412-menu-open.png"])
+        self.assertEqual(self.objects("screenshots")["accounts.png"], b"main")
+        self.assertEqual(list(self.index()), ["accounts.png"])
+        for key in ("../x", "a/b"):
+            with self.subTest(key=key), self.assertRaises(upload.UploadError):
+                upload.issue_key(key, "")
+
+    def test_nothing_outside_the_two_folders_is_touched_or_listed(self):
+        self.server.objects["screenshots/example/iphone/index.json"] = json.dumps(
+            {"pictures": {"../../../" + BACKUP: {}, "/etc.png": {}}}).encode()
+        self.run_upload({"iphone/index.png": b"x"})
+        self.run_upload({"iphone/index.png": b"y"})
+        self.assertEqual(self.server.objects[BACKUP], b"the backup")
+        for method, key in self.server.requests:
+            self.assertTrue(key.startswith(("screenshots/", "screenshots-previous/")), (method, key))
+            self.assertNotIn("..", key)
+        with self.assertRaises(upload.UploadError):
+            upload.Bucket(self.env).call("DELETE", BACKUP)
+
+    def test_an_upload_that_breaks_off_keeps_the_old_picture_and_says_which_are_new(self):
+        self.run_upload({"iphone/a.png": b"a", "iphone/b.png": b"b"})
+        self.server.broken = "screenshots/example/iphone/b.png"
+        with self.assertRaises(upload.UploadError) as raised:
+            self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b2"}, LATER)
+        self.assertEqual(self.objects("screenshots")["b.png"], b"b")
+        self.assertEqual({k: v["commit"] for k, v in self.index().items()}, {"a.png": LATER, "b.png": COMMIT})
+        self.assertIn("IncompleteBody", str(raised.exception))
+        self.assertNotIn("secret", str(raised.exception))
+
+    def test_a_key_that_may_not_list_uploads_the_first_and_the_second_time(self):
+        self.server.no_list = True
+        self.run_upload({"iphone/a.png": b"a"})
+        self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b"}, LATER)
+        self.assertEqual(self.objects("screenshots")["a.png"], b"a2")
+        self.assertEqual(self.objects("screenshots-previous"), {"a.png": b"a"})
+        self.assertEqual(sorted(self.index()), ["a.png", "b.png"])
+
+    def test_a_refusal_names_the_operation_and_the_code_and_nothing_else(self):
+        for code in ("AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId", "NoSuchBucket"):
+            self.server.refuse, self.server.requests = code, []
+            with self.subTest(code=code), self.assertRaises(upload.UploadError) as raised:
+                self.run_upload({"iphone/a.png": b"a"})
+            message = str(raised.exception)
+            operation = "PUT" if code == "AccessDenied" else "GET"
+            status = 404 if code == "NoSuchBucket" else 403
+            self.assertTrue(message.startswith(f"{operation} screenshots/example/iphone/"), message)
+            self.assertTrue(message.endswith(f": {status} {code}"), message)
+            for private in (KEY_ID, SECRET, "secret", "127.0.0.1", "pictures/"):
+                self.assertNotIn(private, message)
+        # Refused altogether: nothing was written, so the index is not written either.
+        self.server.refuse, self.server.requests = "AccessDenied", []
+        with self.assertRaises(upload.UploadError):
+            self.run_upload({"iphone/a.png": b"a"})
+        self.assertNotIn(("PUT", "screenshots/example/iphone/index.json"), self.server.requests)
+
+    def test_a_name_that_is_no_route_or_device_uploads_nothing(self):
+        for pictures in ({"iphone/.hidden.png": b"x"}, {"watch/a.png": b"x"}, {"iphone/a b.png": b"x"}):
+            with self.subTest(pictures=list(pictures)), self.assertRaises(upload.UploadError):
+                self.run_upload(pictures)
+        self.assertEqual(self.server.requests, [])
+
+    def test_the_signature_is_that_of_the_published_s3_example(self):
+        # "GET Object" of the S3 documentation of signature version 4, with its published example key.
+        empty = hashlib.sha256(b"").hexdigest()
+        headers = {"host": "examplebucket.s3.amazonaws.com", "range": "bytes=0-9", "x-amz-content-sha256": empty,
+                   "x-amz-date": "20130524T000000Z"}
+        signed = upload.sign("GET", "/test.txt", headers, empty, "us-east-1", "AKIA" + "IOSFODNN7EXAMPLE",
+                             "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY")
+        self.assertTrue(signed.endswith("Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"), signed)
+
+
+class ScriptTests(StandInTest):
+    """scripts/ci/<kind>/screenshots.sh in a checkout with a project script of its own."""
+
+    PROJECT = """#!/usr/bin/env bash
+mkdir -p "$2/android-phone"
+printf 'picture' > "$2/android-phone/settings.png"
+echo "$1 ${*:3} key=${BACKUP_S3_SECRET_ACCESS_KEY:-none}" > "${CI_OUT}/called"
+if test -n "${SCREENSHOT_STEPS:-}"; then cat "${SCREENSHOT_STEPS}" > "${CI_OUT}/steps"; fi
+if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; exit 1; fi
+"""
+
+    def checkout(self, script: str | None) -> Path:
+        source = Path(tempfile.mkdtemp(dir=self.work))
+        git = ["git", "-C", str(source), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(["git", "init", "-q", str(source)], check=True)
+        subprocess.run([*git, "remote", "add", "origin", "https://example.invalid/owner/example.git"], check=True)
+        if script:
+            (source / "tools").mkdir()
+            (source / "tools/screenshots.sh").write_text(script)
+            (source / "tools/screenshots.sh").chmod(0o755)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        return source
+
+    def stage(self, source: Path, kind="flutter", **env):
+        self.ci_out = Path(tempfile.mkdtemp(dir=self.work))
+        self.report = self.ci_out / "report.log"
+        environment = {**os.environ, **self.env, "CI_OUT": str(self.ci_out), "CI_REPORT_FILE": str(self.report),
+                       "CI_PRODUCT_TARGET": "", "CI_TEST_SELECTORS": "", "CI_OPTIONS_JSON": "{}", **env}
+        return subprocess.run(["bash", str(ROOT / "scripts/ci" / kind / "screenshots.sh")], cwd=source, env=environment,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_it_draws_with_the_target_and_routes_and_uploads_without_giving_the_project_the_key(self):
+        done = self.stage(self.checkout(self.PROJECT), CI_TEST_SELECTORS="/settings /accounts")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.ci_out / "called").read_text(), "android /settings /accounts key=none\n")
+        self.assertEqual(self.server.objects["screenshots/example/android-phone/settings.png"], b"picture")
+        self.assertNotIn(SECRET, done.stdout + done.stderr)
+
+    def test_the_steps_reach_the_project_as_a_file_and_their_pictures_go_to_the_issue(self):
+        steps = [{"step": 412, "route": "/accounts", "actions": [{"do": "shot", "name": "a"}]}]
+        self.server.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"gone.png": {}}}'
+        done = self.stage(self.checkout(self.PROJECT), CI_OPTIONS_JSON=json.dumps(
+            {"project": "example", "screenshot_steps": steps, "screenshot_issue": "EX#7"}))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads((self.ci_out / "steps").read_text()), steps)
+        self.assertIn("screenshots/example/issues/EX#7/android-phone/settings.png", self.server.objects)
+        self.assertIn(b"gone.png", self.server.objects["screenshots/example/android-phone/index.json"])
+
+    def test_an_issue_without_a_step_to_draw_asks_for_no_screen_at_all(self):
+        self.stage(self.checkout(self.PROJECT), CI_OPTIONS_JSON='{"screenshot_issue": "EX#7", "screenshot_steps": []}')
+        self.assertEqual(json.loads((self.ci_out / "steps").read_text()), [])
+
+    def test_a_failed_screen_fails_the_stage_and_the_others_are_uploaded(self):
+        source = self.checkout(self.PROJECT)
+        (source / "broken").touch()
+        self.server.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"accounts.png": {}}}'
+        self.server.objects["screenshots/example/android-phone/accounts.png"] = b"old"
+        done = self.stage(source)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.server.objects["screenshots/example/android-phone/settings.png"], b"picture")
+        self.assertEqual(self.server.objects["screenshots/example/android-phone/accounts.png"], b"old")
+        self.assertIn('level=error rule="screenshots" msg="android-phone/accounts.png: Not on screen"', self.report.read_text())
+
+    def test_the_target_of_the_request_and_of_an_xcode_project(self):
+        source = self.checkout(self.PROJECT)
+        self.stage(source, CI_PRODUCT_TARGET="macos")
+        self.assertTrue((self.ci_out / "called").read_text().startswith("macos "))
+        self.stage(source, kind="xcode")
+        self.assertTrue((self.ci_out / "called").read_text().startswith("ios "))
+
+    def test_a_project_without_the_script_is_skipped(self):
+        self.assertEqual(self.stage(self.checkout(None)).returncode, 78)
+        self.assertEqual(self.server.requests, [])
+

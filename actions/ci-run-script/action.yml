@@ -53,7 +53,7 @@ runs:
         mkdir -p "${RUNNER_TEMP}/ci-work" "${RUNNER_TEMP}/ci-out"
         log="${RUNNER_TEMP}/ci-work/stage.log"
         touch "${log}" && chmod 600 "${log}"
-        [[ "${KIND}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ && "${STAGE}" =~ ^(ui-test|quality)$ ]] \
+        [[ "${KIND}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ && "${STAGE}" =~ ^(ui-test|quality|screenshots)$ ]] \
           || { echo "unknown kind or stage" >&2; exit 2; }
         script="${GITHUB_WORKSPACE}/central-ci/scripts/ci/${KIND}/${STAGE}.sh"
         if git -C source ls-files -s -- ".ci/${STAGE}.sh" | grep -q '^100755 '; then
@@ -62,10 +62,10 @@ runs:
         fi
         export CI_OUT="${RUNNER_TEMP}/ci-out"
         test -z "${STARTED_DEVICE}" || export CI_DEVICE="${STARTED_DEVICE}"
-        # ui-test has a report (NS-37.6), a stream of its own; quality writes none
+        # ui-test and screenshots have a report (NS-37.6), a stream of its own; quality writes none
         export CI_REPORT_TOOL="${GITHUB_WORKSPACE}/central-ci/scripts/ci/report_lines.py"
         unset CI_REPORT_FILE
-        if test "${STAGE}" = ui-test; then export CI_REPORT_FILE="${RUNNER_TEMP}/ci-work/report.log"; fi
+        if test "${STAGE}" != quality; then export CI_REPORT_FILE="${RUNNER_TEMP}/ci-work/report.log"; fi
         (
           cd source
           if test -n "${AUTH_HOME}"; then export HOME="${AUTH_HOME}"; fi

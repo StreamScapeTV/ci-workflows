@@ -8,16 +8,17 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 ## Shape
 
 - **One pipeline workflow for every kind:** `.github/workflows/ci-pipeline.yml` runs `lint`, `build`, `test` and `release`,
-  one stage or several (see "One pipeline job"). `quality` and `ui-test` are the two single operations outside it, each a
-  workflow per kind, `.github/workflows/<kind>-quality.yml` and `<kind>-ui-test.yml`, dispatchable and reusable:
+  one stage or several (see "One pipeline job"). `quality`, `ui-test` and `screenshots` are the single operations outside it,
+  each a workflow per kind, `.github/workflows/<kind>-quality.yml`, `<kind>-ui-test.yml` and `<kind>-screenshots.yml`,
+  dispatchable and reusable:
 
-  | kind | lint | build | test | release | ui-test | quality |
-  | --- | --- | --- | --- | --- | --- | --- |
-  | flutter | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare | ✓ | ✓ |
-  | xcode | ✓ | ✓ | ✓ | ✓ archive + TestFlight | ✓ | ✓ |
-  | swiftpm | ✓ | ✓ | ✓ | – (no release stage) | – | ✓ |
-  | gradle | ✓ | ✓ | ✓ | ✓ bundle + Play | ✓ | ✓ |
-  | node, python, dotnet | ✓ | ✓ | ✓ | ✓ image + Helm chart (`actions/ci-release`) | – | ✓ |
+  | kind | lint | build | test | release | ui-test | quality | screenshots |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | flutter | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare | ✓ | ✓ | ✓ |
+  | xcode | ✓ | ✓ | ✓ | ✓ archive + TestFlight | ✓ | ✓ | ✓ |
+  | swiftpm | ✓ | ✓ | ✓ | – (no release stage) | – | ✓ | – |
+  | gradle | ✓ | ✓ | ✓ | ✓ bundle + Play | ✓ | ✓ | ✓ |
+  | node, python, dotnet | ✓ | ✓ | ✓ | ✓ image + Helm chart (`actions/ci-release`) | – | ✓ | – |
 
   Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
   `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
@@ -27,7 +28,7 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   (`CI_PRODUCT_TARGET`, `CI_SCHEME`, `CI_DESTINATION`, `CI_TEST_PLAN`, `CI_TEST_SELECTORS`, `CI_VERSION`,
   `CI_BUILD_NUMBER`, `CI_OUT`). Exit 78 reports a stage skipped. Everything shared stays in YAML and the composite
   actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node, setup-python), the Loki log
-  stream, and running the script with its log. `<kind>-quality` and `<kind>-ui-test` call the reusable `ci-kind-stage.yml`.
+  stream, and running the script with its log. `<kind>-quality`, `<kind>-ui-test` and `<kind>-screenshots` call the reusable `ci-kind-stage.yml`.
 - **Test selectors:** `options.test_selectors` reaches `test.sh` as `CI_TEST_SELECTORS`, split at spaces; empty runs the
   whole suite. A selector is a test file or folder (flutter), a file or node id (pytest), an argument of the project's
   `npm test` script (node; its runner must accept it and fail on no match), part of a fully qualified test name (dotnet,
@@ -44,7 +45,7 @@ The failed tests, errors and warnings of a step come from the report of the tool
 `scripts/ci/report_lines.py` is the one program that reads reports and writes the lines (logfmt: `level`, `test` or `rule`,
 `file`, `line`, `msg`, and a last `level=info report=...` line with the numbers); its formats are in
 `report_readers.py`. The lines go to the file `CI_REPORT_FILE`, else to the step's output. In `ci-pipeline.yml` (lint,
-build, test) and the ui-test of `ci-kind-stage.yml` that file is shipped as a Loki stream of its own with
+build, test) and the ui-test and screenshots of `ci-kind-stage.yml` that file is shipped as a Loki stream of its own with
 `step="report"`. A stage script takes the variable out of the environment of its tool, keeps the tool's exit code, and a
 tool that writes only its report leaves no text of its own.
 
@@ -61,6 +62,40 @@ tool that writes only its report leaves no text of its own.
 A node script has a report only when it is one command that begins with `eslint`, `jest`, `vitest` or `node --test`.
 A project's own `.ci/<step>.sh` gets `CI_REPORT_FILE` and `CI_REPORT_TOOL` (the program):
 `"$CI_REPORT_TOOL" junit build/results.xml`, or `"$CI_REPORT_TOOL" line error --rule r --file f --line 3 "message"`.
+
+## Screenshots stage (Agent State NS-55)
+
+`screenshots` draws every screen of an app and keeps the pictures in the bucket. It runs on demand, never on a push, as one
+job per target like `ui-test`: `<kind>-screenshots.yml` (flutter, xcode, gradle) with `options.product_target`, and the
+routes asked for in `options.test_selectors` (none: every screen). `scripts/ci/screenshots.sh` does the work for all kinds.
+
+**Steps of a walkthrough** (NS-55.8): `options.screenshot_steps` is a list of `{step, route, actions, target}`, where `do`
+of an action is `tap`, `long_press`, `type`, `scroll`, `back`, `wait` or `shot`. The script writes it to a JSON file and
+names it in `SCREENSHOT_STEPS`; the project's script then does those steps instead of the whole tour and writes
+`<device>/<route>@<step>-<shot>.png` (a step without actions: `<device>/<route>.png`). An action that finds nothing fails
+its step and is named in the `FAIL` line. Nothing is moved away as gone after such a run.
+
+**The project's script** is its tracked executable `tools/screenshots.sh TARGET OUT_DIR [ROUTE...]`. It draws with made-up
+data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `ipad`, `android-phone`, `android-tablet`,
+`macos`, `windows`, `linux`, `web`; the route's parts are folders (`settings/about.png`, `/` is `index.png`, a value is
+`[name]`) and a state follows `@`. For every screen that fails it prints one line `FAIL <device>/<route>.png: <why>` and
+exits non-zero, keeping the other pictures. Without the script the stage is skipped (exit 78). `TARGET` is
+`options.product_target`, else `android` (flutter, gradle) or `ios` (xcode).
+
+**Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<route>.png`; the picture that was there
+is first copied to the same path below `screenshots-previous/`; `index.json` of each device names every picture's commit and
+time. A run of every screen that drew all of them also moves the pictures of screens that are gone to
+`screenshots-previous/`. The project is `options.project`, else the repository's name. The bucket is that of the backups:
+the script writes, copies and deletes only below `screenshots/` and `screenshots-previous/` and lists nothing. Its five
+`BACKUP_S3_*` values reach the script step of this stage alone (on a machine: the job's environment), never the project's
+script, and are never printed.
+
+A key that may not list is refused (403 `AccessDenied`) where an object is missing: such a refusal of an `index.json` means
+"not there yet" when the writes to its folder succeed. A failed request is reported with its operation and S3 error code.
+
+With `options.screenshot_issue` the pictures are those of that issue: they lie below
+`screenshots/<project>/issues/<KEY>/<device>/` with their `index.json`, the copy before below `previous/` there, and never
+replace those of the integration branch.
 
 ## Quality stage
 
@@ -376,15 +411,15 @@ Dispatch (ci-broker): workflow file `ci-pipeline.yml`, inputs `request_id`, `rep
 Projects opt in through the Agent State setting `ci_kind`. The per-ecosystem entry workflows (`ci-gradle`, `ci-xcode`,
 `ci-node`, `ci-python`, `ci-dotnet`) and the repository route behind them (`central-ci-dispatch`, `repository-plan`,
 `repository`, `android`, `apple`, `apple-swiftpm`, `maven`, `library-package-release`) are retired (owner, 23 Dec 2026,
-ASS#837): every lint, build, test or release is `ci-pipeline.yml`, the others `<kind>-quality.yml`, `<kind>-ui-test.yml` or
+ASS#837): every lint, build, test or release is `ci-pipeline.yml`, the others `<kind>-quality.yml`, `<kind>-ui-test.yml`, `<kind>-screenshots.yml` or
 `prepare-release.yml`, and a project with no `ci_kind` has no GitHub run.
 
 ## Other repositories
 
 - **Agent State:** the workflow name is `ci-pipeline` for lint, build, test and release, else `ci_kind + '-' + operation`
-  (`quality`, `ui-test`). `remote_run` sends `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and
+  (`quality`, `ui-test`, `screenshots`). `remote_run` sends `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and
   `build_number`; a pipeline also `options.kind` and `options.stages`.
-- **ci-broker:** accepts `ci-pipeline`, `<kind>-quality`, `<kind>-ui-test` and `prepare-release`.
+- **ci-broker:** accepts `ci-pipeline`, `<kind>-quality`, `<kind>-ui-test`, `<kind>-screenshots` and `prepare-release`.
 - **Agent State (flutter targets):** a release job's options should carry `package_registry` (global) and the project's
   `cloudflare_project` / `cloudflare_domain`; until they do, windows and linux use the variable `PACKAGE_REGISTRY` on
   GitHub, and web fails with the script's message.

@@ -1,4 +1,4 @@
-# One single operation (quality, ui-test) of one project kind, called by the thin <kind>-quality.yml and <kind>-ui-test.yml workflows that
+# One single operation (quality, ui-test, screenshots) of one project kind, called by the thin <kind>-<operation>.yml workflows that
 # ci-broker dispatches (docs/convention-ci.md). The job runs ONE shell script: the project's own tracked executable
 # .ci/<stage>.sh when it has one, else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
 # this workflow's commit). Everything shared stays here and in the composite actions: source checkout, private network
@@ -16,7 +16,7 @@ name: Central CI kind stage
         type: string
         required: true
       stage:
-        description: ui-test or quality
+        description: ui-test, quality or screenshots
         type: string
         required: true
       request_id:
@@ -51,6 +51,17 @@ name: Central CI kind stage
       AGENT_STATE_KEY:
         description: The client key of Agent State; only the quality stage uses it, to report its runs
         required: false
+      # The bucket of the pictures (NS-55.5): only the script step of the screenshots stage gets them.
+      BACKUP_S3_ENDPOINT:
+        required: false
+      BACKUP_S3_BUCKET:
+        required: false
+      BACKUP_S3_REGION:
+        required: false
+      BACKUP_S3_ACCESS_KEY_ID:
+        required: false
+      BACKUP_S3_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -70,6 +81,10 @@ jobs:
         if: ${{ inputs.stage == 'quality' }}
         shell: bash
         run: echo "quality is part of this request"
+      - name: stage screenshots requested
+        if: ${{ inputs.stage == 'screenshots' }}
+        shell: bash
+        run: echo "screenshots is part of this request"
 
       # GitHub-hosted macOS images carry several Xcode versions and their default is often not the newest.
       # GitHub's advice (community discussion 215713): select the newest stable one with setup-xcode.
@@ -229,7 +244,7 @@ jobs:
           echo "CI_COMPILATION_CACHE_DIR=${CACHE_DIR}" >> "${GITHUB_ENV}"
 
       - name: Install the Flutter Linux desktop toolchain
-        if: ${{ inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'linux' && inputs.stage == 'ui-test' && runner.environment == 'github-hosted' }}
+        if: ${{ inputs.kind == 'flutter' && fromJSON(inputs.options).product_target == 'linux' && (inputs.stage == 'ui-test' || inputs.stage == 'screenshots') && runner.environment == 'github-hosted' }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -244,7 +259,7 @@ jobs:
           request_id: ${{ inputs.request_id }}
           stage: ${{ inputs.stage }}
           log_path: ${{ runner.temp }}/ci-work/stage.log
-          report_path: ${{ inputs.stage == 'ui-test' && format('{0}/ci-work/report.log', runner.temp) || '' }}
+          report_path: ${{ inputs.stage != 'quality' && format('{0}/ci-work/report.log', runner.temp) || '' }}
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
@@ -272,6 +287,11 @@ jobs:
         env:
           # The quality runs in report.json are those of this Agent State job (ci-broker's request id is the job id).
           CI_QUALITY_JOB: ${{ inputs.stage == 'quality' && inputs.request_id || '' }}
+          BACKUP_S3_ENDPOINT: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_ENDPOINT || '' }}
+          BACKUP_S3_BUCKET: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_BUCKET || '' }}
+          BACKUP_S3_REGION: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_REGION || '' }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_ACCESS_KEY_ID || '' }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_SECRET_ACCESS_KEY || '' }}
         with:
           kind: ${{ inputs.kind }}
           stage: ${{ inputs.stage }}
@@ -372,6 +392,18 @@ jobs:
         if: ${{ always() && inputs.stage == 'quality' && steps.run.outputs.result == 'skipped' }}
         shell: bash
         run: echo "quality skipped"
+      - name: stage screenshots passed
+        if: ${{ always() && inputs.stage == 'screenshots' && steps.run.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "screenshots passed"
+      - name: stage screenshots failed
+        if: ${{ always() && inputs.stage == 'screenshots' && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
+        shell: bash
+        run: echo "screenshots failed"
+      - name: stage screenshots skipped
+        if: ${{ always() && inputs.stage == 'screenshots' && steps.run.outputs.result == 'skipped' }}
+        shell: bash
+        run: echo "screenshots skipped"
 
       - name: Decide the request result
         if: ${{ always() && steps.run.outputs.result != 'passed' && steps.run.outputs.result != 'skipped' }}
