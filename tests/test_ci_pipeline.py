@@ -150,7 +150,9 @@ class WorkflowStructure(unittest.TestCase):
         for step in streams:
             self.assertEqual(step["env"], streams[0]["env"], step["name"])
             self.assertTrue(all(name.startswith("CI_SECRET_") for name in step["env"]))
-        given = set().union(*(secrets_in(step) for step in steps() if step not in streams))
+        # the ci.yaml check gets the word "set" in place of each value
+        given = set().union(*(secrets_in(step) for step in steps()
+                              if step not in streams and step["name"] != "Release: check the secrets ci.yaml names"))
         self.assertEqual(given - secrets_in(streams[0]["env"]), set())
 
     def test_only_the_web_target_gets_the_cloudflare_credentials(self):
