@@ -101,8 +101,10 @@ class QualityStageScripts(unittest.TestCase):
             if name not in skip:
                 stub(self.bin / name, **spec)
 
-    def run_kind(self, kind: str) -> tuple[subprocess.CompletedProcess, dict]:
-        env = {"PATH": f"{self.bin}:{self.system}", "HOME": str(self.tmp)}
+    def run_kind(self, kind: str, **more: str | None) -> tuple[subprocess.CompletedProcess, dict]:
+        # every analyzer on, also those switched off by default (test_gitleaks_is_switched_off)
+        env = {"PATH": f"{self.bin}:{self.system}", "HOME": str(self.tmp), "QUALITY_DISABLED": "", **more}
+        env = {k: v for k, v in env.items() if v is not None}
         result = subprocess.run(["bash", str(ROOT / "scripts/ci" / kind / "quality.sh")], cwd=self.project, env=env,
                                 capture_output=True, text=True)
         summary_path = self.project / ".quality/summary.json"
@@ -240,6 +242,23 @@ class QualityStageScripts(unittest.TestCase):
         self.assertIsNone(by_name["gitleaks"]["sarif"])
         self.assertEqual(summary["skipped"], ["lizard", "gitleaks"])
         self.assertFalse((self.project / ".quality/lizard.sarif").exists())
+
+    def test_gitleaks_is_switched_off(self):
+        """By default it is not called, not installed and not reported as passed; the others run (CW#1321)."""
+        self.common_stubs()
+        log = self.tmp / "gitleaks.jsonl"
+        stub(self.bin / "gitleaks", log=str(log), write_flag="--report-path", write=sarif_with("lib/a.dart", "key"))
+        result, summary = self.run_kind("dotnet", QUALITY_DISABLED=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_ran(summary, ["lizard", "cpd", "osv"])
+        self.assertIn("quality: gitleaks skipped (switched off)", result.stdout)
+        self.assertEqual((summary["ran"], summary["skipped"], summary["failed"]), (["lizard", "cpd", "osv"], ["gitleaks"], []))
+        gitleaks = {a["name"]: a for a in summary["analyzers"]}["gitleaks"]
+        self.assertEqual((gitleaks["ran"], gitleaks["sarif"], gitleaks["note"]), (False, None, "switched off"))
+        self.assertFalse(log.exists())
+        self.assertFalse((self.project / ".quality/gitleaks.sarif").exists())
+        report = json.loads((self.project / ".quality/report.json").read_text())
+        self.assertNotIn("gitleaks", [entry["analyzer"] for entry in report])
 
     def test_nothing_installed_still_writes_the_summary(self):
         result, summary = self.run_kind("swiftpm")

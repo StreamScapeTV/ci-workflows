@@ -97,6 +97,11 @@ quality_record() {
 quality_run() {
   local name="$1" format="$2" ok="$3" tool code=0 version raw
   tool=("$4")
+  if [[ " ${QUALITY_DISABLED} " == *" ${name} "* ]]; then
+    echo "quality: ${name} skipped (switched off)"
+    quality_record "${name}" skipped "" "" "${format}" "switched off"
+    return 0
+  fi
   shift 4
   while test $# -gt 0 && test "$1" != "--"; do tool+=("$1"); shift; done
   test $# -gt 0 && shift
@@ -126,6 +131,10 @@ quality_config() {
   for file in "$@"; do test -f "${file}" && { echo "${file}"; return 0; }; done
   return 1
 }
+
+# Analyzers that are switched off: reported as skipped, never installed or run. gitleaks is off for now (owner,
+# 25 Dec 2026, CW#1321); take its name out of this line to switch it on again, here and on GitHub.
+QUALITY_DISABLED="${QUALITY_DISABLED-gitleaks}"
 
 # quality_common <PMD CPD language...>: lizard, PMD CPD, osv-scanner and gitleaks over the tracked files.
 # osv-scanner walks the folder but skips the git-ignored paths itself; gitleaks reads the history of the checked-out

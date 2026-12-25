@@ -109,6 +109,9 @@ machine: in the project folder, `<ci-workflows copy>/scripts/ci/<kind>/quality.s
 Every `scripts/ci/<kind>/quality.sh` sources `scripts/ci/quality-common.sh`, which runs over the tracked files
 (`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages),
 **osv-scanner** (known vulnerabilities of the dependencies) and **gitleaks** (secrets in the Git history, redacted).
+**gitleaks is switched off for now** (owner, 25 Dec 2026, CW#1321), on machines and on GitHub: it is not installed or run,
+and the stage log and `summary.json` list it as skipped with the note `switched off`, never as passed. The switch is
+`QUALITY_DISABLED` in `scripts/ci/quality-common.sh`; its code, pinned versions and every project's configuration stay.
 The kind adds its own analyzers, each with the project's own configuration file; an architecture tool runs only when
 the project has its configuration:
 
@@ -149,7 +152,7 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 * `${CI_QUALITY_OUT:-.quality}/summary.json` (`schemaVersion` 1) lists every analyzer in `analyzers[]`:
   `name`, `ran` (`true|false`), `version` (the tool's own version line, `null` when unknown), `complete` (`true` when
   it covered the whole project without reporting files it could not analyze), `results`, `sarif` (file name, `null`
-  when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
+  when none), `exitCodes` and `note` (for example `lizard is not installed` or `switched off`). `ran`, `skipped` and `failed` list the
   names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
 * A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
 * lizard, osv-scanner and gitleaks, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
