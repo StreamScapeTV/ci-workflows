@@ -328,7 +328,7 @@ project of another kind, an unknown key, a path outside the repository or a file
 release:
   before_build: PATH    # before the release build
   before_upload: PATH   # after the build, before any upload
-  cocoapods: 1.16.2     # ios, macos: this version, installed for the job alone, then `pod install --deployment`
+  cocoapods: 1.16.2     # optional exact override only for a documented compatibility exception
   apple_sdk: 27         # ios, macos: lowest major version of Xcode and of the platform SDK, checked before the build
 test:
   also: PATH            # after a passed `flutter test`; not run when single tests are named
@@ -340,8 +340,13 @@ test:
   `CI_RELEASE_EVIDENCE` (an empty folder). No script gets a store's upload credential, under its standard or its mapped
   name; the upload keystore stays, for a signer check. A script that fails (78 included) or changes a tracked file fails
   the release before anything is uploaded.
-- `cocoapods` is installed with the first `gem` on PATH whose pod then prints that version; the release fails, naming each
-  one tried, when none does.
+- Flutter iOS and macOS release and release-check use CocoaPods **1.17.0** when the selected target has a
+  committed `Podfile`. Omit `release.cocoapods` unless the project documents a compatibility exception. The first `gem` on PATH
+  that installs the exact version for this job supplies `pod` for both deployment and Flutter.
+- Commit the target's unchanged `Podfile.lock`. Run `pod install` with the selected version locally and review the diff
+  before switching versions. Even an older `COCOAPODS` footer can fail `pod install --deployment`. CI never retries
+  with unlocked dependencies. Targets without a committed Podfile skip this step even with an override. Ordinary builds and
+  tests do not run this extra installation.
 - On a machine `before_upload` (ios, macos) gets an ipa or pkg exported from the archive; the archive is what is uploaded.
 - **google-services.json:** with `CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH` (GitHub), or on a machine the secret `ci.yaml`
   maps to `ANDROID_GOOGLE_SERVICES_JSON_BASE64`, the shared release puts it at `android/app/google-services.json` (mode

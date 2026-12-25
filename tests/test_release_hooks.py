@@ -45,13 +45,18 @@ class HookTests(unittest.TestCase):
         self.assertEqual(at, sorted(at), "\n".join(seen))
         self.assertEqual(len(starts(log, "flutter build")), 1)
 
-    def test_without_ci_yaml_the_apple_and_android_commands_are_todays(self):
+    def test_without_ci_yaml_only_the_target_with_a_podfile_installs_pods(self):
         for target in ("android", "ios", "macos"):
             with self.subTest(target=target):
                 box = Project(ci_yaml=None)
                 result, log = box.release(target, **machine(CI_YAML_MAPPED=""))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse(starts(log, "hook", "gem", "pinned-pod", "flutter precache", "xcodebuild -exportArchive",
+                if target == "ios":
+                    self.assertTrue(starts(log, "gem install cocoapods --version 1.17.0 "))
+                    self.assertEqual(starts(log, "pinned-pod install"), ["pinned-pod install --deployment"])
+                else:
+                    self.assertFalse(starts(log, "gem", "pinned-pod", "flutter precache"))
+                self.assertFalse(starts(log, "hook", "xcodebuild -exportArchive",
                                         "xcodebuild -version", "xcrun"), log)
                 build = "appbundle" if target == "android" else f"{target} --config-only"
                 self.assertEqual(starts(log, "flutter build"), [f"flutter build {build} {VERSION}"])

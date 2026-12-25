@@ -120,10 +120,16 @@ install_cocoapods() {
   fail "release.cocoapods ${cocoapods}: no gem on PATH installed it, tried: ${tried//:/, }"
 }
 
-# The exact CocoaPods of ci.yaml, in a folder of this job alone, then `pod install --deployment`. Its `pod` comes first on
-# PATH, so flutter's own pod step uses it too.
+# Both release and release-check use the same job-local pod, including Flutter's own pod step.
+# Check after pub get and before_build, and only for the target being built. A Podfile that is not committed was made by
+# Flutter itself, in this job or an earlier one of the same folder: that stays Flutter's own pod step.
 pinned_cocoapods() {
-  test -n "${cocoapods}" || return 0
+  git cat-file -e "HEAD:./${t}/Podfile" 2>/dev/null || return 0
+  cocoapods="${cocoapods:-1.17.0}"
+  local lock="${t}/Podfile.lock"
+  if ! test -f "${lock}" || ! git cat-file -e "HEAD:./${lock}" 2>/dev/null || ! git diff --quiet HEAD -- "${lock}"; then
+    fail "Commit ${lock} with CocoaPods ${cocoapods} before release. Deployment requires the unchanged lockfile."
+  fi
   pods="$(mktemp -d)"
   trap 'rm -rf -- "${pods:?}"' EXIT
   trap 'exit 143' HUP INT TERM
@@ -131,6 +137,7 @@ pinned_cocoapods() {
   install_cocoapods
   flutter precache "--${t}"
   (cd "${t}" && pod install --deployment)
+  git diff --quiet HEAD -- "${lock}" || fail "CocoaPods ${cocoapods} changed ${lock} during deployment"
 }
 
 release_apple() {
