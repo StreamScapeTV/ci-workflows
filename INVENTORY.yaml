@@ -100,6 +100,7 @@ scripts:
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
   xcode_common_sh: scripts/ci/xcode-common.sh
+  xcode_stages_sh: scripts/ci/xcode-stages.sh
   ci_yaml: scripts/ci/ci_yaml.py
   ci_yaml_names: scripts/ci/ci_yaml_names.py
   ci_yaml_xcode: scripts/ci/ci_yaml_xcode.py
