@@ -143,8 +143,8 @@ def upload_pictures(job, out: Path, project: str, commit: str, issue: str, whole
     return True, done.pictures
 
 
-def report(state: State, commit: str, found: dict, pictures: list) -> None:
-    reply = state.report(capture.result(commit, upload.commit_time(commit), found, pictures))
+def report(state: State, commit: str, found: dict, pictures: list, stock: dict | None) -> None:
+    reply = state.report(capture.result(commit, upload.commit_time(commit), found, pictures, stock))
     print(f"screenshots: reported {reply.get('pictures')} pictures, {reply.get('routes_added')} new routes, "
           f"{reply.get('steps_added')} new steps, {reply.get('unreached')} controls not reached")
 
@@ -194,7 +194,7 @@ def run(drawing: list, target: str, environ) -> int:
         uploaded, pictures = upload_pictures(job, out, project, commit, issue, whole, environ)
         passed = passed and uploaded
     if state:
-        report(state, commit, found, pictures)
+        report(state, commit, found, pictures, upload.stock(upload.Bucket(environ), project))
     return 0 if passed else 1
 
 
