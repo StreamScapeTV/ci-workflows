@@ -146,6 +146,15 @@ class Machine(Project):
                            "-c", PRINT, **{PLAY: "default", "CI_YAML_JOB_SECRETS": PLAY})
         self.assertIsNone(json.loads(result.stdout)[PLAY])
 
+    def test_without_a_file_the_revenuecat_variables_of_a_projects_own_script_are_unchanged(self):
+        script = 'echo "${REVENUECAT_IOS_KEY-unset},${REVENUECAT_ANDROID_KEY-unset}"'
+        folder = self.project()
+        for env, seen in (({"REVENUECAT_IOS_KEY": "i", "REVENUECAT_ANDROID_KEY": "a"}, "i,a"), ({}, "unset,unset")):
+            with self.subTest(env=env):
+                result = self.call(folder, "exec", "--stage", "release", "--", "bash", "-c", script,
+                                   CI_YAML_JOB_SECRETS=" ".join(env), **env)
+                self.assertEqual(result.stdout.strip(), seen)
+
     def test_the_exit_code_is_the_commands(self):
         result = self.call(self.project(), "exec", "--", "bash", "-c", "exit 78")
         self.assertEqual(result.returncode, 78)

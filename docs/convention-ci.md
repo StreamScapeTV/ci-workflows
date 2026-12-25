@@ -267,6 +267,11 @@ upload-key repository lists.
   `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD`, `REVENUECAT_IOS_KEY`, `REVENUECAT_ANDROID_KEY`, `REGISTRY_USERNAME`,
   `REGISTRY_WRITE_TOKEN` (the publishing account; on GitHub the setup still reads private dependencies with CI's own read
   account), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DOCKERHUB_USERNAME`, `DOCKERHUB_READ_TOKEN`.
+- **Keys built into a flutter app:** `REVENUECAT_ANDROID_KEY` (android) and `REVENUECAT_IOS_KEY` (ios, macos) are built
+  in by the shared `flutter/release.sh` as `--dart-define=<NAME>=<value>`, only when `ci.yaml` maps the name; unmapped the
+  build command is unchanged, so no app gets another app's key. windows, linux and web get none. A project with its own
+  `.ci/release.sh` reads the variable from its environment, as before. On a machine whose agent-client does not apply
+  `ci.yaml` yet, such a release stops instead of building the standard key in. `ci_yaml.py` (`BUILT_IN`) is the one list.
 - **Which secrets can be named:** those for jobs. On a machine, what the vault handed the job. On GitHub, a secret of
   ci-workflows that does not only serve CI itself: names starting `SOURCE_APP_`, `TS_OAUTH_`, `S3_`, `AGENT_STATE_`,
   `GITHUB_`, `ACTIONS_`, `CF_ACCESS_`, `CLUSTER_INSPECTOR_` or `MIRROR_` are refused. A caller of `ci-pipeline.yml`

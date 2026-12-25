@@ -10,6 +10,7 @@ a name it does not list, nothing changes. This script only ever handles names on
     ci_yaml.py names [--dir D]                      {"STANDARD": "SECRET", ...} as JSON
     ci_yaml.py require --kind K --stage S [--target T] [--github] [--dir D]
         fail when a mapped secret this stage and target need is empty in the variable of its standard name
+    ci_yaml.py defines --target T [--dir D]         the mapped names a flutter build of the target gets as --dart-define
     ci_yaml.py exec --kind K --stage S [--target T] -- COMMAND...
         a machine's job: set each mapped standard variable from the named job secret, check, then run COMMAND.
         CI_YAML_JOB_SECRETS holds the names of the secrets the job was handed.
@@ -57,6 +58,9 @@ RELEASE = {
 }
 TEST = ("DIRECTUS_LICENSE_KEY",)
 STANDARD = frozenset(RELEASE) | frozenset(TEST)
+# The one list of standard names whose value is built INTO a flutter app, and for which targets: only when ci.yaml maps
+# the name does flutter/release.sh pass it as --dart-define (unmapped, no app gets another app's key).
+BUILT_IN = {"REVENUECAT_ANDROID_KEY": ("android",), "REVENUECAT_IOS_KEY": ("ios", "macos")}
 # Secrets that only serve CI itself (source app, tailnet, log transport, Agent State, cluster access): never for a job.
 CI_ONLY_PREFIXES = ("SOURCE_APP_", "TS_OAUTH_", "S3_", "AGENT_STATE_", "GITHUB_", "ACTIONS_", "CF_ACCESS_",
                     "CLUSTER_INSPECTOR_", "MIRROR_")
@@ -175,6 +179,19 @@ def missing(mapping: dict, env: dict, kind: str, stage: str, target: str, github
             if needed(name, kind, stage, target, github) and not env.get(name)]
 
 
+def defines(mapping: dict, env: dict, target: str) -> list:
+    """The mapped names a flutter build of this target gets as --dart-define (the values stay in the environment)."""
+    names = [name for name, targets in sorted(BUILT_IN.items()) if name in mapping and target in targets]
+    # A machine whose client did not apply the mapping holds the standard secret under the name: never build that in.
+    if not env.get("GITHUB_ACTIONS") and set(names) - set(env.get("CI_YAML_MAPPED", "").split()):
+        raise CiYamlError(f"{FILE}: this machine's agent-client did not apply the mapping; update it")
+    empty = [name for name in names if not env.get(name)]
+    if empty:
+        raise CiYamlError("\n".join(f"{FILE}: {name} is mapped to {mapping[name]}, which is missing or empty"
+                                    for name in empty))
+    return names
+
+
 def mapped_env(mapping: dict, env: dict) -> dict:
     """The environment of a machine's job: each mapped standard variable holds the named job secret, or nothing."""
     handed = set(env.get("CI_YAML_JOB_SECRETS", "").split())
@@ -191,7 +208,7 @@ def mapped_env(mapping: dict, env: dict) -> dict:
 
 def arguments(argv: list) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ci_yaml.py")
-    parser.add_argument("action", choices=("names", "require", "exec"))
+    parser.add_argument("action", choices=("names", "require", "defines", "exec"))
     parser.add_argument("--dir", default=".")
     parser.add_argument("--kind", default="")
     parser.add_argument("--stage", default="")
@@ -209,6 +226,9 @@ def main(argv: list) -> int:
     args = arguments(argv)
     try:
         mapping = mapping_of(args.dir)
+        if args.action == "defines":
+            print("".join(f"{name}\n" for name in defines(mapping, dict(os.environ), args.target)), end="")
+            return 0
     except CiYamlError as error:
         print(error, file=sys.stderr)
         return 2

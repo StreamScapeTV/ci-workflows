@@ -14,20 +14,21 @@ finance=""
 if [[ -n "${held}" && -n "${origin}" && "${listed}" == *",${origin},"* ]]; then finance=yes; fi
 mapped=" ${CI_YAML_MAPPED:-} "
 if [[ -z "${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH:-}" && ( -n "${finance}" || "${mapped}" == *" ANDROID_PLAY_UPLOAD_"* ) ]]; then
+  upload=() # keystore (base64), its password, the key alias, the key password
   for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
     from="ANDROID_PLAY_UPLOAD_${name}"
     if [[ -n "${finance}" && "${mapped}" != *" ${from} "* ]]; then from="FINANCE_${from}"; fi
     test -n "${!from:-}" || { echo "Android upload signing secret is unavailable: ${from}" >&2; exit 2; }
-    printf -v "upload_${name}" '%s' "${!from}"
+    upload+=("${!from}")
   done
   key_dir="$(mktemp -d)"
   trap 'rm -rf -- "${key_dir}"' EXIT
   trap 'exit 143' HUP INT TERM
-  (umask 077 && printf '%s' "${upload_KEYSTORE_BASE64}" | tr -d ' \r\n' | openssl base64 -d -A > "${key_dir}/upload-key.jks")
+  (umask 077 && printf '%s' "${upload[0]}" | tr -d ' \r\n' | openssl base64 -d -A > "${key_dir}/upload-key.jks")
   test -s "${key_dir}/upload-key.jks" || { echo "the Android upload keystore secret is not a base64 keystore" >&2; exit 2; }
   export CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH="${key_dir}/upload-key.jks"
-  export CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD="${upload_KEYSTORE_PASSWORD}"
-  export CI_ANDROID_PLAY_UPLOAD_KEY_ALIAS="${upload_KEY_ALIAS}"
-  export CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD="${upload_KEY_PASSWORD}"
-  unset upload_KEYSTORE_BASE64 upload_KEYSTORE_PASSWORD upload_KEY_ALIAS upload_KEY_PASSWORD from
+  export CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD="${upload[1]}"
+  export CI_ANDROID_PLAY_UPLOAD_KEY_ALIAS="${upload[2]}"
+  export CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD="${upload[3]}"
+  unset upload from
 fi

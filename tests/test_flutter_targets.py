@@ -90,7 +90,7 @@ class Sandbox:
         shutil.copytree(ROOT / "scripts/ci/flutter", self.scripts / "flutter")
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
         for name in ("apple_signing_keychain.py", "report-common.sh", "report_lines.py", "report_readers.py", "quality_runs.py",
-                     "quality_sarif.py"):
+                     "quality_sarif.py", "ci_yaml.py"):
             shutil.copy(ROOT / "scripts/ci" / name, self.scripts)
         (self.scripts / "apple_manual_signing.py").write_text(SIGNING_STUB)
         if stub_publish:
@@ -439,6 +439,56 @@ class FinanceUploadKeyOnAMachineTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
+class RevenueCatKeysFromCiYamlTests(unittest.TestCase):
+    """A RevenueCat key is built into the app (--dart-define) only when the project's ci.yaml maps it (NS-45.3)."""
+
+    MAPPING = "secrets:\n  REVENUECAT_IOS_KEY: XYZ\n  REVENUECAT_ANDROID_KEY: OTHER_NAME\n"
+    KEYS = {"REVENUECAT_IOS_KEY": "ios-public-key", "REVENUECAT_ANDROID_KEY": "android-public-key"}
+
+    def release(self, target: str, mapping: str | None = MAPPING, **env: str):
+        box = Sandbox()
+        if mapping is not None:
+            (box.project / "ci.yaml").write_text(mapping)
+            git = ["git", "-C", str(box.project), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+            subprocess.run([*git, "add", "ci.yaml"], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "ci.yaml"], check=True)
+        result, log = box.run("release", target, **{**self.KEYS, **env})
+        return result, [line for line in log if line.startswith("flutter build")]
+
+    def test_each_target_gets_its_own_mapped_key_and_the_others_none(self):
+        expected = {"android": "REVENUECAT_ANDROID_KEY=android-public-key", "ios": "REVENUECAT_IOS_KEY=ios-public-key",
+                    "macos": "REVENUECAT_IOS_KEY=ios-public-key", "web": None, "windows": None, "linux": None}
+        for target, define in expected.items():
+            with self.subTest(target=target):
+                result, builds = self.release(target, PACKAGE_REGISTRY="https://registry.example.org/api/packages/o")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                defines = [word for line in builds for word in line.split() if word.startswith("--dart-define")]
+                self.assertEqual(defines, [f"--dart-define={define}"] if define else [])
+                self.assertNotIn("public-key", result.stdout + result.stderr)
+
+    def test_without_a_mapping_the_command_is_todays(self):
+        for mapping in (None, "secrets:\n  APPLE_TEAM_ID: XYZ\n"):
+            with self.subTest(mapping=mapping):
+                result, builds = self.release("android", mapping)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(builds, ["flutter build appbundle --release --build-name 1.4.0 --build-number 42"])
+
+    def test_a_missing_mapped_key_stops_before_the_build_of_its_target_only(self):
+        result, builds = self.release("android", REVENUECAT_ANDROID_KEY="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ci.yaml: REVENUECAT_ANDROID_KEY is mapped to OTHER_NAME, which is missing or empty", result.stderr)
+        self.assertEqual(builds, [])
+        self.assertEqual(self.release("android", REVENUECAT_IOS_KEY="")[0].returncode, 0)
+
+    def test_a_machine_that_did_not_apply_the_mapping_builds_no_key_in(self):
+        result, builds = self.release("android", GITHUB_ACTIONS="", CI_YAML_MAPPED="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not apply the mapping", result.stderr)
+        self.assertEqual(builds, [])
+        applied, _ = self.release("android", GITHUB_ACTIONS="", CI_YAML_MAPPED="REVENUECAT_ANDROID_KEY")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+
+
 class PublishRefusalTests(unittest.TestCase):
     def setUp(self):
         self.box = Sandbox(stub_publish=False)
