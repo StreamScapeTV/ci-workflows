@@ -120,3 +120,6 @@ scripts:
   vault_sync: scripts/ci/vault_sync.py
   screenshots_sh: scripts/ci/screenshots.sh
   screenshots_upload: scripts/ci/screenshots_upload.py
+  screenshots_bucket: scripts/ci/screenshots_bucket.py
+  screenshots_publish: scripts/ci/screenshots_publish.py
+  screenshots_names: scripts/ci/screenshots_names.py

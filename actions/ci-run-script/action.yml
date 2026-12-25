@@ -1,7 +1,7 @@
 name: Central CI run stage script
 description: >-
-  Runs ONE stage script in ./source: the project's own tracked executable .ci/<stage>.sh when it has one, else
-  central-ci/scripts/ci/<kind>/<stage>.sh. Its output goes only to $RUNNER_TEMP/ci-work/stage.log (streamed to Loki),
+  Runs ONE stage script in ./source: the project's own tracked executable .ci/<stage>.sh when it has one (never for
+  screenshots), else central-ci/scripts/ci/<kind>/<stage>.sh. Its output goes only to $RUNNER_TEMP/ci-work/stage.log (streamed to Loki),
   never to the Actions log. Options reach the script as environment variables. Exit 78 reports the stage skipped.
 
 inputs:
@@ -57,8 +57,14 @@ runs:
           || { echo "unknown kind or stage" >&2; exit 2; }
         script="${GITHUB_WORKSPACE}/central-ci/scripts/ci/${KIND}/${STAGE}.sh"
         if git -C source ls-files -s -- ".ci/${STAGE}.sh" | grep -q '^100755 '; then
-          script="./.ci/${STAGE}.sh"
-          echo "the project's own .ci/${STAGE}.sh overrides the standard step" >> "${log}"
+          # The screenshots step has the bucket's key, which the project's code never gets (Agent State NS-55.5): that
+          # stage is always the shared one, and the project's part is its tools/screenshots.sh.
+          if test "${STAGE}" = screenshots; then
+            echo "the project's own .ci/screenshots.sh is not used: the project's part is tools/screenshots.sh" >> "${log}"
+          else
+            script="./.ci/${STAGE}.sh"
+            echo "the project's own .ci/${STAGE}.sh overrides the standard step" >> "${log}"
+          fi
         fi
         export CI_OUT="${RUNNER_TEMP}/ci-out"
         test -z "${STARTED_DEVICE}" || export CI_DEVICE="${STARTED_DEVICE}"

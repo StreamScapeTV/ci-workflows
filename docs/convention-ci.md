@@ -82,14 +82,29 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
 exits non-zero, keeping the other pictures. Without the script the stage is skipped (exit 78). `TARGET` is
 `options.product_target`, else `android` (flutter, gradle) or `ios` (xcode).
 
+**Only the shared stage** draws: a project's `.ci/screenshots.sh` is not used, because the stage's step has the bucket's
+key and the project's code never gets it (NS-55.5). The project's part is `tools/screenshots.sh` alone.
+
 **Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<route>.png`; the picture that was there
-is first copied to the same path below `screenshots-previous/`; `index.json` of each device names every picture's commit and
-time. A run of every screen that drew all of them also moves the pictures of screens that are gone to
+is first copied to the same path below `screenshots-previous/`; `index.json` of each device names for every picture the
+commit and its time (`commit`, `committed_at`), when it was uploaded (`uploaded`, also `at`), `sha256`, `size`, `route`,
+`state`, `step`, `action` and `appearance`; an older entry has only `commit` and `at`. A picture that cannot be uploaded is
+named on a `FAIL upload` line and fails the stage; the others are uploaded. No picture is downloaded. A run of every screen that drew all of them also moves the pictures of screens that are gone to
 `screenshots-previous/`. The project is `options.project`, else the repository's name. The bucket is the transport
 one, which holds logs and releases too: the script writes, copies and deletes only below `screenshots/` and
 `screenshots-previous/` and lists nothing. Its values `S3_ENDPOINT`, `S3_BUCKET`, `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
 `S3_GITHUB_TRANSPORT_SECRET_KEY` reach the script step of this stage alone (on a machine: the job's environment), never the
-project's script, and are never printed. Before anything is drawn, `screenshots_upload.py --check` writes, reads, copies and
+project's script, and are never printed. **Jobs at the same time** (NS-55.14, `screenshots_publish.py`): for each picture the later commit wins, without a lock.
+`index.json` is written only if it is unchanged since it was read (`If-Match`), a picture only if it is unchanged since its
+`HEAD` (`If-Match`, `If-None-Match: *`). A job first notes in `claims` of the index which commit is about to write or remove
+a picture, and takes its notes out at the end. The note of a job that died holds back earlier commits only; the next job of
+that commit or a later one takes it over. There is no conditional delete: a picture that a run of every screen removes in
+the same moment another job writes it is reported and missing again, never named by the index.
+
+**Names of NS-55.3** (`screenshots_names.py`, examples in `tests/fixtures/screenshot_names.json`): built and tested, not
+yet used for the upload; `NAMES_OF_NS_55_3` there turns them on once Agent State reads them.
+
+Before anything is drawn, `screenshots_upload.py --check` writes, reads, copies and
 deletes one small object of its own, so a key that may not do this fails the stage at once.
 
 A key that may not list is refused (403 `AccessDenied`) where an object is missing: such a refusal of an `index.json` means

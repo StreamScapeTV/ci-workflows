@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import textwrap
 import threading
 import unittest
 import urllib.parse
@@ -18,9 +20,12 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("screenshots_upload", ROOT / "scripts/ci/screenshots_upload.py")
 upload = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(upload)
+sys.path.insert(0, str(ROOT / "tests"))
+from screenshots_fake import FakeStore  # noqa: E402
 
 KEY_ID, SECRET = "stand-in-key-id", "stand-in-secret-value"
 COMMIT, LATER = "a" * 40, "b" * 40
+TIMES = {COMMIT: "2026-12-01T00:00:00Z", LATER: "2026-12-02T00:00:00Z"}
 BACKUP = "backups/agent-state/2026-12-24.dump"
 
 
@@ -30,57 +35,34 @@ class StandIn(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status: int, body: bytes = b""):
+    def reply(self, status: int, body: bytes = b"", headers: dict | None = None):
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def handle_call(self):
         store = self.server
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        key = urllib.parse.unquote(self.path).removeprefix("/pictures/")
-        store.requests.append((self.command, key))
         headers = {n: self.headers[n] for n in self.headers["Authorization"].split("SignedHeaders=")[1].split(",")[0].split(";")}
         expected = upload.sign(self.command, self.path, headers, hashlib.sha256(body).hexdigest(), "us-east-1", KEY_ID, SECRET)
         if expected != self.headers["Authorization"]:
             return self.reply(403, b"<Error><Code>SignatureDoesNotMatch</Code></Error>")
-        if store.refuse:
-            status = 404 if store.refuse == "NoSuchBucket" else 403
-            return self.reply(status, f"<Error><Code>{store.refuse}</Code><Message>secret detail</Message></Error>".encode())
-        if store.no_list and self.command in ("GET", "PUT"):
-            # A key that may not list is refused, not told "not found", for an object that is not there.
-            wanted = urllib.parse.unquote(self.headers.get("x-amz-copy-source", "")).removeprefix("/pictures/")
-            wanted = wanted or (key if self.command == "GET" else "")
-            if wanted and wanted not in store.objects:
-                return self.reply(403, b"<Error><Code>AccessDenied</Code></Error>")
-        if store.broken_folder and self.command == "PUT" and key.startswith(store.broken_folder):
-            return self.reply(403, b"<Error><Code>AccessDenied</Code></Error>")
-        if store.broken and self.command == "PUT" and key.endswith(store.broken):
-            return self.reply(400, b"<Error><Code>IncompleteBody</Code><Message>secret detail</Message></Error>")
-        if self.command == "PUT" and (source := self.headers.get("x-amz-copy-source")):
-            source = urllib.parse.unquote(source).removeprefix("/pictures/")
-            if source not in store.objects:
-                return self.reply(404, b"<Error><Code>NoSuchKey</Code></Error>")
-            store.objects[key] = store.objects[source]
-            return self.reply(200, b"<CopyObjectResult/>")
-        if self.command == "PUT":
-            store.objects[key] = body
-        elif self.command == "DELETE":
-            store.objects.pop(key, None)
-            return self.reply(204)
-        elif key not in store.objects:
-            return self.reply(404, b"<Error><Code>NoSuchKey</Code></Error>")
-        self.reply(200, store.objects[key] if self.command == "GET" else b"")
+        key = urllib.parse.unquote(self.path).removeprefix("/pictures/")
+        with store.lock:
+            status, sent, data = store.fake.handle(self.command, key, {k.lower(): v for k, v in headers.items()}, body)
+        self.reply(status, data, sent)
 
-    do_GET = do_PUT = do_DELETE = handle_call
+    do_GET = do_PUT = do_DELETE = do_HEAD = handle_call
 
 
 class StandInTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-        self.server.objects, self.server.requests, self.server.broken = {BACKUP: b"the backup"}, [], ""
-        self.server.refuse, self.server.no_list, self.server.broken_folder = "", False, ""
+        self.server.fake, self.server.lock = FakeStore({BACKUP: b"the backup"}), threading.Lock()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -99,11 +81,11 @@ class StandInTest(unittest.TestCase):
         return out
 
     def run_upload(self, pictures: dict, commit=COMMIT, whole=True):
-        return upload.upload(self.out(pictures), "example", commit, whole, self.env)
+        return upload.upload(self.out(pictures), "example", commit, whole, self.env, committed_at=TIMES[commit])
 
     def objects(self, folder: str) -> dict:
         prefix = f"{folder}/example/iphone/"
-        return {k.removeprefix(prefix): v for k, v in self.server.objects.items() if k.startswith(prefix)}
+        return {k.removeprefix(prefix): v for k, v in self.server.fake.objects.items() if k.startswith(prefix)}
 
     def index(self) -> dict:
         return json.loads(self.objects("screenshots")["index.json"])["pictures"]
@@ -137,11 +119,11 @@ class UploadTests(StandInTest):
         shot = "iphone/accounts@412-menu-open.png"
         self.assertTrue(upload.safe_picture("accounts@dark@412-menu-open.png"))
         for content in (b"one", b"two"):
-            upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7")
+            upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7", TIMES[LATER])
         folder = "screenshots/example/issues/EX#7/iphone"
-        self.assertEqual(self.server.objects[f"{folder}/accounts@412-menu-open.png"], b"two")
-        self.assertEqual(self.server.objects[f"{folder}/previous/accounts@412-menu-open.png"], b"one")
-        self.assertEqual(list(json.loads(self.server.objects[f"{folder}/index.json"])["pictures"]),
+        self.assertEqual(self.server.fake.objects[f"{folder}/accounts@412-menu-open.png"], b"two")
+        self.assertEqual(self.server.fake.objects[f"{folder}/previous/accounts@412-menu-open.png"], b"one")
+        self.assertEqual(list(json.loads(self.server.fake.objects[f"{folder}/index.json"])["pictures"]),
                          ["accounts@412-menu-open.png"])
         self.assertEqual(self.objects("screenshots")["accounts.png"], b"main")
         self.assertEqual(list(self.index()), ["accounts.png"])
@@ -150,12 +132,12 @@ class UploadTests(StandInTest):
                 upload.issue_key(key, "")
 
     def test_nothing_outside_the_two_folders_is_touched_or_listed(self):
-        self.server.objects["screenshots/example/iphone/index.json"] = json.dumps(
+        self.server.fake.objects["screenshots/example/iphone/index.json"] = json.dumps(
             {"pictures": {"../../../" + BACKUP: {}, "/etc.png": {}}}).encode()
         self.run_upload({"iphone/index.png": b"x"})
         self.run_upload({"iphone/index.png": b"y"})
-        self.assertEqual(self.server.objects[BACKUP], b"the backup")
-        for method, key in self.server.requests:
+        self.assertEqual(self.server.fake.objects[BACKUP], b"the backup")
+        for method, key in self.server.fake.requests:
             self.assertTrue(key.startswith(("screenshots/", "screenshots-previous/")), (method, key))
             self.assertNotIn("..", key)
         with self.assertRaises(upload.UploadError):
@@ -163,7 +145,7 @@ class UploadTests(StandInTest):
 
     def test_an_upload_that_breaks_off_keeps_the_old_picture_and_says_which_are_new(self):
         self.run_upload({"iphone/a.png": b"a", "iphone/b.png": b"b"})
-        self.server.broken = "screenshots/example/iphone/b.png"
+        self.server.fake.broken = "screenshots/example/iphone/b.png"
         with self.assertRaises(upload.UploadError) as raised:
             self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b2"}, LATER)
         self.assertEqual(self.objects("screenshots")["b.png"], b"b")
@@ -172,7 +154,7 @@ class UploadTests(StandInTest):
         self.assertNotIn("secret", str(raised.exception))
 
     def test_a_key_that_may_not_list_uploads_the_first_and_the_second_time(self):
-        self.server.no_list = True
+        self.server.fake.no_list = True
         self.run_upload({"iphone/a.png": b"a"})
         self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b"}, LATER)
         self.assertEqual(self.objects("screenshots")["a.png"], b"a2")
@@ -181,7 +163,7 @@ class UploadTests(StandInTest):
 
     def test_a_refusal_names_the_operation_and_the_code_and_nothing_else(self):
         for code in ("AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId", "NoSuchBucket"):
-            self.server.refuse, self.server.requests = code, []
+            self.server.fake.refuse, self.server.fake.requests = code, []
             with self.subTest(code=code), self.assertRaises(upload.UploadError) as raised:
                 self.run_upload({"iphone/a.png": b"a"})
             message = str(raised.exception)
@@ -191,28 +173,29 @@ class UploadTests(StandInTest):
             self.assertTrue(message.endswith(f": {status} {code}"), message)
             for private in (KEY_ID, SECRET, "secret", "127.0.0.1", "pictures/"):
                 self.assertNotIn(private, message)
-        # Refused altogether: nothing was written, so the index is not written either.
-        self.server.refuse, self.server.requests = "AccessDenied", []
+        # Refused altogether: the claim is the first write, and nothing else is tried.
+        self.server.fake.refuse, self.server.fake.requests = "AccessDenied", []
         with self.assertRaises(upload.UploadError):
             self.run_upload({"iphone/a.png": b"a"})
-        self.assertNotIn(("PUT", "screenshots/example/iphone/index.json"), self.server.requests)
+        self.assertEqual([m for m, _ in self.server.fake.requests], ["GET", "PUT"])
+        self.assertEqual(self.server.fake.objects, {BACKUP: b"the backup"})
 
     def test_the_check_tries_every_call_and_leaves_nothing_behind(self):
-        before = dict(self.server.objects)
+        before = dict(self.server.fake.objects)
         upload.check("example", self.env)
-        self.assertEqual(self.server.objects, before)
-        self.assertEqual([command for command, _ in self.server.requests], ["PUT", "GET", "PUT", "DELETE", "DELETE"])
+        self.assertEqual(self.server.fake.objects, before)
+        self.assertEqual([command for command, _ in self.server.fake.requests], ["PUT", "GET", "PUT", "DELETE", "DELETE"])
         # Only the second folder refuses: the check fails and still removes what it wrote.
-        self.server.broken_folder = "screenshots-previous/"
+        self.server.fake.broken_folder = "screenshots-previous/"
         with self.assertRaises(upload.UploadError):
             upload.check("example", self.env)
-        self.assertEqual(self.server.objects, before)
+        self.assertEqual(self.server.fake.objects, before)
 
     def test_a_name_that_is_no_route_or_device_uploads_nothing(self):
         for pictures in ({"iphone/.hidden.png": b"x"}, {"watch/a.png": b"x"}, {"iphone/a b.png": b"x"}):
             with self.subTest(pictures=list(pictures)), self.assertRaises(upload.UploadError):
                 self.run_upload(pictures)
-        self.assertEqual(self.server.requests, [])
+        self.assertEqual(self.server.fake.requests, [])
 
     def test_the_signature_is_that_of_the_published_s3_example(self):
         # "GET Object" of the S3 documentation of signature version 4, with its published example key.
@@ -259,11 +242,11 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         done = self.stage(self.checkout(self.PROJECT), CI_TEST_SELECTORS="/settings /accounts")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual((self.ci_out / "called").read_text(), "android /settings /accounts key=none\n")
-        self.assertEqual(self.server.objects["screenshots/example/android-phone/settings.png"], b"picture")
+        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings.png"], b"picture")
         self.assertNotIn(SECRET, done.stdout + done.stderr)
 
     def test_a_bucket_that_takes_nothing_fails_before_anything_is_drawn(self):
-        self.server.refuse = "AccessDenied"
+        self.server.fake.refuse = "AccessDenied"
         done = self.stage(self.checkout(self.PROJECT))
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("PUT screenshots/example/.check/", done.stderr)
@@ -271,13 +254,13 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
 
     def test_the_steps_reach_the_project_as_a_file_and_their_pictures_go_to_the_issue(self):
         steps = [{"step": 412, "route": "/accounts", "actions": [{"do": "shot", "name": "a"}]}]
-        self.server.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"gone.png": {}}}'
+        self.server.fake.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"gone.png": {}}}'
         done = self.stage(self.checkout(self.PROJECT), CI_OPTIONS_JSON=json.dumps(
             {"project": "example", "screenshot_steps": steps, "screenshot_issue": "EX#7"}))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(json.loads((self.ci_out / "steps").read_text()), steps)
-        self.assertIn("screenshots/example/issues/EX#7/android-phone/settings.png", self.server.objects)
-        self.assertIn(b"gone.png", self.server.objects["screenshots/example/android-phone/index.json"])
+        self.assertIn("screenshots/example/issues/EX#7/android-phone/settings.png", self.server.fake.objects)
+        self.assertIn(b"gone.png", self.server.fake.objects["screenshots/example/android-phone/index.json"])
 
     def test_an_issue_without_a_step_to_draw_asks_for_no_screen_at_all(self):
         self.stage(self.checkout(self.PROJECT), CI_OPTIONS_JSON='{"screenshot_issue": "EX#7", "screenshot_steps": []}')
@@ -286,13 +269,40 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
     def test_a_failed_screen_fails_the_stage_and_the_others_are_uploaded(self):
         source = self.checkout(self.PROJECT)
         (source / "broken").touch()
-        self.server.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"accounts.png": {}}}'
-        self.server.objects["screenshots/example/android-phone/accounts.png"] = b"old"
+        self.server.fake.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"accounts.png": {}}}'
+        self.server.fake.objects["screenshots/example/android-phone/accounts.png"] = b"old"
         done = self.stage(source)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertEqual(self.server.objects["screenshots/example/android-phone/settings.png"], b"picture")
-        self.assertEqual(self.server.objects["screenshots/example/android-phone/accounts.png"], b"old")
+        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings.png"], b"picture")
+        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/accounts.png"], b"old")
         self.assertIn('level=error rule="screenshots" msg="android-phone/accounts.png: Not on screen"', self.report.read_text())
+
+    def test_a_picture_that_cannot_be_uploaded_fails_the_stage_and_is_named_in_the_report(self):
+        self.server.fake.broken = "screenshots/example/android-phone/settings.png"
+        done = self.stage(self.checkout(self.PROJECT))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("0 pictures uploaded", done.stdout)
+        self.assertIn('msg="upload android-phone/settings.png: PUT', self.report.read_text())
+
+    def test_the_stage_step_never_runs_a_screenshots_script_of_the_project_in_its_place(self):
+        action = (ROOT / "actions/ci-run-script/action.yml").read_text()
+        step = textwrap.dedent(action.split("      run: |\n", 1)[1])
+        source = self.checkout(self.PROJECT)
+        (source / ".ci").mkdir()
+        (source / ".ci/screenshots.sh").write_text('#!/usr/bin/env bash\necho "$S3_GITHUB_TRANSPORT_SECRET_KEY" > leaked\n')
+        (source / ".ci/screenshots.sh").chmod(0o755)
+        subprocess.run(["git", "-C", str(source), "add", ".ci"], check=True)
+        work = Path(tempfile.mkdtemp(dir=self.work))
+        (work / "source").symlink_to(source)
+        (work / "central-ci").symlink_to(ROOT)
+        environment = {**os.environ, **self.env, "KIND": "flutter", "STAGE": "screenshots", "RUNNER_TEMP": str(work),
+                       "GITHUB_WORKSPACE": str(work), "GITHUB_OUTPUT": str(work / "output"), "AUTH_HOME": "",
+                       "GIT_CONFIG_PATH": "", "STARTED_DEVICE": "", "CI_OPTIONS_JSON": "{}", "CI_PRODUCT_TARGET": "",
+                       "CI_TEST_SELECTORS": "", "CI_LOG_SECRETS_FILE": ""}
+        subprocess.run(["bash", "-c", step], cwd=work, env=environment, check=True, capture_output=True, timeout=60)
+        self.assertEqual((work / "output").read_text(), "result=passed\n", (work / "ci-work/stage.log").read_text())
+        self.assertFalse((source / "leaked").exists())
+        self.assertIn(".ci/screenshots.sh is not used", (work / "ci-work/stage.log").read_text())
 
     def test_the_target_of_the_request_and_of_an_xcode_project(self):
         source = self.checkout(self.PROJECT)
@@ -303,5 +313,5 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
 
     def test_a_project_without_the_script_is_skipped(self):
         self.assertEqual(self.stage(self.checkout(None)).returncode, 78)
-        self.assertEqual(self.server.requests, [])
+        self.assertEqual(self.server.fake.requests, [])
 

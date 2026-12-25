@@ -1,6 +1,6 @@
 # One single operation (quality, ui-test, screenshots) of one project kind, called by the thin <kind>-<operation>.yml workflows that
 # ci-broker dispatches (docs/convention-ci.md). The job runs ONE shell script: the project's own tracked executable
-# .ci/<stage>.sh when it has one, else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
+# .ci/<stage>.sh when it has one (not for screenshots, NS-55.5), else scripts/ci/<kind>/<stage>.sh of this repository (at options.ci_scripts_ref, else
 # this workflow's commit). Everything shared stays here and in the composite actions: source checkout, private network
 # and registry authentication (ci-setup), the toolchain, the Loki log stream. The tool output goes only to the stage log
 # (Loki); the Actions log shows the static stage steps ci-broker reads: stage <op> requested / passed / failed / skipped.

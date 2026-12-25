@@ -1,0 +1,200 @@
+{
+ "about": "Names of pictures (Agent State NS-55.3): picture to name below the device's folder. A field left out is its default: action page, no state, no step, light, not a walker.",
+ "names": [
+  {
+   "case": "a page",
+   "picture": {
+    "route": "/reports/daily"
+   },
+   "name": "reports/daily/reports_daily__page.png"
+  },
+  {
+   "case": "a step",
+   "picture": {
+    "route": "/reports/daily",
+    "action": "click_plus_button",
+    "step": 412
+   },
+   "name": "reports/daily/reports_daily__click_plus_button__step-412.png"
+  },
+  {
+   "case": "the same, dark",
+   "picture": {
+    "route": "/reports/daily",
+    "action": "click_plus_button",
+    "step": 412,
+    "appearance": "dark"
+   },
+   "name": "reports/daily/reports_daily__click_plus_button__step-412__dark.png"
+  },
+  {
+   "case": "the same, by a walker",
+   "picture": {
+    "route": "/reports/daily",
+    "action": "click_plus_button",
+    "step": 412,
+    "walk": true
+   },
+   "name": "reports/daily/reports_daily__click_plus_button__step-412__walk.png"
+  },
+  {
+   "case": "a state",
+   "picture": {
+    "route": "/reports/daily",
+    "state": "empty"
+   },
+   "name": "reports/daily/reports_daily__page__state-empty.png"
+  },
+  {
+   "case": "an underscore in a state",
+   "picture": {
+    "route": "/reports/daily",
+    "state": "not_found",
+    "step": 7,
+    "appearance": "dark",
+    "walk": true
+   },
+   "name": "reports/daily/reports_daily__page__state-not~found__step-7__dark__walk.png"
+  },
+  {
+   "case": "the root",
+   "picture": {
+    "route": "/"
+   },
+   "name": "_root__page.png"
+  },
+  {
+   "case": "a walker's step without a route",
+   "picture": {
+    "route": null,
+    "action": "open_settings",
+    "step": 415,
+    "walk": true
+   },
+   "name": "_no-route/_no-route__open_settings__step-415__walk.png"
+  },
+  {
+   "case": "two folders",
+   "picture": {
+    "route": "/a/b"
+   },
+   "name": "a/b/a_b__page.png"
+  },
+  {
+   "case": "an underscore in the route",
+   "picture": {
+    "route": "/a_b"
+   },
+   "name": "a_b/a~b__page.png"
+  },
+  {
+   "case": "a value",
+   "picture": {
+    "route": "/accounts/[id]"
+   },
+   "name": "accounts/[id]/accounts_[id]__page.png"
+  },
+  {
+   "case": "a route named like the root",
+   "picture": {
+    "route": "/_root"
+   },
+   "name": "_root/~root__page.png"
+  },
+  {
+   "case": "a route of 512 bytes",
+   "picture": {
+    "route": "/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/abcdefg"
+   },
+   "name": "section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/abcdefg/section_section_section__section_section_abcdefg~cut-9cf67740dcfc__page.png"
+  },
+  {
+   "case": "the first of two long routes",
+   "picture": {
+    "route": "/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/one/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route"
+   },
+   "name": "start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/one/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/start-of-the-route_starte-route_end-of-the-route~cut-0dc3f401b968__page.png"
+  },
+  {
+   "case": "the second of two long routes",
+   "picture": {
+    "route": "/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/two/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route"
+   },
+   "name": "start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/start-of-the-route/two/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/end-of-the-route/start-of-the-route_starte-route_end-of-the-route~cut-16a2c075389a__page.png"
+  }
+ ],
+ "refused": [
+  {
+   "case": "a route without the first slash",
+   "picture": {
+    "route": "a/b"
+   }
+  },
+  {
+   "case": "an empty part",
+   "picture": {
+    "route": "/a//b"
+   }
+  },
+  {
+   "case": "a part above",
+   "picture": {
+    "route": "/a/../b"
+   }
+  },
+  {
+   "case": "a space",
+   "picture": {
+    "route": "/a b"
+   }
+  },
+  {
+   "case": "a route of 513 bytes",
+   "picture": {
+    "route": "/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/section/abcdefgh"
+   }
+  },
+  {
+   "case": "two underscores in an action",
+   "picture": {
+    "route": "/a",
+    "action": "click__button"
+   }
+  },
+  {
+   "case": "capitals in an action",
+   "picture": {
+    "route": "/a",
+    "action": "Click"
+   }
+  },
+  {
+   "case": "an action of 65 characters",
+   "picture": {
+    "route": "/a",
+    "action": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   }
+  },
+  {
+   "case": "a state with a slash",
+   "picture": {
+    "route": "/a",
+    "state": "a/b"
+   }
+  },
+  {
+   "case": "another appearance",
+   "picture": {
+    "route": "/a",
+    "appearance": "sepia"
+   }
+  },
+  {
+   "case": "a state too long for any name",
+   "picture": {
+    "route": "/a",
+    "state": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+   }
+  }
+ ]
+}

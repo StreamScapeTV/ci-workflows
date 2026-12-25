@@ -39,5 +39,10 @@ done < <(grep '^FAIL ' "${report_dir}/screenshots.log" || true)
 # A whole run that drew everything also moves away the pictures of screens that are gone.
 whole=""
 if test "${#routes[@]}" = 0 && test ! -f "${steps}" && test "${code}" = 0; then whole=--whole; fi
-python3 "${here}/screenshots_upload.py" "${out}" ${whole:+"${whole}"} || code=1
+python3 "${here}/screenshots_upload.py" "${out}" ${whole:+"${whole}"} 2>&1 |
+  tee "${report_dir}/upload.log" || code=1
+# So is every picture that could not be uploaded.
+while IFS= read -r line; do
+  report line error --rule screenshots "${line#FAIL }"
+done < <(grep '^FAIL upload ' "${report_dir}/upload.log" || true)
 exit "${code}"
