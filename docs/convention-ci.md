@@ -82,10 +82,13 @@ before, and the scope `missing`, `kind` and `discover` are refused. The client h
 
 | Scope | Runs of the project's script |
 |---|---|
-| `full` | one without routes (every screen); with a job also one with the steps that have actions or a state |
+| `full` | one without routes (every screen); with a job then one with the steps that have actions, and those with a state whose picture the first run did not write |
 | `routes` | one with the routes asked for (`options.test_selectors`) |
 | `steps` (also of an issue or walk) | one with the steps in `SCREENSHOT_STEPS` |
 | `missing` | only what has no picture in the index: runs with those routes or steps and those devices and appearances; none when nothing is missing ("nothing to draw") |
+
+A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
+steps are all of other targets (a run of every screen still draws what the project's script draws).
 
 With `kind` only the pictures of the steps of that kind are drawn, in every scope. A run of every screen moves pictures
 that are gone to `screenshots-previous/`; it keeps those of walkers and of an appearance it did not draw, and a run with

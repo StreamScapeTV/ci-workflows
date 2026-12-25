@@ -262,6 +262,63 @@ class ScopeTests(JobTest):
         self.assertEqual(sorted(set(self.entries("iphone")) & {*kept, "gone.png"}), sorted(kept))
 
 
+class TargetTests(JobTest):
+    """A job of target ios with steps written for macos."""
+
+    def inventory(self, **changes) -> dict:
+        macos = {"state": "", "device": "", "kind": "ui", "target": "macos"}
+        steps = [{**inventory()["steps"][0], "target": "ios"},
+                 {**macos, "step": 8, "route": "/desktop", "actions": [{"do": "shot", "name": "open_menu"}]},
+                 {**macos, "step": 9, "route": "/settings"}]
+        routes = [*inventory()["routes"], {"route": "/desktop", "devices": ["ipad", "iphone"]}]
+        return inventory(steps=steps, routes=routes, **changes)
+
+    def assert_none_of_macos(self):
+        for call in self.calls():
+            self.assertNotIn("/desktop", call["routes"])
+            self.assertFalse({8, 9} & set(call["steps"] or []), call)
+        for picture in self.reported()["pictures"]:
+            self.assertNotIn(picture["step"], (8, 9))
+
+    def test_no_scope_draws_or_names_a_step_of_another_target(self):
+        written = [{"step": s["step"], "route": s["route"], "target": s["target"], "actions": s.get("actions") or []}
+                   for s in self.inventory()["steps"]]
+        cases = [({}, ""), ({"scope": "missing"}, ""), ({"scope": "routes"}, "/settings /desktop"), ({"kind": "ui"}, ""),
+                 ({"scope": "routes", "kind": "ui"}, "/settings"), ({"scope": "steps", "screenshot_steps": written}, "")]
+        for options, selectors in cases:
+            self.server.fake.objects.clear()
+            with self.subTest(options=options, selectors=selectors):
+                self.passed(self.job(options, selectors=selectors, answer=self.inventory()))
+                self.assertTrue(self.calls())
+                self.assert_none_of_macos()
+
+    def test_missing_becomes_empty(self):
+        self.passed(self.job({"scope": "missing"}, answer=self.inventory()))
+        done = self.job({"scope": "missing"}, answer=self.inventory())
+        self.passed(done)
+        self.assertEqual(self.calls(), [])
+        self.assertIn("nothing to draw", done.stdout)
+
+    def test_only_routes_of_another_target_draws_nothing_and_never_every_screen(self):
+        self.passed(self.job({"scope": "routes"}, selectors="/desktop", answer=self.inventory()))
+        self.assertEqual(self.calls(), [])
+
+
+class SecondRunTests(JobTest):
+    def test_a_full_job_runs_once_when_the_tour_wrote_every_step_picture(self):
+        step = {"step": 7, "route": "/settings", "state": "", "device": "", "kind": "ui"}
+        self.passed(self.job(answer=inventory(steps=[step])))
+        self.assertEqual([c["steps"] for c in self.calls()], [None])
+        self.assertIn("screenshots/example/iphone/settings/settings__page__step-7.png", self.server.fake.objects)
+
+    def test_the_second_run_holds_only_what_the_tour_did_not_write(self):
+        base = {"route": "/settings", "device": "", "kind": "ui"}
+        steps = [{**base, "step": 5, "state": ""}, {**base, "step": 6, "state": "empty"},
+                 {**base, "step": 7, "state": "", "actions": [{"do": "shot", "name": "tap_add"}]}]
+        self.passed(self.job(answer=inventory(steps=steps)))
+        self.assertEqual([c["steps"] for c in self.calls()], [None, [6, 7]])
+
+
 class DiscoveryTests(JobTest):
     ROUTE = {"route": "/settings", "title": "Settings",
              "controls": [{"control": "add", "state": "", "kind": "ui"}, {"control": "Delete", "state": "", "kind": "ui"}],

@@ -3,7 +3,7 @@ and, for the scope ``missing``, the index files of the bucket, the calls of the 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import screenshots_names as names
 
@@ -29,6 +29,23 @@ class Call:
     appearances: list | None = None
 
 
+def of_target(steps: list, target: str) -> list:
+    """The steps of this target: one that names no target is of every target."""
+    return [s for s in steps if not isinstance(s, dict) or s.get("target") in (None, target)]
+
+
+def target_inventory(inventory: dict, target: str) -> tuple[dict, set]:
+    """The inventory without the steps of other targets, and the routes that only those are about: a route with no devices
+    of its own (the read then names all of the job's, or none) whose steps are all of other targets."""
+    steps = inventory.get("steps") or []
+    kept = of_target(steps, target)
+    others = {names.step_place(s)[0] for s in steps if s not in kept} - {names.step_place(s)[0] for s in kept}
+    every = set(inventory.get("devices") or [])
+    routes = inventory.get("routes") or []
+    gone = {r["route"] for r in routes if r["route"] in others and set(r.get("devices") or every) == every}
+    return {**inventory, "steps": kept, "routes": [r for r in routes if r["route"] not in gone]}, gone
+
+
 @dataclass
 class Job:
     options: dict
@@ -37,11 +54,18 @@ class Job:
     inventory: dict | None = None
 
     def __post_init__(self) -> None:
+        # The one place where what is of another target goes: nothing after it plans, names or counts it.
+        if "screenshot_steps" in self.options:
+            self.options = {**self.options, "screenshot_steps": of_target(self.options["screenshot_steps"] or [], self.target)}
+        gone: set = set()
+        if self.inventory is not None:
+            self.inventory, gone = target_inventory(self.inventory, self.target)
         o = self.options
         listed = "screenshot_issue" in o or "screenshot_steps" in o
         self.scope = o.get("scope") or ("steps" if listed else "routes" if self.routes else "full")
         if self.scope not in SCOPES:
             raise Refused(f"unknown scope: {self.scope}")
+        self.routes = [r for r in self.routes if "/" + r.split("@")[0].lstrip("/") not in gone]
         self.kind, self.discover = o.get("kind"), o.get("discover") is True
         source = self.inventory if self.inventory is not None else o
         self.appearances = list(source.get("appearances") or []) or None
@@ -100,6 +124,8 @@ def calls_of(job: Job) -> list[Call]:
     if job.kind:  # a kind is a property of steps: the pictures of its steps alone
         steps = naming_steps(job) if job.scope == "full" else [step_entry(s) for s in job.inventory.get("steps") or []]
         return [Call(steps=steps, **every)] if steps else []
+    if job.scope == "routes" and not job.routes:
+        return []  # every route asked for is of another target: never every screen instead
     calls = [Call(routes=job.routes if job.scope == "routes" else [], **every)]
     if job.scope == "full" and job.inventory is not None:
         # The tour draws each screen; a step with actions or a state has pictures of its own.
@@ -107,6 +133,23 @@ def calls_of(job: Job) -> list[Call]:
         if own:
             calls.append(Call(steps=own, **every))
     return calls
+
+
+def after_tour(job: Job, call: Call, files: dict) -> Call | None:
+    """The call of the steps after the tour, without each step that has no actions and whose picture the tour has written
+    for every device and appearance of the job. ``files``: device to the files it holds. None: nothing is left."""
+    drawn = {(device, p["route"], p["state"], p["appearance"]) for device, found in files.items() for name in found
+             for p in names.described(name, []) if p["step"] is None and p["action"] == "page"}
+    routes = route_devices(job)
+
+    def written(step: dict) -> bool:
+        route, state = names.step_place(step)
+        devices = [step["device"]] if step.get("device") else routes.get(route, [])
+        return not step.get("actions") and bool(devices) and all(
+            (device, route, state, appearance) in drawn for device in devices for appearance in job.appearances or ["light"])
+
+    left = [s for s in call.steps if not written(s)]
+    return replace(call, steps=left) if left else None
 
 
 def facts_of(entries: dict) -> list[dict]:

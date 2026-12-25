@@ -79,11 +79,20 @@ def draw_once(job, call, out: Path, number: int, discovery: Path | None, environ
     return process.returncode, failures
 
 
+def drawn_files(out: Path) -> dict:
+    return {folder.name: [f.relative_to(folder).as_posix() for f in folder.rglob("*.png")]
+            for folder in out.iterdir() if folder.is_dir()}
+
+
 def draw(job, calls: list, out: Path, environ) -> tuple[bool, dict]:
     """Every call; (all passed, what the scans found by device). The scan goes with the tour, else with every call."""
     tours = [c for c in calls if c.steps is None]
     passed, found, problems = True, {}, []
     for number, call in enumerate(calls):
+        if job.scope == "full" and call.steps is not None and tours:
+            call = scope.after_tour(job, call, drawn_files(out))
+            if call is None:
+                continue
         discovery = None
         if job.discover and (call in tours or not tours):
             discovery = out.parent / f"screenshot-discovery-{number}.json"
