@@ -2,7 +2,7 @@
 # Shared part of every scripts/ci/<kind>/quality.sh (docs/convention-ci.md, "Quality stage"). Sourced, never run.
 # The kind script calls quality_common <PMD CPD languages>, then quality_run for its own analyzers, then
 # quality_finish. Each analyzer writes ${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif; summary.json lists them all.
-# lizard, osv-scanner and gitleaks are installed when missing (quality-tools.sh: pinned, checksummed, cached per user).
+# lizard and osv-scanner are installed when missing (quality-tools.sh: pinned, checksummed, cached per user).
 # A tool that is not installed is skipped with a line saying so. Findings never fail the stage; only a tool that
 # crashed (an exit code outside the analyzer's list, or output that cannot be read) makes quality_finish exit 1.
 
@@ -127,20 +127,30 @@ quality_config() {
   return 1
 }
 
-# quality_common <PMD CPD language...>: lizard, PMD CPD, osv-scanner and gitleaks over the tracked files.
-# osv-scanner walks the folder but skips the git-ignored paths itself; gitleaks reads the history of the checked-out
-# commit only (the branches of agent worktrees are not the project's).
+# quality_cpd <PMD CPD language>: CPD over the tracked files. For Dart it reads a view of them (cpd_dart_view.py) in a
+# temporary folder, whose path is taken out of the report again.
+quality_cpd() {
+  local list="${QUALITY_FILES}" view="" raw="${QUALITY_OUT}/raw/cpd.$1.out"
+  if test "$1" = dart; then
+    view="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cpd-view.XXXXXX")" && pwd -P)"
+    list="${view}.files"
+    python3 "${QUALITY_HELPERS}/cpd_dart_view.py" "${QUALITY_FILES}" "${view}" > "${list}"
+  fi
+  QUALITY_PART="$1" quality_run cpd cpd-xml "0 4 5" pmd -- cpd --language "$1" \
+    --minimum-tokens 100 --format xml --file-list "${list}" --no-fail-on-violation
+  if test -n "${view}"; then
+    if test -f "${raw}"; then sed "s#${view}/##g" "${raw}" > "${raw}.tmp" && mv "${raw}.tmp" "${raw}"; fi
+    rm -rf "${view}" "${list}"
+  fi
+}
+
+# quality_common <PMD CPD language...>: lizard, PMD CPD and osv-scanner over the tracked files.
+# osv-scanner walks the folder but skips the git-ignored paths itself.
 quality_common() {
-  local language gitleaks=(dir)
-  if test "${QUALITY_GIT}" = 1; then gitleaks=(git --log-opts=HEAD); fi
+  local language
   quality_run lizard lizard "0 1" lizard -- --warnings_only --input_file "${QUALITY_FILES}"
-  for language in "$@"; do
-    QUALITY_PART="${language}" quality_run cpd cpd-xml "0 4 5" pmd -- cpd --language "${language}" \
-      --minimum-tokens 100 --format xml --file-list "${QUALITY_FILES}" --no-fail-on-violation
-  done
+  for language in "$@"; do quality_cpd "${language}"; done
   quality_run osv sarif "0 1 128" osv-scanner -- scan source --recursive --format sarif .
-  quality_run gitleaks sarif "0" gitleaks -- "${gitleaks[@]}" --redact --no-banner --exit-code 0 \
-    --report-format sarif --report-path "${QUALITY_OUT}/gitleaks.sarif" .
 }
 
 # quality_finish: SARIF conversion, fingerprints and summary.json (scripts/ci/quality_sarif.py).

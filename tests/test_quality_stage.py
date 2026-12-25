@@ -13,10 +13,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+import cpd_dart_view  # noqa: E402
 import quality_sarif as qs  # noqa: E402
 
 SYSTEM_TOOLS = ("bash", "sh", "git", "head", "mkdir", "rm", "cat", "dirname", "find", "grep", "env", "sed", "tr",
-                "ls", "chmod", "printf", "awk")
+                "ls", "chmod", "printf", "awk", "mktemp", "mv")
 # The tracked files of the fixture project: every finding of the stubs below names one of them.
 TRACKED = ("lib/a.dart", "lib/b.dart", "pubspec.lock", "Sources/A.swift", "app/A.kt", "app/main.py", "src/a.ts",
            "src/old.ts", "src/ui/a.ts", "src/db/b.ts")
@@ -95,8 +96,7 @@ class QualityStageScripts(unittest.TestCase):
 
     def common_stubs(self, skip: tuple = ()) -> None:
         tools = {"lizard": dict(stdout=LIZARD, code=1), "pmd": dict(stdout=CPD.format(root=self.root), code=4),
-                 "osv-scanner": dict(stdout=sarif_with(f"file://{self.root}/pubspec.lock", "GHSA-1"), code=1),
-                 "gitleaks": dict(write_flag="--report-path", write=sarif_with("lib/a.dart", "generic-api-key"))}
+                 "osv-scanner": dict(stdout=sarif_with(f"file://{self.root}/pubspec.lock", "GHSA-1"), code=1)}
         for name, spec in tools.items():
             if name not in skip:
                 stub(self.bin / name, **spec)
@@ -140,7 +140,7 @@ class QualityStageScripts(unittest.TestCase):
         (self.bin / "dart").chmod(0o755)
         result, summary = self.run_kind("flutter")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "flutter-analyze", "custom-lint"])
+        self.assert_ran(summary, ["lizard", "cpd", "osv", "flutter-analyze", "custom-lint"])
         self.assertEqual(self.assert_sarif("lizard", 1)[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
                          "lib/a.dart")
         cpd = self.assert_sarif("cpd", 1)[0]
@@ -149,8 +149,7 @@ class QualityStageScripts(unittest.TestCase):
         self.assertEqual(self.assert_sarif("custom-lint", 1)[0]["ruleId"], "avoid_print_custom")
         self.assertEqual(self.assert_sarif("osv", 1)[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
                          "pubspec.lock")
-        self.assert_sarif("gitleaks", 1)
-        self.assertIn("quality: ran lizard, cpd, osv, gitleaks, flutter-analyze, custom-lint", result.stdout)
+        self.assertIn("quality: ran lizard, cpd, osv, flutter-analyze, custom-lint", result.stdout)
 
     def test_xcode_and_swiftpm(self):
         for kind in ("xcode", "swiftpm"):
@@ -162,7 +161,7 @@ class QualityStageScripts(unittest.TestCase):
                      "severity": "major", "location": {"path": "Sources/A.swift", "positions": {"begin": {"line": 4}}}}]))
                 result, summary = self.run_kind(kind)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "swiftlint", "periphery"])
+                self.assert_ran(summary, ["lizard", "cpd", "osv", "swiftlint", "periphery"])
                 self.assertEqual(self.assert_sarif("swiftlint", 1)[0]["ruleId"], "force_cast")
                 self.assertEqual(self.assert_sarif("periphery", 1)[0]["level"], "warning")
 
@@ -172,7 +171,7 @@ class QualityStageScripts(unittest.TestCase):
         stub(self.bin / "detekt-cli", code=2, write_flag="sarif:", write=sarif_with("app/A.kt", "MagicNumber"))
         result, summary = self.run_kind("gradle")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "detekt"])
+        self.assert_ran(summary, ["lizard", "cpd", "osv", "detekt"])
         self.assertEqual(summary["analyzers"][1]["exitCodes"], [4, 4])  # CPD once per language (kotlin, java)
         self.assertEqual(self.assert_sarif("detekt", 1)[0]["ruleId"], "MagicNumber")
 
@@ -186,7 +185,7 @@ class QualityStageScripts(unittest.TestCase):
         stub(bin_dir / "depcruise", stdout=json.dumps(DEPCRUISE), code=1)
         result, summary = self.run_kind("node")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "eslint", "knip", "dependency-cruiser"])
+        self.assert_ran(summary, ["lizard", "cpd", "osv", "eslint", "knip", "dependency-cruiser"])
         self.assertEqual(self.assert_sarif("eslint", 1)[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
                          "src/a.ts")
         self.assertEqual(self.assert_sarif("knip", 1)[0]["ruleId"], "Unused files")
@@ -200,12 +199,12 @@ class QualityStageScripts(unittest.TestCase):
         stub(self.bin / "lint-imports", stdout=IMPORT_LINTER, code=1)
         result, summary = self.run_kind("python")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks", "ruff", "vulture", "import-linter"])
+        self.assert_ran(summary, ["lizard", "cpd", "osv", "ruff", "vulture", "import-linter"])
         self.assertEqual(self.assert_sarif("vulture", 1)[0]["ruleId"], "unused-function")
         self.assertEqual(self.assert_sarif("import-linter", 1)[0]["ruleId"], "broken-contract")
         # report.json: one run per analyzer that ran, the documents Agent State records (tests/test_quality_runs.py)
         report = {d["analyzer"]: d["run"] for d in json.loads((self.project / ".quality/report.json").read_text())}
-        self.assertEqual(set(report), {"lizard", "cpd", "osv", "gitleaks", "ruff", "vulture", "import-linter"})
+        self.assertEqual(set(report), {"lizard", "cpd", "osv", "ruff", "vulture", "import-linter"})
         self.assertEqual([(f["rule"], f["file"], f["severity"]) for f in report["ruff"]["findings"]], [("F401", "app/main.py", "medium")])
         self.assertTrue(all(r["scope"] == "repository" and r["observed_at"] <= r["finished_at"] for r in report.values()))
 
@@ -215,9 +214,39 @@ class QualityStageScripts(unittest.TestCase):
         stub(self.bin / "pmd", stdout=CPD.format(root=self.root), code=4, log=str(log))
         result, summary = self.run_kind("dotnet")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assert_ran(summary, ["lizard", "cpd", "osv", "gitleaks"])
+        self.assert_ran(summary, ["lizard", "cpd", "osv"])
         languages = [json.loads(l)[json.loads(l).index("--language") + 1] for l in log.read_text().splitlines()]
         self.assertEqual(languages, ["cs", "typescript"])
+
+    def test_a_file_cpd_cannot_read_is_named_and_the_run_is_incomplete(self):
+        self.common_stubs()
+        code = "final s = 'x ${pair.$1}';\n"
+        (self.project / "lib/a.dart").write_text(code)
+        log = self.tmp / "read.txt"
+        # A CPD that reads the listed files, finds a clone in a.dart and cannot lex b.dart.
+        (self.bin / "pmd").write_text(f"""#!{sys.executable}
+import sys
+if "--file-list" not in sys.argv: sys.exit(0)
+a, b = [n for n in open(sys.argv[sys.argv.index("--file-list") + 1]).read().split() if n.endswith(".dart")]
+open({str(log)!r}, "w").write(open(a).read())
+print('<pmd-cpd><error filename="%s" msg="Lexical error"/><duplication lines="1" tokens="100">'
+      '<file line="1" path="%s"/><file line="1" path="%s"/></duplication></pmd-cpd>' % (b, a, a))
+sys.exit(5)
+""")
+        result, summary = self.run_kind("flutter")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("${", log.read_text())  # CPD read the view
+        self.assertEqual((self.project / "lib/a.dart").read_text(), code)  # the repository did not change
+        self.assertIn("quality: cpd: not analyzed: lib/b.dart: Lexical error", result.stdout)
+        by_name = {a["name"]: a for a in summary["analyzers"]}
+        self.assertFalse(by_name["cpd"]["complete"])
+        self.assertIn("lib/b.dart: Lexical error", by_name["cpd"]["note"])
+        where = self.assert_sarif("cpd", 1)[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        self.assertEqual(where, "lib/a.dart")
+        self.assert_sarif("lizard", 1)
+        report = {d["analyzer"]: d["run"] for d in json.loads((self.project / ".quality/report.json").read_text())}
+        self.assertEqual((report["cpd"]["complete"], len(report["cpd"]["findings"])), (False, 1))
+        self.assertTrue(report["lizard"]["complete"])
 
     def test_architecture_tools_run_only_with_their_config(self):
         self.common_stubs()
@@ -229,7 +258,7 @@ class QualityStageScripts(unittest.TestCase):
         self.assertNotIn("import-linter", [a["name"] for a in summary["analyzers"]])
 
     def test_a_missing_tool_is_skipped_and_never_fails_the_stage(self):
-        self.common_stubs(skip=("lizard", "gitleaks"))
+        self.common_stubs(skip=("lizard", "osv-scanner"))
         stub(self.bin / "detekt-cli", write_flag="sarif:", write=sarif_with("app/A.kt"))
         result, summary = self.run_kind("gradle")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -237,15 +266,15 @@ class QualityStageScripts(unittest.TestCase):
         by_name = {a["name"]: a for a in summary["analyzers"]}
         self.assertFalse(by_name["lizard"]["ran"])
         self.assertEqual(by_name["lizard"]["note"], "lizard is not installed")
-        self.assertIsNone(by_name["gitleaks"]["sarif"])
-        self.assertEqual(summary["skipped"], ["lizard", "gitleaks"])
+        self.assertIsNone(by_name["osv"]["sarif"])
+        self.assertEqual(summary["skipped"], ["lizard", "osv"])
         self.assertFalse((self.project / ".quality/lizard.sarif").exists())
 
     def test_nothing_installed_still_writes_the_summary(self):
         result, summary = self.run_kind("swiftpm")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(summary["ran"], [])
-        self.assertEqual(set(summary["skipped"]), {"lizard", "cpd", "osv", "gitleaks", "swiftlint"})
+        self.assertEqual(set(summary["skipped"]), {"lizard", "cpd", "osv", "swiftlint"})
 
     def test_a_crashed_tool_fails_the_stage_but_the_others_are_kept(self):
         self.common_stubs()
@@ -275,7 +304,7 @@ class QualityStageScripts(unittest.TestCase):
         self.assertTrue(first)
 
 
-KINDS = {"flutter": ["lizard", "cpd", "osv", "gitleaks", "flutter-analyze", "custom-lint"],
+KINDS = {"flutter": ["lizard", "cpd", "osv", "flutter-analyze", "custom-lint"],
          "xcode": ["swiftlint"], "swiftpm": ["swiftlint"], "gradle": ["detekt"],
          "node": ["eslint", "knip", "dependency-cruiser"], "python": ["ruff", "vulture"], "dotnet": []}
 
@@ -316,10 +345,6 @@ class TrackedFilesOnly(unittest.TestCase):
                                                                   for p in self.both("lib/a.dart")))
         stub(self.bin / "pmd", log=log)
         stub(self.bin / "osv-scanner", log=log, code=1, stdout=sarif("pubspec.lock", "GHSA-1"))
-        # gitleaks reads the Git history: a secret in a file deleted since is still reported
-        stub(self.bin / "gitleaks", log=log, write_flag="--report-path", write=json.dumps({"version": "2.1.0", "runs": [
-            {"tool": {"driver": {"name": "gitleaks"}}, "results": [{"ruleId": "key", "message": {"text": "a secret"},
-             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "deleted/secret.txt"}}}]}]}]}))
         stub(self.bin / "flutter", log=log)
         analyze = "".join(f"WARNING|STATIC_WARNING|UNUSED_LOCAL_VARIABLE|{root}/{p}|2|7|1|unused\n"
                           for p in self.both("lib/a.dart"))
@@ -386,7 +411,6 @@ sys.exit(3 if args[0] == "analyze" else 1)
         self.assertEqual(eslint[-1], ".")
         self.assertEqual([eslint[i + 1] for i, a in enumerate(eslint) if a == "--ignore-pattern"][:2],
                          [".worktrees/", "ignored/"])
-        self.assertEqual(calls["gitleaks"][:2], ["git", "--log-opts=HEAD"])
 
     def test_findings_outside_the_tracked_files_are_dropped(self):
         self.tools()
@@ -395,15 +419,12 @@ sys.exit(3 if args[0] == "analyze" else 1)
                 result, _ = self.stage.run_kind(kind)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 for name in names:
-                    if name in ("cpd", "gitleaks"):
+                    if name == "cpd":
                         continue
                     found = self.stage.assert_sarif(name, 1)
                     uri = found[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
                     self.assertFalse(uri.startswith(self.OUTSIDE), (name, uri))
                     self.assertIn(f"quality: {name}: dropped 3 findings outside the tracked files", result.stdout)
-                gitleaks = self.stage.assert_sarif("gitleaks", 1)[0]
-                self.assertEqual(gitleaks["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
-                                 "deleted/secret.txt")
 
     def test_an_analyzer_without_tracked_files_of_its_language_is_skipped(self):
         self.tools()
@@ -469,6 +490,50 @@ class Converter(unittest.TestCase):
         self.assertEqual(qs.relative("file:///r/a%20b/c.py", Path("/r")), "a b/c.py")
         self.assertEqual(qs.relative("./src/a.ts", Path("/r")), "src/a.ts")
         self.assertEqual(qs.relative("/elsewhere/x", Path("/r")), "/elsewhere/x")
+
+
+class CpdDartView(unittest.TestCase):
+    """The view CPD reads (cpd_dart_view.py): strings that interpolate become plain ones, nothing moves."""
+
+    CODE = ("// it's a comment: ${x.$1}\n"
+            "/* ' /* nested */ ' */\n"
+            "final a = 'n ${r.$1} and $r.$2';\n"
+            "final b = \"${f({'k': r'/+$'}, (v) { return '}'; })}\";\n"
+            "final c = '''\n${r.$1}\n''';\n"
+            "final d = 'n ${r.$1} and $r.$2';\n"
+            "final e = r'$1' + 'plain' + 'two ${\n  r.$1\n}';\n")
+
+    def test_lines_stay_equal_strings_stay_equal_and_no_interpolation_is_left(self):
+        lines = cpd_dart_view.view(self.CODE).split("\n")
+        self.assertEqual(len(lines), len(self.CODE.split("\n")))
+        self.assertEqual(lines[:2], self.CODE.split("\n")[:2])
+        value = {line.split(" = ")[0]: line.split(" = ")[1] for line in lines if " = " in line}
+        self.assertEqual(value["final a"], value["final d"])
+        self.assertNotEqual(value["final a"], value["final b"])
+        self.assertRegex(value["final b"], r"^'[0-9a-f]{16}';$")
+        self.assertTrue(value["final e"].startswith("r'$1' + 'plain' + '''"))
+        self.assertNotIn("${", "\n".join(lines[2:]))
+
+    @unittest.skipUnless(shutil.which("pmd"), "PMD is not installed")
+    def test_pmd_finds_a_copied_block_beside_record_interpolation(self):
+        tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        block = "".join(f"  final v{i} = pair.$1 + pair.$2 * {i};\n" for i in range(12))
+        source = "String f((int, int) pair) {\n" + block + "  return 'sum ${pair.$1} $pair.$2';\n}\n"
+        (tmp / "one.dart").write_text(source)
+        (tmp / "two.dart").write_text("// a copy\n\n" + source)
+        (tmp / "files").write_text("one.dart\ntwo.dart\n")
+        script = f'. "{ROOT}/scripts/ci/quality-common.sh"; quality_cpd dart; quality_finish'
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        subprocess.run(["git", "add", "one.dart", "two.dart"], cwd=tmp, check=True)
+        result = subprocess.run(["bash", "-c", script], cwd=tmp, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entry = json.loads((tmp / ".quality/summary.json").read_text())["analyzers"][0]
+        self.assertTrue(entry["complete"], entry["note"])
+        found = json.loads((tmp / ".quality/cpd.sarif").read_text())["runs"][0]["results"]
+        places = [(l["physicalLocation"]["artifactLocation"]["uri"], l["physicalLocation"]["region"]["startLine"])
+                  for l in found[0]["locations"]]
+        self.assertEqual(sorted(places), [("one.dart", 1), ("two.dart", 3)])
 
 
 if __name__ == "__main__":
