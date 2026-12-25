@@ -52,15 +52,13 @@ name: Central CI kind stage
         description: The client key of Agent State; only the quality stage uses it, to report its runs
         required: false
       # The bucket of the pictures (NS-55.5): only the script step of the screenshots stage gets them.
-      BACKUP_S3_ENDPOINT:
+      S3_ENDPOINT:
         required: false
-      BACKUP_S3_BUCKET:
+      S3_BUCKET:
         required: false
-      BACKUP_S3_REGION:
+      S3_GITHUB_TRANSPORT_ACCESS_KEY:
         required: false
-      BACKUP_S3_ACCESS_KEY_ID:
-        required: false
-      BACKUP_S3_SECRET_ACCESS_KEY:
+      S3_GITHUB_TRANSPORT_SECRET_KEY:
         required: false
 
 permissions:
@@ -287,11 +285,10 @@ jobs:
         env:
           # The quality runs in report.json are those of this Agent State job (ci-broker's request id is the job id).
           CI_QUALITY_JOB: ${{ inputs.stage == 'quality' && inputs.request_id || '' }}
-          BACKUP_S3_ENDPOINT: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_ENDPOINT || '' }}
-          BACKUP_S3_BUCKET: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_BUCKET || '' }}
-          BACKUP_S3_REGION: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_REGION || '' }}
-          BACKUP_S3_ACCESS_KEY_ID: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_ACCESS_KEY_ID || '' }}
-          BACKUP_S3_SECRET_ACCESS_KEY: ${{ inputs.stage == 'screenshots' && secrets.BACKUP_S3_SECRET_ACCESS_KEY || '' }}
+          S3_ENDPOINT: ${{ inputs.stage == 'screenshots' && secrets.S3_ENDPOINT || '' }}
+          S3_BUCKET: ${{ inputs.stage == 'screenshots' && secrets.S3_BUCKET || '' }}
+          S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY || '' }}
+          S3_GITHUB_TRANSPORT_SECRET_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_SECRET_KEY || '' }}
         with:
           kind: ${{ inputs.kind }}
           stage: ${{ inputs.stage }}
