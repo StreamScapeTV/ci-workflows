@@ -60,6 +60,7 @@ class FilesTests(StandInTest):
         report = self.reports()
         self.assertEqual(len(report), 1)
         self.assertEqual(len(report[0]["pictures"]), 9)
+        self.assertEqual(report[0]["stock"]["devices"], {"iphone": {"light": 9}})
         for picture in report[0]["pictures"]:
             self.assertEqual(picture["sha256"], hashlib.sha256(self.server.fake.objects[picture["key"]]).hexdigest())
             self.assertTrue(picture["key"].endswith("__walk.png"))

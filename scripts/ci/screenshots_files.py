@@ -101,7 +101,8 @@ def work(listed: dict, environ) -> dict:
     state = State.from_env(environ)
     if state and pictures:
         try:
-            state.report({"pictures": pictures})
+            counted = upload.stock(bucket, project)
+            state.report({"pictures": pictures, **({"stock": counted} if counted else {})})
         except StateError as error:
             failed = str(error)
     return {"results": [{"id": i["id"], **{k: v for k, v in results[i["id"]].items() if k in ("ok", "key", "newer", "why")}}
