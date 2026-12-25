@@ -232,6 +232,26 @@ class ShipperProcessTests(unittest.TestCase):
         self.assertEqual((self.root / "sent/stage.log").read_bytes(), UNCHANGED + b"[REDACTED] [REDACTED]\n")
         self.assertEqual((self.root / "sent/report.log").read_text(), 'level=error msg="[REDACTED]"\n')
 
+    def test_the_actions_own_start_and_stop_hand_the_values_to_the_shipper(self):
+        action = (ROOT / "actions/loki-log-stream/action.yml").read_text(encoding="utf-8")
+        script = textwrap.dedent(action.split("STREAM_INTERVAL: ${{ inputs.interval_seconds }}\n      run: |\n", 1)[1])
+        env = {**self.env, "RUNNER_TEMP": str(self.root), "GITHUB_ACTION_PATH": str(ROOT / "actions/loki-log-stream"),
+               "STREAM_LOKI_URL": "https://loki.example.test", "STREAM_REPOSITORY": "o/p", "STREAM_REQUEST_ID": "r",
+               "STREAM_STAGE": "test", "STREAM_LOG_PATH": str(self.log), "STREAM_REPORT_PATH": "", "STREAM_INTERVAL": "2",
+               "CI_SECRET_A": "made-up value\nof two lines"}
+        output = self.root / "step.out"
+
+        def phase(name):
+            with output.open("w") as out:  # a file: the background shipper must not hold a pipe of this test
+                code = subprocess.run(["bash", "-c", script], env={**env, "STREAM_PHASE": name}, stdout=out,
+                                      stderr=subprocess.STDOUT, timeout=120).returncode
+            self.assertEqual(code, 0, output.read_text())
+
+        phase("start")
+        self.log.write_text("made-up value\nof two lines\nkept\n")
+        phase("stop")
+        self.assertEqual((self.root / "sent/stage.log").read_text(), "[REDACTED]\n[REDACTED]\nkept\n")
+
     def test_a_register_that_cannot_be_read_fails_with_nothing_sent(self):
         self.register.write_text("made-up-value\n")
         self.log.write_text("made-up-value\n")
