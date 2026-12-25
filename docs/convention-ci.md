@@ -330,7 +330,7 @@ refused.
   App Store Connect key for its provisioning profile there, so `ios` and `macos` are refused.
 - **A machine:** `bash scripts/ci/flutter/release-check.sh` with `CI_PRODUCT_TARGET` and `CI_OUT`; with a `ci.yaml`,
   through `ci_yaml.py exec --kind flutter --stage release-check --target T`. Xcode's account signs; the export only writes
-  the file.
+  the file. `options.release_check: true` in `CI_OPTIONS_JSON` makes `release.sh` a check here as on GitHub.
 
 ## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
 

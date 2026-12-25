@@ -35,6 +35,12 @@ class ScriptTests(unittest.TestCase):
                          [f"hook {name} android 2.5.0 77 check=1 seen=[]" for name in ("before_build", "before_upload")])
         self.assertFalse([line for line in log if line.startswith("publish/")])
 
+    def test_the_option_alone_makes_the_release_script_a_check(self):
+        result, log = Project().release("android", CI_OPTIONS_JSON='{"release_check": true}', **STORE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("checked, nothing uploaded", result.stdout)
+        self.assertFalse([line for line in log if line.startswith("publish/")])
+
     def test_an_apple_check_on_a_machine_only_writes_the_file(self):
         for target in ("ios", "macos"):
             with self.subTest(target=target):

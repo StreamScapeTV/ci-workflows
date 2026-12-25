@@ -5,6 +5,8 @@
 
 fail() { echo "$*" >&2; exit 2; }
 ci_yaml() { python3 "${here}/../ci_yaml.py" "$@"; }
+# The request's options.release_check says it too, so a machine never publishes what GitHub would only check.
+if printf '%s' "${CI_OPTIONS_JSON:-}" | jq -e '.release_check == true' >/dev/null 2>&1; then export CI_RELEASE_CHECK=1; fi
 
 # A release check: the target is named, the version is pubspec.yaml's, and no store credential stays in the job.
 start_release_check() {
