@@ -119,7 +119,7 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
 **Only the shared stage** draws: a project's `.ci/screenshots.sh` is not used, because the stage's step has the bucket's
 key and the project's code never gets it (NS-55.5). The project's part is `tools/screenshots.sh` alone.
 
-**Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<route>.png`; the picture that was there
+**Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<name of NS-55.3>`; the picture that was there
 is first copied to the same path below `screenshots-previous/`; `index.json` of each device names for every picture the
 commit and its time (`commit`, `committed_at`), when it was uploaded (`uploaded`, also `at`), `sha256`, `size`, `route`,
 `state`, `step`, `action`, `device` and `appearance`; an older entry has only `commit` and `at`. A picture that cannot be uploaded is
@@ -135,8 +135,11 @@ a picture, and takes its notes out at the end. The note of a job that died holds
 that commit or a later one takes it over. There is no conditional delete: a picture that a run of every screen removes in
 the same moment another job writes it is reported and missing again, never named by the index.
 
-**Names of NS-55.3** (`screenshots_names.py`, examples in `tests/fixtures/screenshot_names.json`): built and tested, not
-yet used for the upload; `NAMES_OF_NS_55_3` there turns them on once Agent State reads them.
+**Names of NS-55.3** (`screenshots_names.py`, examples in `tests/fixtures/screenshot_names.json`): the upload gives
+each picture `<route folders>/<route>__<action>[__state-<state>][__step-<number>][__dark].png`, as Agent State does. The
+name of an action (a shot) is lower-case words with single `_`; another one fails the upload. A picture stored under
+its name of before stays readable through the index until the same picture is uploaded again, which moves it to
+`screenshots-previous/`.
 
 Before anything is drawn, `screenshots_upload.py --check` writes, reads, copies and
 deletes one small object of its own, so a key that may not do this fails the stage at once.

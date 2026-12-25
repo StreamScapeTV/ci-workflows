@@ -4,8 +4,8 @@
     screenshots_upload.py OUT_DIR [--whole] [--project P] [--commit SHA] [--issue KEY]
     screenshots_upload.py --check [--project P]
 
-``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/<route>.png`` (the names of NS-55.3 once
-screenshots_names.NAMES_OF_NS_55_3 is on); the picture that was there goes to the same path below
+``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/`` under its name of NS-55.3
+(screenshots_names.picture_name); the picture that was there goes to the same path below
 ``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names for each picture the commit and
 its time, when it was uploaded, its sha256 and size and its route, state, step, action and appearance. ``--whole``: the
 run drew every screen, so the pictures of screens it did not draw are moved to ``screenshots-previous/``. A device without
