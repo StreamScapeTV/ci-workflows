@@ -49,7 +49,7 @@ name: Central CI kind stage
       CIW_MAVEN_PACKAGE_READ_TOKEN:
         required: true
       AGENT_STATE_KEY:
-        description: The client key of Agent State; only the quality stage uses it, to report its runs
+        description: The client key of Agent State; the quality stage reports its runs with it, the screenshots stage reads and reports its job
         required: false
       # The bucket of the pictures (NS-55.5): only the script step of the screenshots stage gets them.
       S3_ENDPOINT:
@@ -265,6 +265,7 @@ jobs:
           CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
           CI_SECRET_REGISTRY_USERNAME: ${{ secrets.FORGEJO_REGISTRY_USERNAME }}
           CI_SECRET_REGISTRY_READ_TOKEN: ${{ secrets.CIW_MAVEN_PACKAGE_READ_TOKEN }}
+          CI_SECRET_AGENT_STATE_KEY: ${{ inputs.stage == 'screenshots' && secrets.AGENT_STATE_KEY || '' }}
           CI_SECRET_S3_ACCESS_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY || '' }}
           CI_SECRET_S3_SECRET_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_SECRET_KEY || '' }}
           CI_SECRET_S3_ENDPOINT: ${{ inputs.stage == 'screenshots' && secrets.S3_ENDPOINT || '' }}
@@ -303,6 +304,11 @@ jobs:
         env:
           # The quality runs in report.json are those of this Agent State job (ci-broker's request id is the job id).
           CI_QUALITY_JOB: ${{ inputs.stage == 'quality' && inputs.request_id || '' }}
+          # The one read and report of a screenshots job (NS-55.13); ci-broker's request id is the job id. The script step keeps
+          # them from the project's code.
+          CI_SCREENSHOT_JOB: ${{ inputs.stage == 'screenshots' && inputs.request_id || '' }}
+          AGENT_STATE_URL: ${{ inputs.stage == 'screenshots' && vars.AGENT_STATE_URL || '' }}
+          AGENT_STATE_KEY: ${{ inputs.stage == 'screenshots' && secrets.AGENT_STATE_KEY || '' }}
           S3_ENDPOINT: ${{ inputs.stage == 'screenshots' && secrets.S3_ENDPOINT || '' }}
           S3_BUCKET: ${{ inputs.stage == 'screenshots' && secrets.S3_BUCKET || '' }}
           S3_GITHUB_TRANSPORT_ACCESS_KEY: ${{ inputs.stage == 'screenshots' && secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY || '' }}

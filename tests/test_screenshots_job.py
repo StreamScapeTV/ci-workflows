@@ -1,0 +1,307 @@
+"""A screenshots job with Agent State (NS-55.11 to NS-55.13): the scopes, the one read and the one report, what a scan
+found and the keys, against local stand-ins of Agent State and the bucket."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import screenshots_names as names  # noqa: E402
+from test_screenshots import SECRET, StandInTest  # noqa: E402
+
+STATE_KEY = "stand-in-agent-state-key"
+
+# The project's script: notes each call, then draws what it is asked for.
+PROJECT = """#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1] == "--supports":
+    print(open("supports").read())
+    sys.exit(0)
+target, out, *routes = sys.argv[1:]
+steps = os.environ.get("SCREENSHOT_STEPS")
+steps = json.load(open(steps)) if steps else None
+devices = os.environ.get("SCREENSHOT_DEVICES", "iphone ipad").split()
+appearances = os.environ.get("SCREENSHOT_APPEARANCES", "light").split()
+with open(os.path.join(os.environ["CI_OUT"], "calls"), "a") as log:
+    log.write(json.dumps({"routes": routes, "steps": None if steps is None else [s["step"] for s in steps],
+                          "devices": devices, "appearances": appearances}) + "\\n")
+with open(os.path.join(os.environ["CI_OUT"], "environ"), "a") as log:
+    log.write(json.dumps(dict(os.environ)))
+names = []
+if steps is None:
+    names = [r.strip("/") or "index" for r in routes or ["/", "/settings"]]
+for step in steps or []:
+    name = step["route"].split("@")[0].strip("/") or "index"
+    shots = [a["name"] for a in step.get("actions", []) if a["do"] == "shot"]
+    names += [f"{name}@{step['step']}-{shot}" for shot in shots] or [name]
+for device in devices:
+    for appearance in appearances:
+        for name in names:
+            path = os.path.join(out, device, name + ("@dark" if appearance == "dark" else "") + ".png")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "w").write(device + " " + name + " " + appearance)
+scan = os.environ.get("SCREENSHOT_DISCOVERY")
+if scan and os.path.exists("found.json"):
+    open(scan, "w").write(open("found.json").read())
+"""
+
+
+class AgentState(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        name = self.path.removeprefix("/rpc/")
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.calls.append((name, body, dict(self.headers)))
+        status, reply = self.server.replies[name].pop(0) if len(self.server.replies[name]) > 1 else self.server.replies[name][0]
+        data = json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def inventory(**changes) -> dict:
+    return {"project": "example", "commit": None, "scope": "full", "devices": ["ipad", "iphone"], "appearances": ["light"],
+            "routes": [{"route": "/", "devices": ["ipad", "iphone"]}, {"route": "/settings", "devices": ["ipad", "iphone"]}],
+            "steps": [{"step": 7, "route": "/settings", "state": "", "control": "add", "device": "", "kind": "ui",
+                       "actions": [{"do": "tap", "on": "add"}, {"do": "shot", "name": "tap_add"}]}], **changes}
+
+
+class JobTest(StandInTest):
+    def setUp(self):
+        super().setUp()
+        self.state = ThreadingHTTPServer(("127.0.0.1", 0), AgentState)
+        self.state.calls, self.state.replies = [], {"report_capture": [(200, {"pictures": 0})]}
+        threading.Thread(target=self.state.serve_forever, daemon=True).start()
+        self.addCleanup(self.state.server_close)
+        self.addCleanup(self.state.shutdown)
+        self.source = self.checkout(PROJECT)
+        self.supports("missing devices appearances routes steps discover")
+
+    def supports(self, words: str):
+        (self.source / "supports").write_text(words)
+
+    def job(self, options=None, target="ios", selectors="", answer=None, **env):
+        self.state.calls.clear()
+        self.state.replies["get_capture_inventory"] = [(200, answer or inventory())]
+        url = f"http://127.0.0.1:{self.state.server_port}"
+        return self.stage(self.source, kind="xcode", CI_PRODUCT_TARGET=target, CI_TEST_SELECTORS=selectors,
+                          CI_OPTIONS_JSON=json.dumps({"devices": ["ipad", "iphone"], "appearances": ["light"], **(options or {})}),
+                          AGENT_STATE_URL=url, AGENT_STATE_KEY=STATE_KEY, CI_SCREENSHOT_JOB="job-1", **env)
+
+    def calls(self) -> list:
+        file = self.ci_out / "calls"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def report(self) -> dict:
+        reports = [body for name, body, _ in self.state.calls if name == "report_capture"]
+        self.assertEqual(len(reports), 1, self.state.calls)
+        self.assertEqual(reports[0]["p_job"], "job-1")
+        return reports[0]["p_result"]
+
+    def passed(self, done):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def entries(self, device: str) -> dict:
+        return json.loads(self.server.fake.objects[f"screenshots/example/{device}/index.json"])["pictures"]
+
+
+class ReadAndReportTests(JobTest):
+    def test_one_read_one_report_and_the_report_names_what_is_in_the_bucket(self):
+        done = self.job()
+        self.passed(done)
+        self.assertEqual([name for name, _, _ in self.state.calls], ["get_capture_inventory", "report_capture"])
+        headers = {k.lower(): v for k, v in self.state.calls[0][2].items()}
+        self.assertEqual((headers["apikey"], headers["content-profile"]), (STATE_KEY, "agent_state_api"))
+        report = self.report()
+        self.assertEqual(sorted(report), ["commit", "committed_at", "devices", "pictures"])
+        self.assertEqual(len(report["pictures"]), 6)  # two screens and one shot, on two devices
+        for picture in report["pictures"]:
+            content = self.server.fake.objects[picture["key"]]
+            self.assertEqual((picture["sha256"], picture["size"]), (hashlib.sha256(content).hexdigest(), len(content)))
+        shot = next(p for p in report["pictures"] if p["step"] == 7 and p["device"] == "iphone")
+        self.assertEqual({k: shot[k] for k in ("route", "state", "action", "appearance")},
+                         {"route": "/settings", "state": None, "action": "tap_add", "appearance": "light"})
+        entry = self.entries("iphone")["settings@7-tap_add.png"]
+        for fact in ("sha256", "size", "route", "state", "step", "action", "device", "appearance", "commit", "at"):
+            self.assertIn(fact, entry)
+
+    def test_the_project_gets_no_key_and_none_is_printed(self):
+        (self.source / "tools/screenshots.sh").write_text(PROJECT)
+        done = self.job({"scope": "missing"})
+        self.passed(done)
+        seen = (self.ci_out / "environ").read_text()
+        for private in (SECRET, STATE_KEY):
+            self.assertNotIn(private, seen)
+            self.assertNotIn(private, done.stdout + done.stderr)
+        for name in ("AGENT_STATE_URL", "S3_ENDPOINT", "CI_REPORT_FILE"):
+            self.assertNotIn(f'"{name}"', seen)
+
+    def test_a_refused_report_fails_the_job_with_its_reason(self):
+        self.state.replies["report_capture"] = [(400, {"message": "capture_reported", "details": "something else"})]
+        done = self.job()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("report_capture: capture_reported: something else", done.stderr)
+        self.assertIn("capture_reported", self.report_text())
+        self.assertNotIn(STATE_KEY, done.stdout + done.stderr)
+        self.assertNotIn(str(self.state.server_port), done.stdout + done.stderr)
+
+    def report_text(self) -> str:
+        return (self.ci_out / "report.log").read_text()
+
+    def test_a_server_error_is_tried_again_with_the_same_report(self):
+        self.state.replies["report_capture"] = [(503, {}), (200, {"pictures": 6})]
+        self.passed(self.job())
+        first, second = [body for name, body, _ in self.state.calls if name == "report_capture"]
+        self.assertEqual(first, second)
+
+    def test_a_job_that_does_not_run_draws_nothing(self):
+        url = f"http://127.0.0.1:{self.state.server_port}"
+        self.state.replies["get_capture_inventory"] = [(400, {"message": "job_not_running", "details": "no job"})]
+        done = self.stage(self.source, kind="xcode", AGENT_STATE_URL=url, AGENT_STATE_KEY=STATE_KEY,
+                          CI_SCREENSHOT_JOB="job-1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("job_not_running", done.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_picture_that_was_not_uploaded_is_not_reported(self):
+        self.server.fake.broken = "screenshots/example/iphone/settings.png"
+        done = self.job()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        keys = [p["key"] for p in self.report()["pictures"]]
+        self.assertEqual(len(keys), 5)
+        self.assertNotIn(self.server.fake.broken, keys)
+
+    def test_a_client_without_a_job_id_draws_and_uploads_as_before(self):
+        done = self.stage(self.source, kind="xcode", AGENT_STATE_URL="http://127.0.0.1:1", AGENT_STATE_KEY=STATE_KEY)
+        self.passed(done)
+        self.assertIn("screenshots/example/iphone/settings.png", self.server.fake.objects)
+        done = self.stage(self.source, kind="xcode", CI_OPTIONS_JSON='{"scope": "missing"}')
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.calls(), [])
+
+
+class ScopeTests(JobTest):
+    def test_missing_draws_exactly_the_deleted_picture_and_then_nothing(self):
+        self.passed(self.job({"appearances": ["dark", "light"]}, answer=inventory(appearances=["dark", "light"])))
+        index = "screenshots/example/iphone/index.json"
+        document = json.loads(self.server.fake.objects[index])
+        del document["pictures"]["settings@dark.png"]
+        self.server.fake.objects[index] = json.dumps(document).encode()
+        options = {"scope": "missing", "appearances": ["dark", "light"]}
+        self.passed(self.job(options, answer=inventory(appearances=["dark", "light"])))
+        self.assertEqual(self.calls(), [{"routes": ["/settings"], "steps": None, "devices": ["iphone"], "appearances": ["dark"]}])
+        self.assertEqual([p["key"] for p in self.report()["pictures"]], ["screenshots/example/iphone/settings@dark.png"])
+        done = self.job(options, answer=inventory(appearances=["dark", "light"]))
+        self.passed(done)
+        self.assertIn("nothing to draw", done.stdout)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.report()["pictures"], [])
+
+    def test_missing_in_an_empty_bucket_draws_the_screens_and_the_steps(self):
+        self.passed(self.job({"scope": "missing"}))
+        both = {"devices": ["ipad", "iphone"], "appearances": ["light"]}
+        self.assertEqual(self.calls(), [{"routes": ["/", "/settings"], "steps": None, **both},
+                                        {"routes": [], "steps": [7], **both}])
+
+    def test_routes_and_steps_draw_only_what_is_named(self):
+        self.passed(self.job({"scope": "routes"}, selectors="/settings"))
+        self.assertEqual([(c["routes"], c["steps"]) for c in self.calls()], [(["/settings"], None)])
+        steps = [{"step": 7, "route": "/settings", "actions": [{"do": "shot", "name": "tap_add"}]}]
+        self.passed(self.job({"scope": "steps", "steps": [7], "screenshot_steps": steps}))
+        self.assertEqual([(c["routes"], c["steps"]) for c in self.calls()], [([], [7])])
+
+    def test_a_kind_draws_the_pictures_of_its_steps_alone(self):
+        self.passed(self.job({"kind": "ui"}))
+        self.assertEqual([(c["routes"], c["steps"]) for c in self.calls()], [([], [7])])
+
+    def test_a_job_of_one_target_draws_only_its_devices(self):
+        self.supports("devices")
+        (self.source / "tools/screenshots.sh").write_text(PROJECT.replace('"SCREENSHOT_DEVICES", "iphone ipad"',
+                                                                         '"UNSET", "iphone ipad web"'))
+        self.passed(self.job({"devices": ["iphone", "web"]}, answer=inventory(devices=["iphone", "web"])))
+        self.assertEqual({p["device"] for p in self.report()["pictures"]}, {"iphone"})
+        self.assertNotIn("screenshots/example/web/settings.png", self.server.fake.objects)
+
+    def test_an_option_the_script_does_not_support_is_refused_and_nothing_is_drawn(self):
+        cases = {"missing": {"scope": "missing"}, "appearances": {"appearances": ["dark"]}, "discover": {"discover": True},
+                 "devices": {"devices": ["iphone"]}}
+        for word, options in cases.items():
+            for script in (PROJECT, PROJECT.replace("--supports", "--none")):
+                (self.source / "tools/screenshots.sh").write_text(script)
+                self.supports("routes steps")
+                with self.subTest(option=word, asked="--supports" in script):
+                    answer = inventory(devices=options.get("devices", ["iphone", "ipad"]),
+                                       appearances=options.get("appearances", ["light"]))
+                    done = self.job(options, answer=answer)
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertIn(f"does not support: {word}", done.stderr)
+                    self.assertEqual(self.calls(), [])
+                    self.assertEqual([name for name, _, _ in self.state.calls], ["get_capture_inventory"])
+
+    def test_a_whole_run_keeps_the_pictures_of_walkers_and_of_an_appearance_it_did_not_draw(self):
+        kept = ["settings/settings__page__walk.png", "settings@dark.png"]
+        self.server.fake.objects["screenshots/example/iphone/index.json"] = json.dumps(
+            {"pictures": {name: {} for name in [*kept, "gone.png"]}}).encode()
+        self.passed(self.job())
+        self.assertEqual(sorted(set(self.entries("iphone")) & {*kept, "gone.png"}), sorted(kept))
+
+
+class DiscoveryTests(JobTest):
+    ROUTE = {"route": "/settings", "title": "Settings",
+             "controls": [{"control": "add", "state": "", "kind": "ui"}, {"control": "Delete", "state": "", "kind": "ui"}],
+             "unreached": [{"control": "Delete", "why": "not_safe"}]}
+
+    def found(self, route: dict):
+        document = {"devices": {"iphone": {"complete": True, "routes": [route]}}}
+        (self.source / "found.json").write_text(json.dumps(document))
+
+    def test_what_a_scan_found_is_reported(self):
+        self.found(self.ROUTE)
+        self.passed(self.job({"discover": True}))
+        self.assertEqual(self.report()["devices"], {"iphone": {"complete": True, "routes": [self.ROUTE]}})
+
+    def test_an_entry_that_cannot_be_stored_is_left_out_and_the_scan_is_not_complete(self):
+        self.found({**self.ROUTE, "unreached": [{"control": "Delete", "why": "scary"}]})
+        done = self.job({"discover": True})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        value = self.report()["devices"]["iphone"]
+        self.assertEqual((value["complete"], value["routes"][0]["unreached"]), (False, []))
+        self.assertIn("not an unreached control", done.stdout)
+
+    def test_a_scan_that_wrote_nothing_fails(self):
+        done = self.job({"discover": True})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("SCREENSHOT_DISCOVERY was not written", done.stdout)
+
+    def test_a_scan_with_nothing_missing_opens_the_screens_and_uploads_nothing(self):
+        self.passed(self.job())
+        before = dict(self.server.fake.objects)
+        self.found(self.ROUTE)
+        self.passed(self.job({"scope": "missing", "discover": True}))
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.report()["pictures"], [])
+        self.assertEqual(self.server.fake.objects, before)
+
+
+class StepNameTests(unittest.TestCase):
+    def test_a_picture_of_a_screen_belongs_to_the_steps_of_its_state_and_device(self):
+        steps = [{"step": 1, "route": "/a@empty"}, {"step": 2, "route": "/a", "device": "ipad"}, {"step": 3, "route": "/a"}]
+        def numbers(file, device):
+            return [p["step"] for p in names.described(file, steps, device)]
+        self.assertEqual(numbers("a.png", "iphone"), [3])
+        self.assertEqual(numbers("a.png", "ipad"), [2, 3])
+        self.assertEqual(numbers("a@empty.png", "iphone"), [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

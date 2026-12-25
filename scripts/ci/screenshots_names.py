@@ -12,6 +12,7 @@ import re
 # Turn it on only once Agent State's route_file and step_files make these names (ASS#892, ASS#893).
 NAMES_OF_NS_55_3 = False
 
+DEVICES = ("iphone", "ipad", "android-phone", "android-tablet", "macos", "windows", "linux", "web")
 MAX_FILE, MAX_KEY, MAX_ROUTE, CUT = 240, 1024, 512, 24
 ROUTE = re.compile(r"/|(/(?!\.)[A-Za-z0-9_.\[\]+-]+)+")
 SHOT = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
@@ -58,7 +59,13 @@ def check_key(key: str, route: str) -> None:
         raise ValueError(f"the key of a picture of {route} is over {MAX_KEY} bytes")
 
 
-def described(file: str, steps: list) -> list[dict]:
+def step_place(step: dict) -> tuple:
+    """The route and state of a step, whose written route may carry them behind "@"."""
+    route, *suffixes = str(step.get("route")).split("@")
+    return route, step.get("state") or "-".join(s for s in suffixes if s not in ("light", "dark")) or None
+
+
+def described(file: str, steps: list, device: str | None = None) -> list[dict]:
     """What the picture ``<route>[@<state>][@<step>-<shot>].png`` of the project's script shows: route, state, step,
     action and appearance. A picture of a step without shots takes its number from ``steps`` (CI_OPTIONS_JSON); several
     such steps of one route give one entry each."""
@@ -78,7 +85,8 @@ def described(file: str, steps: list) -> list[dict]:
             states.append(suffix)
     picture["state"] = "-".join(states) or None
     if picture["step"] is None:
-        numbers = [s["step"] for s in steps if s.get("route") == route and isinstance(s.get("step"), int)
+        numbers = [s["step"] for s in steps if step_place(s) == (route, picture["state"]) and isinstance(s.get("step"), int)
+                   and s.get("device") in (None, "", device or s.get("device"))
                    and not any(a.get("do") == "shot" for a in s.get("actions") or [])]
         if numbers:
             return [{**picture, "step": number} for number in numbers]

@@ -80,6 +80,26 @@ class StandInTest(unittest.TestCase):
             path.write_bytes(content)
         return out
 
+    def checkout(self, script: str | None) -> Path:
+        source = Path(tempfile.mkdtemp(dir=self.work))
+        git = ["git", "-C", str(source), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(["git", "init", "-q", str(source)], check=True)
+        subprocess.run([*git, "remote", "add", "origin", "https://example.invalid/owner/example.git"], check=True)
+        if script:
+            (source / "tools").mkdir()
+            (source / "tools/screenshots.sh").write_text(script)
+            (source / "tools/screenshots.sh").chmod(0o755)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
+        return source
+
+    def stage(self, source: Path, kind="flutter", **env):
+        self.ci_out = Path(tempfile.mkdtemp(dir=self.work))
+        self.report = self.ci_out / "report.log"
+        environment = {**os.environ, **self.env, "CI_OUT": str(self.ci_out), "CI_REPORT_FILE": str(self.report),
+                       "CI_PRODUCT_TARGET": "", "CI_TEST_SELECTORS": "", "CI_OPTIONS_JSON": "{}", **env}
+        return subprocess.run(["bash", str(ROOT / "scripts/ci" / kind / "screenshots.sh")], cwd=source, env=environment,
+                              capture_output=True, text=True, timeout=60)
+
     def run_upload(self, pictures: dict, commit=COMMIT, whole=True):
         return upload.upload(self.out(pictures), "example", commit, whole, self.env, committed_at=TIMES[commit])
 
@@ -217,26 +237,6 @@ echo "$1 ${*:3} key=${S3_GITHUB_TRANSPORT_SECRET_KEY:-none}" > "${CI_OUT}/called
 if test -n "${SCREENSHOT_STEPS:-}"; then cat "${SCREENSHOT_STEPS}" > "${CI_OUT}/steps"; fi
 if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; exit 1; fi
 """
-
-    def checkout(self, script: str | None) -> Path:
-        source = Path(tempfile.mkdtemp(dir=self.work))
-        git = ["git", "-C", str(source), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
-        subprocess.run(["git", "init", "-q", str(source)], check=True)
-        subprocess.run([*git, "remote", "add", "origin", "https://example.invalid/owner/example.git"], check=True)
-        if script:
-            (source / "tools").mkdir()
-            (source / "tools/screenshots.sh").write_text(script)
-            (source / "tools/screenshots.sh").chmod(0o755)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "one"], check=True)
-        return source
-
-    def stage(self, source: Path, kind="flutter", **env):
-        self.ci_out = Path(tempfile.mkdtemp(dir=self.work))
-        self.report = self.ci_out / "report.log"
-        environment = {**os.environ, **self.env, "CI_OUT": str(self.ci_out), "CI_REPORT_FILE": str(self.report),
-                       "CI_PRODUCT_TARGET": "", "CI_TEST_SELECTORS": "", "CI_OPTIONS_JSON": "{}", **env}
-        return subprocess.run(["bash", str(ROOT / "scripts/ci" / kind / "screenshots.sh")], cwd=source, env=environment,
-                              capture_output=True, text=True, timeout=60)
 
     def test_it_draws_with_the_target_and_routes_and_uploads_without_giving_the_project_the_key(self):
         done = self.stage(self.checkout(self.PROJECT), CI_TEST_SELECTORS="/settings /accounts")

@@ -170,7 +170,7 @@ class Folder:
     def entry(self, picture: Picture) -> dict:
         at = now()  # "at" is what Agent State reads today
         return {"commit": self.commit, "committed_at": self.committed_at, "at": at, "uploaded": at,
-                "sha256": picture.sha256, "size": len(picture.body), **picture.facts}
+                "sha256": picture.sha256, "size": len(picture.body), "device": self.head.get("device"), **picture.facts}
 
     def merge(self, written: dict, removed: set, contested: set, outcome: Outcome) -> None:
         entries = {}  # made once, so a second try writes the same

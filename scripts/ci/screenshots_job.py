@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""The screenshots stage (Agent State NS-55): screenshots_job.py TARGET, in the project's checkout.
+
+One read of Agent State, the runs of the project's tools/screenshots.sh that the job's options name, the upload of the
+pictures, one report. The keys of Agent State and of the bucket are for this process alone: the project's script and all
+it starts get none of them. Exit 78 without the project's script.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import screenshots_capture as capture  # noqa: E402
+import screenshots_scope as scope  # noqa: E402
+import screenshots_upload as upload  # noqa: E402
+from screenshots_state import State, StateError  # noqa: E402
+
+SCRIPT = "tools/screenshots.sh"
+# Never in the environment of the project's code (NS-55.5, NS-55.13); the report of the stage is this process's too.
+KEPT = ("S3_ENDPOINT", "S3_BUCKET", "S3_REGION", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY",
+        "AGENT_STATE_URL", "AGENT_STATE_KEY", "CI_REPORT_FILE", "CI_REPORT_TOOL")
+INPUTS = ("SCREENSHOT_STEPS", "SCREENSHOT_DEVICES", "SCREENSHOT_APPEARANCES", "SCREENSHOT_DISCOVERY")
+
+
+def note(message: str) -> None:
+    """One line of the job's result."""
+    program = Path(__file__).with_name("report_lines.py")
+    subprocess.run([sys.executable, str(program), "line", "error", "--rule", "screenshots", message], check=False)
+
+
+def script_command(*arguments: str) -> list:
+    # Windows does not run a script by its first line.
+    return [*(["bash"] if os.name == "nt" else []), SCRIPT if os.name == "nt" else f"./{SCRIPT}", *arguments]
+
+
+def project_environ(environ, extra: dict) -> dict:
+    kept = {k: v for k, v in environ.items() if k not in KEPT and k not in INPUTS}
+    return {**kept, **extra}
+
+
+def supported(environ) -> set:
+    """What `--supports` prints. A script that does not name it is not asked: it would draw."""
+    if "--supports" not in Path(SCRIPT).read_text(encoding="utf-8", errors="replace"):
+        return set(scope.BASE)
+    done = subprocess.run(script_command("--supports"), env=project_environ(environ, {}), capture_output=True,
+                          text=True, timeout=300)
+    if done.returncode != 0:
+        raise scope.Refused(f"{SCRIPT} --supports failed with exit {done.returncode}")
+    return set(done.stdout.split())
+
+
+def draw_once(job, call, out: Path, number: int, discovery: Path | None, environ) -> tuple[int, list]:
+    """One run of the script: its exit code and its FAIL lines."""
+    extra = {}
+    if call.steps is not None:
+        steps = out.parent / f"screenshot-steps-{number}.json"
+        steps.write_text(json.dumps(call.steps), encoding="utf-8")
+        extra["SCREENSHOT_STEPS"] = str(steps)
+    if call.devices is not None:
+        extra["SCREENSHOT_DEVICES"] = " ".join(call.devices)
+    if call.appearances is not None:
+        extra["SCREENSHOT_APPEARANCES"] = " ".join(call.appearances)
+    if discovery is not None:
+        extra["SCREENSHOT_DISCOVERY"] = str(discovery)
+    failures = []
+    sys.stdout.flush()
+    with subprocess.Popen(script_command(job.target, str(out), *call.routes), env=project_environ(environ, extra),
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        for raw in process.stdout:
+            line = raw.decode(errors="replace")
+            print(line, end="", flush=True)
+            if line.startswith("FAIL "):
+                failures.append(line[len("FAIL "):].rstrip("\r\n"))
+    return process.returncode, failures
+
+
+def draw(job, calls: list, out: Path, environ) -> tuple[bool, dict]:
+    """Every call; (all passed, what the scans found by device). The scan goes with the tour, else with every call."""
+    tours = [c for c in calls if c.steps is None]
+    passed, found, problems = True, {}, []
+    for number, call in enumerate(calls):
+        discovery = None
+        if job.discover and (call in tours or not tours):
+            discovery = out.parent / f"screenshot-discovery-{number}.json"
+            discovery.unlink(missing_ok=True)
+        code, failures = draw_once(job, call, out, number, discovery, environ)
+        passed = passed and code == 0
+        for failure in failures:
+            note(failure)
+        if discovery is not None:
+            capture.merge(found, capture.read_discovery(discovery, job.devices, problems))
+    for problem in problems:
+        print(f"screenshots: discovery: {problem}")
+        note(f"discovery: {problem}")
+    if not passed or problems:
+        for value in found.values():
+            value["complete"] = False
+    return passed and not problems, found
+
+
+def index_reader(bucket, project: str, issue: str):
+    def read(device: str) -> dict:
+        current, previous = upload.folders(project, device, issue)
+        return upload.Folder(bucket, current, previous, {}, "", "").read()[0]["pictures"]
+    return read
+
+
+def upload_pictures(job, out: Path, project: str, commit: str, issue: str, whole: bool, environ) -> tuple[bool, list]:
+    """(everything uploaded, the pictures that were). A failed upload is named."""
+    done = upload.Uploaded()
+    try:
+        upload.upload(out, project, commit, whole, environ, issue, steps=scope.naming_steps(job),
+                      devices=job.devices, appearances=job.appearances, done=done)
+    except upload.UploadError as error:
+        for failure in done.failed:
+            note(f"upload {failure}")
+        print(f"screenshots upload failed: {error}", file=sys.stderr)
+        if not done.failed:
+            note(f"upload: {error}")
+        return False, done.pictures
+    return True, done.pictures
+
+
+def report(state: State, commit: str, found: dict, pictures: list) -> None:
+    reply = state.report(capture.result(commit, upload.commit_time(commit), found, pictures))
+    print(f"screenshots: reported {reply.get('pictures')} pictures, {reply.get('routes_added')} new routes, "
+          f"{reply.get('steps_added')} new steps, {reply.get('unreached')} controls not reached")
+
+
+def options_of(environ) -> dict:
+    try:
+        options = json.loads(environ.get("CI_OPTIONS_JSON") or "{}")
+        return dict(options)
+    except (ValueError, TypeError):
+        raise scope.Refused("CI_OPTIONS_JSON cannot be read") from None
+
+
+def read_job(target: str, environ) -> tuple:
+    """The one read and the job it describes, refused before anything runs when the project cannot do it."""
+    state = State.from_env(environ)
+    inventory = state.inventory() if state else None
+    job = scope.Job(options_of(environ), target, environ.get("CI_TEST_SELECTORS", "").split(), inventory)
+    needed = job.needs()
+    if unsupported := needed and needed - supported(environ):
+        raise scope.Refused(f"{SCRIPT} does not support: {', '.join(sorted(unsupported))} (see `{SCRIPT} --supports`)")
+    return state, job
+
+
+def run(target: str, environ) -> int:
+    state, job = read_job(target, environ)
+    text = environ.get("CI_OPTIONS_JSON", "")
+    project = job.inventory["project"] if job.inventory else upload.project_name("", text)
+    issue, commit = upload.issue_key("", text), upload.git("rev-parse", "HEAD")
+    # A bucket that takes no picture is known now, not after half an hour of drawing.
+    upload.check(project, environ)
+    out = Path(environ["CI_OUT"]) / "screenshots"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    calls = scope.plan(job, index_reader(upload.Bucket(environ), project, issue))
+    # A scan opens the screens even when no picture is wanted; the pictures of that run are not uploaded.
+    scan_only = not calls and job.discover and not job.empty()
+    if not calls:
+        print("screenshots: nothing to draw")
+    if scan_only:
+        calls = [scope.Call(devices=job.devices, appearances=job.appearances)]
+    passed, found = draw(job, calls, out, environ)
+    pictures = []
+    if calls and not scan_only:
+        # A whole run that drew everything also moves away the pictures of screens that are gone.
+        whole = job.scope == "full" and not job.kind and passed
+        uploaded, pictures = upload_pictures(job, out, project, commit, issue, whole, environ)
+        passed = passed and uploaded
+    if state:
+        report(state, commit, found, pictures)
+    return 0 if passed else 1
+
+
+def main(argv: list, environ=os.environ) -> int:
+    target = environ.get("CI_PRODUCT_TARGET") or argv[0]
+    if not os.access(SCRIPT, os.X_OK):
+        print(f"the project has no executable {SCRIPT}")
+        return 78
+    try:
+        return run(target, environ)
+    except upload.UploadError as error:
+        print(f"screenshots upload failed: {error}", file=sys.stderr)
+        note(f"upload: {error}")
+    except (StateError, scope.Refused) as error:
+        print(f"screenshots failed: {error}", file=sys.stderr)
+        note(str(error))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
