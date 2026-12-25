@@ -1,15 +1,15 @@
 name: Install the quality tools
 description: >-
   The common analyzers of the quality stage (scripts/ci/quality-common.sh) on a GitHub-hosted runner, which has none of
-  them: lizard, PMD (CPD), osv-scanner and gitleaks, at the versions and checksums of scripts/ci/quality-tools.tsv, with
+  them: lizard, PMD (CPD) and osv-scanner, at the versions and checksums of scripts/ci/quality-tools.tsv, with
   the same installer a developer machine uses (scripts/ci/quality-tools.sh). One that cannot be installed is skipped by
   the stage with a note.
 
 runs:
   using: composite
   steps:
-    - name: Install lizard, PMD, osv-scanner and gitleaks
+    - name: Install lizard, PMD and osv-scanner
       shell: bash
       run: |
         set -Eeuo pipefail
-        bash "${GITHUB_ACTION_PATH}/../../scripts/ci/quality-tools.sh" install lizard pmd osv-scanner gitleaks >> "${GITHUB_PATH}"
+        bash "${GITHUB_ACTION_PATH}/../../scripts/ci/quality-tools.sh" install lizard pmd osv-scanner >> "${GITHUB_PATH}"

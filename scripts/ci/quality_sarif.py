@@ -31,8 +31,6 @@ import quality_runs  # noqa: E402
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 FINGERPRINT = "qualityFingerprint/v1"
-# Analyzers of the Git history: a finding may name a file deleted since, so the tracked-files filter does not apply.
-HISTORY = {"gitleaks"}
 
 
 def finding(rule: str, level: str, message: str, path: str | None = None, line: int | None = None,
@@ -277,7 +275,7 @@ def finish(out: Path, root: Path, tracked: Path | None = None) -> int:
             analyzers.append(entry)
             continue
         found = sum(len(r.get("results") or []) for r in sarif.get("runs", []))
-        sarif = normalize(name, sarif, root, None if name in HISTORY else files)
+        sarif = normalize(name, sarif, root, files)
         dropped = found - sum(len(r["results"]) for r in sarif["runs"])
         if dropped:
             print(f"quality: {name}: dropped {dropped} findings outside the tracked files")
