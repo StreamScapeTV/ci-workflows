@@ -169,6 +169,9 @@ class Folder:
             self.before[name] = {f: entry[f] for f in ("sha256", "commit", "at") if entry.get(f)}
         return True
 
+    def still_mine(self, index: dict, name: str) -> bool:
+        return self.mine(index["claims"].get(name)) and not self.later(index["pictures"].get(name))
+
     def remove(self, name: str) -> None:
         """Move a picture that is gone to the folder before, unless another job has claimed it since."""
         key = f"{self.current}/{name}"
@@ -177,10 +180,12 @@ class Folder:
             old = self.bucket.head(key, known)
             if not old:
                 return
-            if not self.keep(name, old, self.read()[0]["pictures"].get(name)):
+            index = self.read()[0]  # after the HEAD, as in upload: a later job's picture is never copied over the one it kept
+            if not self.still_mine(index, name):
+                return
+            if not self.keep(name, old, index["pictures"].get(name)):
                 continue
-            index = self.read()[0]
-            if not self.mine(index["claims"].get(name)) or self.later(index["pictures"].get(name)):
+            if not self.still_mine(self.read()[0], name):
                 return
             if self.bucket.delete(key) == "written":
                 return
