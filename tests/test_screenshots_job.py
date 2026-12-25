@@ -102,7 +102,7 @@ class JobTest(StandInTest):
         file = self.ci_out / "calls"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
 
-    def report(self) -> dict:
+    def reported(self) -> dict:
         reports = [body for name, body, _ in self.state.calls if name == "report_capture"]
         self.assertEqual(len(reports), 1, self.state.calls)
         self.assertEqual(reports[0]["p_job"], "job-1")
@@ -122,7 +122,7 @@ class ReadAndReportTests(JobTest):
         self.assertEqual([name for name, _, _ in self.state.calls], ["get_capture_inventory", "report_capture"])
         headers = {k.lower(): v for k, v in self.state.calls[0][2].items()}
         self.assertEqual((headers["apikey"], headers["content-profile"]), (STATE_KEY, "agent_state_api"))
-        report = self.report()
+        report = self.reported()
         self.assertEqual(sorted(report), ["commit", "committed_at", "devices", "pictures"])
         self.assertEqual(len(report["pictures"]), 6)  # two screens and one shot, on two devices
         for picture in report["pictures"]:
@@ -156,7 +156,7 @@ class ReadAndReportTests(JobTest):
         self.assertNotIn(str(self.state.server_port), done.stdout + done.stderr)
 
     def report_text(self) -> str:
-        return (self.ci_out / "report.log").read_text()
+        return self.report.read_text()
 
     def test_a_server_error_is_tried_again_with_the_same_report(self):
         self.state.replies["report_capture"] = [(503, {}), (200, {"pictures": 6})]
@@ -177,7 +177,7 @@ class ReadAndReportTests(JobTest):
         self.server.fake.broken = "screenshots/example/iphone/settings.png"
         done = self.job()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        keys = [p["key"] for p in self.report()["pictures"]]
+        keys = [p["key"] for p in self.reported()["pictures"]]
         self.assertEqual(len(keys), 5)
         self.assertNotIn(self.server.fake.broken, keys)
 
@@ -200,12 +200,12 @@ class ScopeTests(JobTest):
         options = {"scope": "missing", "appearances": ["dark", "light"]}
         self.passed(self.job(options, answer=inventory(appearances=["dark", "light"])))
         self.assertEqual(self.calls(), [{"routes": ["/settings"], "steps": None, "devices": ["iphone"], "appearances": ["dark"]}])
-        self.assertEqual([p["key"] for p in self.report()["pictures"]], ["screenshots/example/iphone/settings@dark.png"])
+        self.assertEqual([p["key"] for p in self.reported()["pictures"]], ["screenshots/example/iphone/settings@dark.png"])
         done = self.job(options, answer=inventory(appearances=["dark", "light"]))
         self.passed(done)
         self.assertIn("nothing to draw", done.stdout)
         self.assertEqual(self.calls(), [])
-        self.assertEqual(self.report()["pictures"], [])
+        self.assertEqual(self.reported()["pictures"], [])
 
     def test_missing_in_an_empty_bucket_draws_the_screens_and_the_steps(self):
         self.passed(self.job({"scope": "missing"}))
@@ -229,7 +229,7 @@ class ScopeTests(JobTest):
         (self.source / "tools/screenshots.sh").write_text(PROJECT.replace('"SCREENSHOT_DEVICES", "iphone ipad"',
                                                                          '"UNSET", "iphone ipad web"'))
         self.passed(self.job({"devices": ["iphone", "web"]}, answer=inventory(devices=["iphone", "web"])))
-        self.assertEqual({p["device"] for p in self.report()["pictures"]}, {"iphone"})
+        self.assertEqual({p["device"] for p in self.reported()["pictures"]}, {"iphone"})
         self.assertNotIn("screenshots/example/web/settings.png", self.server.fake.objects)
 
     def test_an_option_the_script_does_not_support_is_refused_and_nothing_is_drawn(self):
@@ -268,13 +268,13 @@ class DiscoveryTests(JobTest):
     def test_what_a_scan_found_is_reported(self):
         self.found(self.ROUTE)
         self.passed(self.job({"discover": True}))
-        self.assertEqual(self.report()["devices"], {"iphone": {"complete": True, "routes": [self.ROUTE]}})
+        self.assertEqual(self.reported()["devices"], {"iphone": {"complete": True, "routes": [self.ROUTE]}})
 
     def test_an_entry_that_cannot_be_stored_is_left_out_and_the_scan_is_not_complete(self):
         self.found({**self.ROUTE, "unreached": [{"control": "Delete", "why": "scary"}]})
         done = self.job({"discover": True})
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        value = self.report()["devices"]["iphone"]
+        value = self.reported()["devices"]["iphone"]
         self.assertEqual((value["complete"], value["routes"][0]["unreached"]), (False, []))
         self.assertIn("not an unreached control", done.stdout)
 
@@ -289,7 +289,7 @@ class DiscoveryTests(JobTest):
         self.found(self.ROUTE)
         self.passed(self.job({"scope": "missing", "discover": True}))
         self.assertEqual(len(self.calls()), 1)
-        self.assertEqual(self.report()["pictures"], [])
+        self.assertEqual(self.reported()["pictures"], [])
         self.assertEqual(self.server.fake.objects, before)
 
 
