@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by release.sh: what ci.yaml's release: section adds (Agent State NS-50.15), the release check (NS-50.16) and the
-# two store targets. Uses release.sh's here, p, t, d and v.
+# targets whose release takes more than a line. Uses release.sh's here, p, t, d, n, b and v.
 # shellcheck disable=SC2154  # set by release.sh, which sources this
 
 fail() { echo "$*" >&2; exit 2; }
@@ -72,7 +72,7 @@ release_android() {
   # The upload key lasts for the build and the hook (the signer check), google-services.json for the build alone.
   (
     source "${p}/android-upload-key.sh"
-    (source "${here}/google-services.sh"; flutter build appbundle "${v[@]}")
+    (source "${p}/google-services.sh"; flutter build appbundle "${v[@]}")
     cp build/app/outputs/bundle/release/*.aab "${d}/"
     if test -n "${hook_before_upload}${CI_RELEASE_CHECK:-}"; then before_upload "$(ls "${d}"/*.aab | head -n 1)"; fi
   )
@@ -128,4 +128,35 @@ release_apple() {
     before_upload "${file}" "${archive}"
   fi
   bash "${p}/testflight.sh"
+}
+
+# The registry holds one file per version, so a build number is part of the version there.
+release_windows() {
+  local pv="${CI_VERSION}${b:+.${b}}" f
+  f="${d}/${n}_${pv}_x64.msix"
+  bash "${p}/registry.sh" generic "${f}" --check
+  run_hook before_build
+  flutter build windows "${v[@]}"
+  dart run msix:create --build-windows false --version "${CI_VERSION}.${b:-0}" --output-path "${d}" --output-name "${n}_${pv}_x64"
+  before_upload "${f}"
+  bash "${p}/registry.sh" generic "${f}"
+}
+
+release_linux() {
+  local pv="${CI_VERSION}${b:+-${b}}" f
+  f="${d}/${n}_${pv}_amd64.deb"
+  bash "${p}/registry.sh" debian "${f}" --check
+  run_hook before_build
+  flutter build linux "${v[@]}"
+  CI_VERSION="${pv}" bash "${here}/package-deb.sh" "${n}" "${f}"
+  before_upload "${f}"
+  bash "${p}/registry.sh" debian "${f}"
+}
+
+release_web() {
+  bash "${p}/cloudflare.sh" --check
+  run_hook before_build
+  flutter build web --release
+  before_upload "$(pwd)/build/web"
+  bash "${p}/cloudflare.sh"
 }

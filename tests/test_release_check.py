@@ -75,7 +75,7 @@ class ResolverTests(unittest.TestCase):
 
     def test_release_check_needs_no_store_secret_and_removes_every_one(self):
         box = Project()
-        seen = "env | grep -E 'PLAY_SERVICE|XYZ_PLAY|APP_STORE_CONNECT' | wc -l | tr -d ' '"
+        seen = "env | grep -E '^(GOOGLE_PLAY_SERVICE|XYZ_PLAY|APP_STORE_CONNECT)' | wc -l | tr -d ' '"
         command = [sys.executable, str(ROOT / "scripts/ci/ci_yaml.py"), "exec", "--kind", "flutter", "--target", "android",
                    "--stage"]
         env = {**os.environ, **STORE, "CI_YAML_JOB_SECRETS": "XYZ_PLAY"}
