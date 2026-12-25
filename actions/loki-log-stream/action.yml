@@ -115,7 +115,7 @@ runs:
             values="$(python3 "${scripts}/log_redact.py" collect)"
             without=()
             for name in "${!CI_SECRET_@}"; do without+=(-u "${name}"); done
-            printf '%s' "${values}" | env ${without[@]+"${without[@]}"} \
+            printf '%s' "${values}" | env "${without[@]+"${without[@]}"}" \
               bash -c 'python3 "$@"; echo "$?" > "$0"' "${state}.exit" "${scripts}/loki_stream.py" stream --secrets-stdin \
                 --loki-url "${STREAM_LOKI_URL}" \
                 --repository "${STREAM_REPOSITORY}" --request-id "${STREAM_REQUEST_ID}" --stage "${STREAM_STAGE}" \

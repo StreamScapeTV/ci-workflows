@@ -89,7 +89,7 @@ class Sandbox:
         self.scripts = self.root / "scripts/ci"
         shutil.copytree(ROOT / "scripts/ci/flutter", self.scripts / "flutter")
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
-        for name in ("apple_signing_keychain.py", "report-common.sh", "report_lines.py", "report_readers.py", "quality_runs.py",
+        for name in ("apple_signing_keychain.py", "log_redact.py", "report-common.sh", "report_lines.py", "report_readers.py", "quality_runs.py",
                      "quality_sarif.py", "ci_yaml.py"):
             shutil.copy(ROOT / "scripts/ci" / name, self.scripts)
         (self.scripts / "apple_manual_signing.py").write_text(SIGNING_STUB)
