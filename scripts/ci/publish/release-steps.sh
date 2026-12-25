@@ -92,22 +92,43 @@ require_apple_sdk() {
     fail "release.apple_sdk ${apple_sdk}: this has Xcode ${xcode:-unknown} with the ${sdk} SDK ${version:-unknown}"
 }
 
+# The pinned CocoaPods from the first `gem` on PATH whose pod then says that version (CW#1318): a Ruby may start and still
+# fail to install it. Each try has a folder of its own; what failed tries printed is shown only when none works.
+install_cocoapods() {
+  local gem folder found tried="" try=0
+  while IFS= read -r gem; do
+    [[ "${tried}:" != *":${gem}:"* ]] || continue
+    tried="${tried}:${gem}"; try=$((try + 1)); folder="${pods}/${try}"
+    mkdir -p "${folder}/path"
+    if GEM_HOME="${folder}/gems" GEM_PATH="${folder}/gems" "${gem}" install cocoapods --version "${cocoapods}" \
+      --install-dir "${folder}/gems" --bindir "${folder}/bin" --no-document > "${folder}/log" 2>&1 < /dev/null; then
+      printf '#!/usr/bin/env bash\nGEM_HOME="%s" GEM_PATH="%s" exec "%s" "$@"\n' "${folder}/gems" "${folder}/gems" "${folder}/bin/pod" > "${folder}/path/pod"
+      chmod +x "${folder}/path/pod"
+      found="$("${folder}/path/pod" --version 2>> "${folder}/log" | tail -n 1)" || found=""
+      if test "${found}" = "${cocoapods}"; then
+        cat "${folder}/log"
+        echo "release.cocoapods ${cocoapods}: installed with ${gem}"
+        export PATH="${folder}/path:${PATH}"
+        return 0
+      fi
+      echo "the installed pod is ${found:-unknown}" >> "${folder}/log"
+    fi
+    { echo "--- ${gem}"; cat "${folder}/log"; } >> "${pods}/failed"
+  done < <(type -aP gem)
+  test ! -f "${pods}/failed" || cat "${pods}/failed" >&2
+  tried="${tried#:}"
+  fail "release.cocoapods ${cocoapods}: no gem on PATH installed it, tried: ${tried//:/, }"
+}
+
 # The exact CocoaPods of ci.yaml, in a folder of this job alone, then `pod install --deployment`. Its `pod` comes first on
 # PATH, so flutter's own pod step uses it too.
 pinned_cocoapods() {
-  local found
   test -n "${cocoapods}" || return 0
   pods="$(mktemp -d)"
   trap 'rm -rf -- "${pods:?}"' EXIT
   trap 'exit 143' HUP INT TERM
   export LANG=en_US.UTF-8
-  GEM_HOME="${pods}/gems" GEM_PATH="${pods}/gems" gem install cocoapods --version "${cocoapods}" --install-dir "${pods}/gems" --bindir "${pods}/bin" --no-document
-  mkdir -p "${pods}/path"
-  printf '#!/usr/bin/env bash\nGEM_HOME="%s" GEM_PATH="%s" exec "%s" "$@"\n' "${pods}/gems" "${pods}/gems" "${pods}/bin/pod" > "${pods}/path/pod"
-  chmod +x "${pods}/path/pod"
-  export PATH="${pods}/path:${PATH}"
-  found="$(pod --version | tail -n 1)"
-  test "${found}" = "${cocoapods}" || fail "release.cocoapods ${cocoapods}: the installed pod is ${found:-unknown}"
+  install_cocoapods
   flutter precache "--${t}"
   (cd "${t}" && pod install --deployment)
 }
