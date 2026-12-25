@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ci.yaml",
-  "description": "Which existing secret stands behind a standard secret name, and what a flutter project adds to its release and test stages (docs/convention-ci.md, \"ci.yaml\"). Names and paths only.",
+  "description": "Which existing secret stands behind a standard secret name, what a flutter project adds to its release and test stages, and how an xcode or swiftpm project is built, tested and linted (docs/convention-ci.md, \"ci.yaml\"). Names and paths only.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -112,6 +112,70 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "also": {
+          "$ref": "#/$defs/trackedPath"
+        }
+      }
+    },
+    "xcode": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": "string",
+          "description": "The folder of the project or workspace"
+        },
+        "build": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^\\s*\\w[\\w.-]*\\s*,.*platform=.*$"
+          },
+          "description": "One 'CONFIGURATION, DESTINATION' per build"
+        },
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "Local packages whose tests are the test stage; paths or patterns with *"
+        },
+        "package_plugins": {
+          "const": "trusted"
+        },
+        "build_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999,
+          "description": "Limit for one xcodebuild call"
+        },
+        "test_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 99999,
+          "description": "Limit for one test, at most twice that"
+        }
+      }
+    },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "$ref": "#/$defs/trackedPath"
+        }
+      }
+    },
+    "lint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "swift_format": {
+          "type": "string",
+          "description": "Folders for swift format lint, separated by spaces"
+        },
         "also": {
           "$ref": "#/$defs/trackedPath"
         }

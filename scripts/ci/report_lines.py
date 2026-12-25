@@ -5,7 +5,7 @@
     report_lines.py line <error|warn> [--rule R | --test T] [--file F] [--line N] <message>
 
 Formats: junit, trx, xcresult, sarif, eslint, jest (Vitest too), flutter-test, dart-analyze, dart-format,
-dotnet-format, android-lint. Every report given is part of one report: one logfmt line per failed test, error and
+dotnet-format, android-lint, swift-format. Every report given is part of one report: one logfmt line per failed test, error and
 warning, then one ``level=info report=...`` line with the numbers. The lines go to the file ``CI_REPORT_FILE``, else to
 the output. A report that is missing or cannot be read is said on standard error and the exit code is 1; a stage script
 keeps the exit code of its tool whatever happens here. ``--strict``: the tool fails for every finding (dart analyze

@@ -1,5 +1,78 @@
 #!/usr/bin/env bash
-# Sourced by scripts/ci/xcode/{build,test,ui-test,release}.sh: which scheme and which destination, when the request names none.
+# Sourced by scripts/ci/xcode/{build,test,ui-test,release}.sh: ci.yaml's settings (docs/convention-ci.md, "Xcode projects
+# in ci.yaml"), the one call of xcodebuild, and which folder, scheme and destination, when the request names none.
+# Without the keys of ci.yaml every command is the plain one.
+xcode_ci_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+xcode_root="." xcode_plugins="" xcode_minutes="" xcode_test_seconds=""
+
+# ci_yaml.py for the project's root.
+xcode_yaml() { python3 "${xcode_ci_dir}/ci_yaml.py" "$@" --dir "${xcode_root}"; }
+
+# Call in the project's root, before anything else: an unreadable ci.yaml fails here.
+xcode_setup() {
+  xcode_root="$(pwd)"
+  xcode_plugins="$(xcode_yaml get xcode.package_plugins)"
+  xcode_minutes="$(xcode_yaml get xcode.build_minutes)"
+  xcode_test_seconds="$(xcode_yaml get xcode.test_seconds)"
+}
+
+# Enter the folder of the project (ci.yaml xcode.folder, else found: ci_yaml_xcode.py).
+xcode_enter() {
+  local folder
+  folder="$(xcode_yaml folder)" || return
+  cd "${folder}" || return
+}
+
+# The tracked script a key of ci.yaml names, run in the project's root; nothing without the key. It may write report
+# lines through CI_REPORT_TOOL. Needs report-common.sh.
+xcode_hook() {
+  local script code=0
+  script="$(xcode_yaml get "$1")" || return
+  test -n "${script}" || return 0
+  echo "$1: ${script}"
+  (
+    cd "${xcode_root}" || exit 1
+    export CI_REPORT_TOOL="${report_program}" CI_REPORT_FILE="${report_to}"
+    if test -x "${script}"; then "./${script}"; else bash "./${script}"; fi
+  ) || code=$?
+  test "${code}" = 0 || { echo "$1 (${script}) failed with exit ${code}" >&2; return 1; }
+}
+
+# xcodebuild <action> <arguments...> with what ci.yaml adds: the plugins, the limit of one test and of the call.
+xcodebuild_run() {
+  local extra=()
+  if test "${xcode_plugins}" = trusted && test "$1" != -exportArchive; then extra+=(-skipPackagePluginValidation); fi
+  if test -n "${xcode_test_seconds}"; then
+    case "$1" in
+      test | test-without-building)
+        extra+=(-test-timeouts-enabled YES -default-test-execution-time-allowance "${xcode_test_seconds}"
+          -maximum-test-execution-time-allowance "$((xcode_test_seconds * 2))")
+        ;;
+    esac
+  fi
+  if test -z "${xcode_minutes}"; then
+    xcodebuild "$@" ${extra[@]+"${extra[@]}"}
+  else
+    python3 "${xcode_ci_dir}/xcode/time_limit.py" --seconds "$((xcode_minutes * 60))" --report "${report_to:-}" -- \
+      xcodebuild "$@" ${extra[@]+"${extra[@]}"}
+  fi
+}
+
+# --- the local packages of ci.yaml xcode.packages: one workspace, one build, one test run on macOS (no simulator)
+
+# The workspace of the packages named (default: all); sets xcode_workspace and xcode_tests (their test targets).
+xcode_packages_prepare() {
+  xcode_workspace="${CI_OUT}/package-tests.xcworkspace"
+  xcode_tests="$(python3 "${xcode_ci_dir}/xcode/package_workspace.py" --root "${xcode_root}" \
+    --workspace "${xcode_workspace}" "$@")" || return
+}
+
+# xcode_packages_run <action> <result bundle> <arguments...>
+xcode_packages_run() {
+  local action="$1" bundle="$2"
+  shift 2
+  run_tool xcodebuild_run "${action}" -resultBundlePath "${bundle}" -workspace "${xcode_workspace}" -scheme PackageTests -destination platform=macOS -derivedDataPath "${CI_OUT}/dd" CODE_SIGNING_ALLOWED=NO "$@" ${CI_COMPILATION_CACHE_DIR:+COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=${CI_COMPILATION_CACHE_DIR}"}
+}
 
 # CI_SCHEME, else the only shared scheme of the Xcode project in the current folder.
 xcode_scheme() {

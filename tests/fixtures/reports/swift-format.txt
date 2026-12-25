@@ -1,0 +1,5 @@
+@ROOT@/App/A.swift:2:16: error: [DoNotUseSemicolons] remove ';'
+@ROOT@/App/A.swift:2:16: error: [DoNotUseSemicolons] remove ';'
+@ROOT@/App/A.swift:2:11: error: [AlwaysUseLowerCamelCase] rename the constant 'X' using lowerCamelCase
+@ROOT@/App/A.swift:1:8: error: [Spacing] remove 1 space
+@ROOT@/App/A.swift:2:1: error: [Indentation] unindent by 4 spaces

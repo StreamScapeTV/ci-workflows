@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The optional ci.yaml of a project (Agent State NS-45.3, NS-50.15).
+"""The optional ci.yaml of a project (Agent State NS-45.3, NS-50.15, NS-50.17).
 
     secrets:
       STANDARD_NAME: EXISTING_SECRET_NAME
@@ -7,6 +7,13 @@
       before_build: PATH
     test:                     # flutter: also (a tracked script run after the tests passed)
       also: PATH
+    xcode:                    # xcode: folder, build (a list), packages (a list), package_plugins, build_minutes, test_seconds
+      build:
+        - CONFIGURATION, DESTINATION
+    build:                    # xcode, swiftpm: before (a tracked script run before the first build)
+      before: PATH
+    lint:                     # xcode, swiftpm: swift_format (folders), also (a tracked script run after the linter)
+      swift_format: FOLDER FOLDER
 
 It holds names and paths only and is read from the commit that is built (HEAD of the project's checkout). Without the
 file, or for a section or key it does not list, nothing changes. A value of a secret is never printed.
@@ -18,7 +25,9 @@ file, or for a section or key it does not list, nothing changes. A value of a se
     ci_yaml.py exec --kind K --stage S [--target T] -- COMMAND...
         a machine's job: set each mapped standard variable from the named job secret, check, then run COMMAND.
         CI_YAML_JOB_SECRETS holds the names of the secrets the job was handed.
-    ci_yaml.py get SECTION.KEY [--dir D]            the value of a release or test key, empty without one
+    ci_yaml.py get SECTION.KEY [--dir D]            the value of a key, a list one per line, empty without one
+    ci_yaml.py folder [--dir D]                     where the Xcode project lies ("." for the root)
+    ci_yaml.py builds [--configuration C] [--target T] [--dir D]   the builds of xcode.build, "CONFIGURATION<tab>DESTINATION"
     ci_yaml.py store [--dir D]                      the variables that hold a store's upload credential, one per line
 
 The stage release-check needs what release needs, but no store credential, and `exec` removes those from its command.
@@ -36,58 +45,28 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci_yaml_xcode  # noqa: E402
+from ci_yaml_names import (BUILT_IN, CI_ONLY_NAMES, CI_ONLY_PREFIXES, STANDARD, STORE_CREDENTIALS,  # noqa: E402
+                           CiYamlError, needed)
+
 FILE = "ci.yaml"
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-APPLE = ("ios", "macos", "tvos")
-# Standard name -> [(kinds, targets, where)] of the release stage that needs it; None means every one.
-# A kind is the project's ci_kind; a target is the product target of a flutter job (none given means android).
-STORE = [(("flutter",), APPLE, None), (("xcode",), None, None)]
-PLAY = [(("flutter",), ("android",), None), (("gradle",), None, None)]
-UPLOAD_KEY = [(("flutter",), ("android",), None)]
-REGISTRY = [(("flutter",), ("windows", "linux"), None), (("node", "python", "dotnet"), None, None)]
-CLOUDFLARE = [(("flutter",), ("web",), None)]
-DOCKERHUB = [(("node", "python", "dotnet"), None, None)]
-GOOGLE_SERVICES = [(("flutter",), ("android",), None)]
-# Signing certificates: GitHub's runners only, a Mac has its own keychain.
-P12 = [(("flutter",), ("ios", "macos"), "github")]
-INSTALLER = [(("flutter",), ("macos",), "github")]
-RELEASE = {
-    "APP_STORE_CONNECT_KEY_ID": STORE, "APP_STORE_CONNECT_ISSUER_ID": STORE,
-    "APP_STORE_CONNECT_API_KEY_P8_BASE64": STORE, "APPLE_TEAM_ID": STORE,
-    "APPLE_DISTRIBUTION_P12_BASE64": P12, "APPLE_DISTRIBUTION_P12_PASSWORD": P12,
-    "APPLE_DEVELOPMENT_P12_BASE64": P12, "APPLE_DEVELOPMENT_P12_PASSWORD": P12,
-    "APPLE_INSTALLER_P12_BASE64": INSTALLER, "APPLE_INSTALLER_P12_PASSWORD": INSTALLER,
-    "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64": PLAY,
-    "ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64": UPLOAD_KEY, "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD": UPLOAD_KEY,
-    "ANDROID_PLAY_UPLOAD_KEY_ALIAS": UPLOAD_KEY, "ANDROID_PLAY_UPLOAD_KEY_PASSWORD": UPLOAD_KEY,
-    "REVENUECAT_IOS_KEY": [(("flutter",), APPLE, None), (("xcode",), None, None)],
-    "REVENUECAT_ANDROID_KEY": PLAY,
-    "REGISTRY_USERNAME": REGISTRY, "REGISTRY_WRITE_TOKEN": REGISTRY,
-    "CLOUDFLARE_API_TOKEN": CLOUDFLARE, "CLOUDFLARE_ACCOUNT_ID": CLOUDFLARE,
-    "DOCKERHUB_USERNAME": DOCKERHUB, "DOCKERHUB_READ_TOKEN": DOCKERHUB,
-    "ANDROID_GOOGLE_SERVICES_JSON_BASE64": GOOGLE_SERVICES,
-}
-# What can upload to a store: a release hook and a release check never get these (NS-50.15, NS-50.16).
-STORE_CREDENTIALS = ("APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_API_KEY_P8_BASE64",
-                     "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64")
-# The flutter sections and their keys; a path names a tracked file of the repository.
-SECTIONS = {"release": ("before_build", "before_upload", "cocoapods", "apple_sdk"), "test": ("also",)}
-PATHS = (("release", "before_build"), ("release", "before_upload"), ("test", "also"))
+# The sections and their keys (release: and test: are flutter's); a path of PATHS names a tracked file of the repository.
+SECTIONS = {"release": ("before_build", "before_upload", "cocoapods", "apple_sdk"), "test": ("also",),
+            "xcode": ("folder", "build", "packages", "package_plugins", "build_minutes", "test_seconds"),
+            "build": ("before",), "lint": ("swift_format", "also")}
+LISTS = (("xcode", "build"), ("xcode", "packages"))
+PATHS = (("release", "before_build"), ("release", "before_upload"), ("test", "also"), ("build", "before"),
+         ("lint", "also"))
 SHAPES = {"cocoapods": (re.compile(r"\d+\.\d+\.\d+\Z"), "an exact version, for example 1.16.2"),
           "apple_sdk": (re.compile(r"[1-9]\d*\Z"), "a major version, for example 27")}
-TEST = ("DIRECTUS_LICENSE_KEY",)
-STANDARD = frozenset(RELEASE) | frozenset(TEST)
-# The one list of standard names whose value is built INTO a flutter app, and for which targets: only when ci.yaml maps
-# the name does flutter/release.sh pass it as --dart-define (unmapped, no app gets another app's key).
-BUILT_IN = {"REVENUECAT_ANDROID_KEY": ("android",), "REVENUECAT_IOS_KEY": ("ios", "macos")}
-# Secrets that only serve CI itself (source app, tailnet, log transport, Agent State, cluster access): never for a job.
-CI_ONLY_PREFIXES = ("SOURCE_APP_", "TS_OAUTH_", "S3_", "AGENT_STATE_", "GITHUB_", "ACTIONS_", "CF_ACCESS_",
-                    "CLUSTER_INSPECTOR_", "MIRROR_")
-CI_ONLY_NAMES = ("LOKI_ENDPOINT", "PROMETHEUS_ENDPOINT")
-
-
-class CiYamlError(Exception):
-    pass
+# The section a stage of another kind would skip in silence, and its checks with it.
+STAGE_SECTIONS = {"lint": ("lint",), "build": ("xcode", "build"), "test": ("test", "xcode"), "ui-test": ("xcode",),
+                  "release": ("release", "xcode"), "release-check": ("release", "xcode")}
+KINDS = {"release": ("flutter",), "test": ("flutter",), "xcode": ("xcode",), "build": ("xcode", "swiftpm"),
+         "lint": ("xcode", "swiftpm")}
+TOP = ", ".join(f"'{name}:'" for name in ("secrets", *SECTIONS))
 
 
 def _scalar(text: str) -> str:
@@ -97,61 +76,99 @@ def _scalar(text: str) -> str:
     return text
 
 
-def _line(raw: str, where: str) -> tuple | None:
-    """(depth, key, value) of one line, None for one that says nothing."""
+def _line(raw: str) -> tuple | None:
+    """(depth, text) of one line, None for one that says nothing."""
     line = re.sub(r"(^|\s)#.*\Z", "", raw).rstrip()
     if not line.strip() or line == "---":
         return None
+    return len(line) - len(line.lstrip(" ")), line
+
+
+def _entry(line: str, where: str) -> tuple:
+    """(key, value) of a line 'KEY: VALUE'."""
     key, colon, value = line.strip().partition(":")
     if not colon or "\t" in line[:len(line) - len(line.lstrip())] or (value and not value[0].isspace()):
-        raise CiYamlError(f"{where} cannot be read: expected a section ('secrets:', 'release:' or 'test:') and below "
-                          "it 'KEY: VALUE'")
-    return len(line) - len(line.lstrip(" ")), _scalar(key), _scalar(value)
+        raise CiYamlError(f"{where} cannot be read: expected a section ({TOP}) and below it 'KEY: VALUE'")
+    return _scalar(key), _scalar(value)
+
+
+class _Parser:
+    def __init__(self) -> None:
+        self.document: dict = {"secrets": {}, **{name: {} for name in SECTIONS}}
+        self.section, self.takes, self.indent, self.seen = None, False, None, set()
+        self.items: tuple | None = None  # (list, section, key, where) of the list that is being read
+        self.depth = None  # of its entries
+
+    def line(self, depth: int, line: str, where: str) -> None:
+        if self.items and line.strip().startswith("- ") and depth >= (self.depth or self.indent):
+            self._item(depth, line.strip()[2:], where)
+            return
+        self.close()
+        key, value = _entry(line, where)
+        if depth == 0:
+            self._top(key, value, where)
+            return
+        self.indent = depth if self.indent is None else self.indent
+        if not self.takes or depth != self.indent:
+            raise CiYamlError(f"{where} cannot be read: wrong indentation")
+        if self.section == "secrets":
+            _add(self.document[self.section], key, value, where)
+        else:
+            self._setting(key, value, where)
+
+    def _top(self, key: str, value: str, where: str) -> None:
+        if key in self.seen:
+            raise CiYamlError(f"{where}: the key '{key}' is given twice")
+        if key not in self.document or value not in ("", "{}"):
+            raise CiYamlError(f"{where} cannot be read: the top-level keys are {TOP} with their entries below them")
+        self.seen.add(key)
+        self.section, self.takes, self.indent = key, value == "", None
+
+    def _setting(self, key: str, value: str, where: str) -> None:
+        section, settings = self.section, self.document[self.section]
+        if key in settings:
+            raise CiYamlError(f"{where}: the key '{key}' is given twice")
+        if key not in SECTIONS[section]:
+            keys = ", ".join(SECTIONS[section])
+            raise CiYamlError(f"{where}: '{key}' is not a key of {section}: (the keys: {keys})")
+        if (section, key) in LISTS:
+            if value:
+                raise CiYamlError(f"{where}: {section}.{key} is a list: one '- ENTRY' per line below it")
+            settings[key] = []
+            self.items, self.depth = (settings[key], section, key, where), None
+        elif (section, key) in PATHS:
+            settings[key] = ci_yaml_xcode.path_of(value, f"{where}: {section}.{key}")
+        elif section in ("release", "test"):
+            pattern, wanted = SHAPES[key]
+            if not pattern.match(value):
+                raise CiYamlError(f"{where}: {section}.{key} needs {wanted}")
+            settings[key] = value
+        else:
+            settings[key] = ci_yaml_xcode.checked(section, key, value, where)
+
+    def _item(self, depth: int, text: str, where: str) -> None:
+        entries, section, key, _ = self.items
+        self.depth = depth if self.depth is None else self.depth
+        if depth != self.depth:
+            raise CiYamlError(f"{where} cannot be read: wrong indentation")
+        entries.append(ci_yaml_xcode.checked(section, key, _scalar(text), where))
+
+    def close(self) -> None:
+        if self.items and not self.items[0]:
+            _, section, key, where = self.items
+            raise CiYamlError(f"{where}: {section}.{key} needs at least one '- ENTRY' below it")
+        self.items = None
 
 
 def parse(text: str) -> dict:
-    """{"secrets": {standard: secret}, "release": {...}, "test": {...}}; CiYamlError for any other shape."""
-    document: dict = {"secrets": {}, **{name: {} for name in SECTIONS}}
-    section, takes, indent, seen = None, False, None, set()
+    """{"secrets": {standard: secret}, "release": {...}, "test": {...}, ...}; CiYamlError for any other shape."""
+    parser = _Parser()
     for number, raw in enumerate(text.lstrip("\ufeff").splitlines(), 1):
-        where = f"{FILE} line {number}"
-        said = _line(raw, where)
-        if said is None:
-            continue
-        depth, key, value = said
-        if depth == 0:
-            if key in seen:
-                raise CiYamlError(f"{where}: the key '{key}' is given twice")
-            if key not in document or value not in ("", "{}"):
-                raise CiYamlError(f"{where} cannot be read: the top-level keys are 'secrets:', 'release:' and 'test:' "
-                                  "with their entries below them")
-            seen.add(key)
-            section, takes, indent = key, value == "", None
-            continue
-        indent = depth if indent is None else indent
-        if not takes or depth != indent:
-            raise CiYamlError(f"{where} cannot be read: wrong indentation")
-        if section == "secrets":
-            _add(document[section], key, value, where)
-        else:
-            _setting(document[section], section, key, value, where)
-    return document
-
-
-def _setting(settings: dict, section: str, key: str, value: str, where: str) -> None:
-    if key in settings:
-        raise CiYamlError(f"{where}: the key '{key}' is given twice")
-    if key not in SECTIONS[section]:
-        raise CiYamlError(f"{where}: '{key}' is not a key of {section}: (the keys: {', '.join(SECTIONS[section])})")
-    if (section, key) in PATHS:
-        if not value or value.startswith(("/", "~", "-")) or ".." in value.split("/") or not value.isprintable():
-            raise CiYamlError(f"{where}: {section}.{key} needs the path of a file inside the repository")
-        value = posixpath.normpath(value)
-    else:
-        pattern, wanted = SHAPES[key]
-        if not pattern.match(value):
-            raise CiYamlError(f"{where}: {section}.{key} needs {wanted}")
-    settings[key] = value
+        said = _line(raw)
+        if said:
+            parser.line(*said, f"{FILE} line {number}")
+    parser.close()
+    return parser.document
 
 
 def _add(mapping: dict, key: str, value: str, where: str) -> None:
@@ -221,23 +238,6 @@ def store_names(mapping: dict) -> list:
     return names + [mapping[name] for name in STORE_CREDENTIALS if name in mapping and mapping[name] not in names]
 
 
-def needed(name: str, kind: str, stage: str, target: str, github: bool) -> bool:
-    """Whether this stage and target need the standard name. A job without a ci_kind (kind '') may need any."""
-    if stage == "test":
-        return name in TEST
-    if stage not in ("release", "release-check") or (stage == "release-check" and name in STORE_CREDENTIALS):
-        return False
-    target = target or ("android" if kind == "flutter" else "")
-    for kinds, targets, where in RELEASE.get(name, ()):
-        if where == "github" and not github:
-            continue
-        if kind and kind not in kinds:
-            continue
-        if not targets or not target or target in targets:
-            return True
-    return False
-
-
 def missing(mapping: dict, env: dict, kind: str, stage: str, target: str, github: bool) -> list:
     return [f"{FILE}: {name} is mapped to {secret}, which is missing or empty"
             for name, secret in sorted(mapping.items())
@@ -273,12 +273,13 @@ def mapped_env(mapping: dict, env: dict) -> dict:
 
 def arguments(argv: list) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ci_yaml.py")
-    parser.add_argument("action", choices=("names", "require", "defines", "exec", "get", "store"))
+    parser.add_argument("action", choices=("names", "require", "defines", "exec", "get", "store", "folder", "builds"))
     parser.add_argument("key", nargs="?", default="")
     parser.add_argument("--dir", default=".")
     parser.add_argument("--kind", default="")
     parser.add_argument("--stage", default="")
     parser.add_argument("--target", default="")
+    parser.add_argument("--configuration", default="")
     parser.add_argument("--github", action="store_true")
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -290,9 +291,19 @@ def arguments(argv: list) -> argparse.Namespace:
 
 def _refuse_other_kinds(document: dict, kind: str, stage: str) -> None:
     """A section on a project of another kind would be skipped in silence, and its checks with it."""
-    section = {"release": "release", "release-check": "release", "test": "test"}.get(stage)
-    if kind not in ("", "flutter") and section and document[section]:
-        raise CiYamlError(f"{FILE}: {section}: is for a flutter project, this one is {kind}")
+    for section in STAGE_SECTIONS.get(stage, ()):
+        if kind and kind not in KINDS[section] and document[section]:
+            raise CiYamlError(f"{FILE}: {section}: is for a {' or '.join(KINDS[section])} project, this one is {kind}")
+
+
+def _xcode(args: argparse.Namespace, document: dict) -> None:
+    """The actions folder and builds."""
+    settings = document["xcode"]
+    if args.action == "folder":
+        print(ci_yaml_xcode.folder(args.dir, settings))
+    else:
+        for configuration, destination in ci_yaml_xcode.builds(settings, args.configuration, args.target):
+            print(f"{configuration}\t{destination}")
 
 
 def _print(args: argparse.Namespace, document: dict) -> int | None:
@@ -308,7 +319,10 @@ def _print(args: argparse.Namespace, document: dict) -> int | None:
         section, _, key = args.key.partition(".")
         if key not in SECTIONS.get(section, ()):
             raise CiYamlError(f"ci_yaml.py get: unknown key {args.key!r}")
-        print(document[section].get(key, ""))
+        value = document[section].get(key, "")
+        print("\n".join(value) if isinstance(value, list) else value)
+    elif args.action in ("folder", "builds"):
+        _xcode(args, document)
     else:
         return None
     return 0

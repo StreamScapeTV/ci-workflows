@@ -55,6 +55,11 @@ class EveryFormat(Checkout):
         for start in expected:
             self.assertTrue([line for line in lines[:-1] if line.startswith(start)], f"{start} not in {lines}")
 
+    def test_swift_format_findings_are_errors_once_each(self):
+        lines = self.lines("swift-format", "swift-format.txt", extra=("--strict",))
+        self.check(lines, 'level=info report="swift-format" errors=4 warnings=0',
+                   'level=error rule="Indentation" file="App/A.swift" line=2 msg="unindent by 4 spaces"')
+
     def test_ruff_marks_everything_error(self):
         lines = self.lines("sarif", "ruff.sarif", extra=("--tool", "ruff"))
         self.check(lines, 'level=info report="ruff" errors=5 warnings=0',

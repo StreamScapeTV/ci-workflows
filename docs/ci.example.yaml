@@ -16,6 +16,25 @@
 #     apple_sdk: 27                                   # lowest Xcode and platform SDK major version
 #   test:
 #     also: tools/also_test.sh                        # tracked script, after the tests passed
+#
+# An xcode or swiftpm project says here what its build, tests and lint need (docs/convention-ci.md, "Xcode projects in
+# ci.yaml"); every key is optional and `xcode:` is for the kind xcode only:
+#
+#   xcode:
+#     folder: App
+#     build:
+#       - Debug, generic/platform=iOS Simulator
+#       - Release, generic/platform=iOS
+#     packages:
+#       - Packages/Modules/*
+#     package_plugins: trusted
+#     build_minutes: 60
+#     test_seconds: 300
+#   build:
+#     before: tools/check_app.sh
+#   lint:
+#     swift_format: App Packages
+#     also: tools/module_rules.sh
 secrets:
   # A RevenueCat key that is listed here is also built into a flutter app (--dart-define) by the shared release.
   REVENUECAT_IOS_KEY: EXAMPLE_APP_REVENUECAT_IOS

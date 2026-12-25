@@ -100,6 +100,11 @@ scripts:
   xcode_quality_sh: scripts/ci/xcode/quality.sh
   quality_common_sh: scripts/ci/quality-common.sh
   xcode_common_sh: scripts/ci/xcode-common.sh
+  ci_yaml: scripts/ci/ci_yaml.py
+  ci_yaml_names: scripts/ci/ci_yaml_names.py
+  ci_yaml_xcode: scripts/ci/ci_yaml_xcode.py
+  xcode_package_workspace: scripts/ci/xcode/package_workspace.py
+  xcode_time_limit: scripts/ci/xcode/time_limit.py
   ci_pipeline_plan: scripts/ci/ci_pipeline_plan.py
   ci_pipeline_stage_sh: scripts/ci/ci_pipeline_stage.sh
   ci_lock_sh: scripts/ci/ci-lock.sh
