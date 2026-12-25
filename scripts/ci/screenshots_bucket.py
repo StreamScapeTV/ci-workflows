@@ -22,8 +22,9 @@ SHA_HEADER = "x-amz-meta-sha256"
 class UploadError(Exception):
     """A message that holds no address, no bucket name and no key."""
 
-    def __init__(self, message: str, denied: bool = False) -> None:
+    def __init__(self, message: str, denied: bool = False, status: int = 0) -> None:
         super().__init__(message)
+        self.status = status
         # The reply was 403 AccessDenied, which S3 also says for an object that is not there to a key that may not list.
         self.denied = denied
 
@@ -89,7 +90,7 @@ class Bucket:
         why = code.group(1).decode() if code else data.decode(errors="replace") if status == 0 else ""
         # A HEAD reply has no body: its 403 is the refusal of a missing object too.
         denied = status == 403 and (why == "AccessDenied" or operation == "HEAD")
-        return UploadError(f"{operation} {key}: {status or 'no answer'} {why}".rstrip(), denied=denied)
+        return UploadError(f"{operation} {key}: {status or 'no answer'} {why}".rstrip(), denied=denied, status=status)
 
     def request(self, method: str, key: str, body: bytes = b"", extra: dict | None = None, missing_ok: bool = False):
         """(headers, body) of the reply, tried again after a lost answer or a 5xx; None when missing and ``missing_ok``.
@@ -120,14 +121,21 @@ class Bucket:
             return None
         return None if reply is None else reply[0]
 
-    def copy(self, source: str, target: str, known: bool) -> None:
+    def copy(self, source: str, target: str, known: bool, etag: str | None = None) -> bool:
         """Keep ``source`` at ``target``; a source that is not there is nothing to keep. ``known``: the index names the
-        source. A refusal of one it does not name is that of a missing object; a write that is refused fails anyway."""
+        source. A refusal of one it does not name is that of a missing object; a write that is refused fails anyway.
+        With ``etag`` only the object that still has it is copied; False when it has another now."""
+        headers = {"x-amz-copy-source": self.path(source)[len(self.base):]}
+        if etag:
+            headers["x-amz-copy-source-if-match"] = etag
         try:
-            self.call("PUT", target, extra={"x-amz-copy-source": self.path(source)[len(self.base):]}, missing_ok=True)
+            self.call("PUT", target, extra=headers, missing_ok=True)
         except UploadError as error:
+            if etag and error.status == 412:
+                return False
             if known or not error.denied:
                 raise
+        return True
 
     @staticmethod
     def body_headers(body: bytes, kind: str) -> dict:
