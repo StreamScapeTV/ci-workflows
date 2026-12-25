@@ -247,8 +247,17 @@ def build(name: str, parts: list[dict], out: Path) -> tuple[dict | None, bool, s
     except (ValueError, ET.ParseError, AttributeError, TypeError) as error:
         raise ValueError(f"{name}: unreadable output ({error})") from error
     invocations = [i for run in sarif.get("runs", []) for i in run.get("invocations") or []]
-    complete = all(i.get("executionSuccessful", True) for i in invocations)
-    return sarif, complete, "" if complete else "the tool reported files it could not analyze"
+    return sarif, all(i.get("executionSuccessful", True) for i in invocations), ""
+
+
+def not_analyzed(sarif: dict, root: Path) -> list[str]:
+    """What an incomplete tool said it could not read, one line each, relative to the project and redacted."""
+    texts = [str((n.get("message") or {}).get("text", "")) for run in sarif.get("runs", [])
+             for i in run.get("invocations") or [] if not i.get("executionSuccessful", True)
+             for n in i.get("toolExecutionNotifications") or []]
+    for top in (os.path.realpath(root), str(root)):
+        texts = [t.replace(top.rstrip("/") + "/", "") for t in texts]
+    return [" ".join(quality_runs.redact_text(t).split()) for t in texts]
 
 
 def finish(out: Path, root: Path, tracked: Path | None = None) -> int:
@@ -279,6 +288,12 @@ def finish(out: Path, root: Path, tracked: Path | None = None) -> int:
         dropped = found - sum(len(r["results"]) for r in sarif["runs"])
         if dropped:
             print(f"quality: {name}: dropped {dropped} findings outside the tracked files")
+        if not complete:
+            missed = not_analyzed(sarif, root)
+            for line in missed:
+                print(f"quality: {name}: not analyzed: {line}")
+            note = "; ".join(missed) if missed else "files it could not analyze"
+            note = f"incomplete, not analyzed: {note}"
         (out / f"{name}.sarif").write_text(json.dumps(sarif, indent=1) + "\n", encoding="utf-8")
         entry.update(complete=complete and len({p["status"] for p in parts}) == 1, sarif=f"{name}.sarif",
                      results=sum(len(r.get("results", [])) for r in sarif["runs"]), note=entry["note"] or note)

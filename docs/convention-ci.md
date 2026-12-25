@@ -152,6 +152,14 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
   it covered the whole project without reporting files it could not analyze), `results`, `sarif` (file name, `null`
   when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
   names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
+* A file an analyzer could not read is never left out silently: the stage log prints
+  `quality: <analyzer>: not analyzed: <file>: <why>` for each, the analyzer's `note` in `summary.json` names them,
+  `complete` is `false`, and its run in `report.json` is incomplete (`outcome` `failed`), so Agent State does not take
+  a finding that is missing there as solved. The findings in the other files are kept, and the stage does not fail.
+* PMD CPD's Dart lexer (7.30.0) stops at valid code inside `${…}`, such as `${pair.$1}`, a `{…}` literal or a `'…$'`,
+  and would leave the whole file out. So CPD reads a view of the Dart files (`scripts/ci/cpd_dart_view.py`, in a
+  temporary folder; the repository is not touched): each string that interpolates is replaced by a string of its hash
+  on the same lines. CPD compares a string as one token, so equal strings stay equal and no line number moves.
 * A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
 * lizard and osv-scanner, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
   (amd64/arm64), on a developer machine and on a hosted runner (`actions/quality-tools` runs the same installer, with
