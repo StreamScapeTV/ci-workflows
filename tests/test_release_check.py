@@ -54,12 +54,74 @@ class ScriptTests(unittest.TestCase):
                 self.assertEqual(len([line for line in log if line.startswith("xcodebuild -exportArchive")]), 1)
                 self.assertFalse([line for line in log if line.startswith("publish/")])
 
-    def test_a_project_without_a_release_section_is_checked_without_hooks_or_pins(self):
+    def test_a_project_without_a_release_section_uses_the_default_only_for_apple(self):
         for target in ("android", "ios"):
             with self.subTest(target=target):
                 result, log = self.check(target, Project(None), **machine(CI_YAML_MAPPED=""))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse([line for line in log if line.startswith(("hook", "gem", "publish/"))])
+                self.assertFalse([line for line in log if line.startswith(("hook", "publish/"))])
+                pods = [line for line in log if line.startswith("pinned-pod install")]
+                self.assertEqual(pods, ["pinned-pod install --deployment"] if target == "ios" else [])
+
+    def test_macos_default_and_ios_override_use_deployment_without_upload(self):
+        for target, config, version in (("macos", None, "1.17.0"), ("ios", CI_YAML, "1.16.2")):
+            with self.subTest(target=target):
+                box = Project(config, files={"macos/ExportOptions.plist": "x", "macos/Podfile": "x",
+                                             "macos/Podfile.lock": "COCOAPODS: 1.17.0\n"})
+                result, log = self.check(target, box, **machine())
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(any(line.startswith(f"gem install cocoapods --version {version} ") for line in log))
+                self.assertEqual(log.count("pinned-pod install --deployment"), 1)
+                self.assertFalse(any(line.startswith("publish/") for line in log))
+
+    def test_override_does_not_install_without_the_selected_targets_podfile(self):
+        box = Project(files={"macos/ExportOptions.plist": "x"})
+        result, log = self.check("macos", box, **machine())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(line.startswith(("gem ", "pinned-pod", "flutter precache", "publish/")) for line in log))
+
+    def test_a_podfile_flutter_made_is_left_to_flutter(self):
+        box = Project(None)
+        git(box.project, "rm", "ios/Podfile", "ios/Podfile.lock")
+        git(box.project, "commit", "-qm", "no Podfile")
+        (box.project / "ios/Podfile").write_text("generated\n")
+        result, log = self.check("ios", box, **machine())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(line.startswith(("gem ", "pinned-pod", "flutter precache", "publish/")) for line in log))
+
+    def test_missing_or_untracked_lock_never_resolves_dependencies(self):
+        box = Project(None)
+        git(box.project, "rm", "ios/Podfile.lock")
+        git(box.project, "commit", "-qm", "no lock")
+        lock = box.project / "ios/Podfile.lock"
+        for untracked in (False, True):
+            with self.subTest(untracked=untracked):
+                if untracked:
+                    lock.write_text("COCOAPODS: 1.17.0\n")
+                result, log = self.check("ios", box, **machine())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Commit ios/Podfile.lock with CocoaPods 1.17.0", result.stderr)
+                self.assertFalse(any(line.startswith(("gem ", "pinned-pod", "flutter build", "publish/")) for line in log))
+
+    def test_older_lock_fails_deployment_without_retry_build_or_upload(self):
+        old = "PODS:\n  - Example (2.1.0)\nCOCOAPODS: 1.16.2\n"
+        box = Project(None, files={"ios/Podfile.lock": old})
+        for stage in ("release", "release-check"):
+            with self.subTest(stage=stage):
+                result, log = box.release("ios", stage, **machine())
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual([line for line in log if line.startswith("pinned-pod install")],
+                                 ["pinned-pod install --deployment"])
+                self.assertFalse(any(line.startswith(("flutter build", "xcodebuild archive", "publish/")) for line in log))
+                self.assertEqual((box.project / "ios/Podfile.lock").read_text(), old)
+
+    def test_ordinary_stages_do_not_install_pods(self):
+        for stage in ("build", "test"):
+            with self.subTest(stage=stage):
+                result, log = Project().release("ios", stage, **machine())
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("flutter pub get", log)
+                self.assertFalse(any(line.startswith(("gem ", "pod ", "pinned-pod", "flutter precache")) for line in log))
 
     def test_what_is_refused(self):
         own = Project(None, files={".ci/release.sh": "#!/bin/sh\necho published\n"})

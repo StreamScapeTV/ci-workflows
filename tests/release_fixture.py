@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import functools
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -27,9 +28,19 @@ case "${tool} $*" in
     while test $# -gt 0; do test "$1" != -exportPath || out="$2"; shift; done
     mkdir -p "${out}" && touch "${out}/Runner.ipa" ;;
   "gem install"*)
-    while test $# -gt 0; do test "$1" != --bindir || bin="$2"; shift; done
+    while test $# -gt 0; do
+      case "$1" in --bindir) bin="$2" ;; --version) version="$2" ;; esac
+      shift
+    done
     mkdir -p "${bin}"
-    printf '#!/usr/bin/env bash\necho "pinned-pod $*" >> "${STUB_LOG}"\ntest "$1" != --version || echo "%s"\n' "${STUB_POD:-1.16.2}" > "${bin}/pod"
+    cat > "${bin}/pod" <<POD
+#!/usr/bin/env bash
+echo "pinned-pod \$*" >> "\${STUB_LOG}"
+case "\$1" in
+  --version) echo "${STUB_POD:-$version}" ;;
+  install) grep -qxF "COCOAPODS: $version" Podfile.lock || exit 1 ;;
+esac
+POD
     chmod +x "${bin}/pod" ;;
 esac
 exit 0
@@ -83,7 +94,10 @@ class Project(Sandbox):
         for tool in ("flutter", "dart", "xcodebuild", "xcrun", "gem", "pod", "plutil"):
             (self.bin / tool).write_text(TOOL)
             (self.bin / tool).chmod(0o755)
-        tracked = {"tools/before_build.sh": HOOK, "tools/before_upload.sh": HOOK,
+        pin = re.search(r"cocoapods: (\S+)", ci_yaml or "")
+        version = pin[1] if pin else "1.17.0"
+        tracked = {"ios/Podfile.lock": f"COCOAPODS: {version}\n",
+                   "tools/before_build.sh": HOOK, "tools/before_upload.sh": HOOK,
                    "pubspec.yaml": "name: app\nversion: 2.5.0+77 # the next one\n", "ios/Podfile": "x\n",
                    "ios/ExportOptions.plist": "x\n", "android/app/build.gradle": "x\n", **(files or {})}
         if ci_yaml is not None:

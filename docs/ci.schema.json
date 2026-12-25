@@ -99,7 +99,7 @@
         "cocoapods": {
           "type": "string",
           "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
-          "description": "The exact CocoaPods version"
+          "description": "Optional exact compatibility override for Flutter Apple releases and release checks with a committed Podfile. Omit to use the shared default (1.17.0)."
         },
         "apple_sdk": {
           "type": "integer",
