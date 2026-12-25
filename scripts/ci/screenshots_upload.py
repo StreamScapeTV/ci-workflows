@@ -4,10 +4,13 @@
     screenshots_upload.py OUT_DIR [--whole] [--project P] [--commit SHA] [--issue KEY]
     screenshots_upload.py --check [--project P]
 
-``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/<route>.png``; the picture that was there goes
-to the same path below ``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names each
-picture's commit and time. ``--whole``: the run drew every screen, so the pictures of screens it did not draw are moved
-to ``screenshots-previous/``. A device without a picture in OUT_DIR is not touched.
+``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/<route>.png`` (the names of NS-55.3 once
+screenshots_names.NAMES_OF_NS_55_3 is on); the picture that was there goes to the same path below
+``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names for each picture the commit and
+its time, when it was uploaded, its sha256 and size and its route, state, step, action and appearance. ``--whole``: the
+run drew every screen, so the pictures of screens it did not draw are moved to ``screenshots-previous/``. A device without
+a picture in OUT_DIR is not touched. Other jobs may publish at the same time (screenshots_publish.py): for each picture
+the later commit wins. A picture that cannot be uploaded is named on a ``FAIL`` line and fails the run.
 
 The pictures of an issue (--issue, else ``screenshot_issue`` of CI_OPTIONS_JSON) lie below
 ``screenshots/<project>/issues/<KEY>/<device>/``, their index.json and the copy before (``previous/``) beside them. They
@@ -20,123 +23,32 @@ The bucket holds other things too (logs, releases): every key written, copied or
 ``screenshots/`` or ``screenshots-previous/``, and nothing is ever listed. The bucket and its key are the transport ones:
 S3_ENDPOINT, S3_BUCKET, S3_REGION (else us-east-1), S3_GITHUB_TRANSPORT_ACCESS_KEY and S3_GITHUB_TRANSPORT_SECRET_KEY;
 none of them is printed.
+The commit's time is that of the checkout's commit (else --committed-at).
 The project is --project, else ``project`` of CI_OPTIONS_JSON, else the name of the origin repository.
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import datetime
-import hashlib
-import hmac
-import http.client
 import json
 import os
 import re
 import subprocess
 import sys
-import time
-import urllib.parse
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import screenshots_names as names  # noqa: E402
+from screenshots_bucket import CURRENT, PREVIOUS, Bucket, UploadError, sign  # noqa: E402,F401
+from screenshots_publish import Folder, Outcome, Picture  # noqa: E402
+
 DEVICES = ("iphone", "ipad", "android-phone", "android-tablet", "macos", "windows", "linux", "web")
-CURRENT, PREVIOUS = "screenshots", "screenshots-previous"
 # One part of a route: a name or a [value], the last one with its state after @ and the shot of a step after a second @.
-PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]-]+(@[A-Za-z0-9_-]+){0,2}")
+PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]+~-]+(@[A-Za-z0-9_-]+){0,2}")
 NAME = re.compile(r"(?!\.)[A-Za-z0-9_.-]+")
 ISSUE = re.compile(r"(?!\.)[A-Za-z0-9_.#-]{1,64}")
-TRIES = 3
-
-
-class UploadError(Exception):
-    """A message that holds no address, no bucket name and no key."""
-
-    def __init__(self, message: str, denied: bool = False) -> None:
-        super().__init__(message)
-        # The reply was 403 AccessDenied, which S3 also says for an object that is not there to a key that may not list.
-        self.denied = denied
-
-
-def sign(method: str, path: str, headers: dict, body_hash: str, region: str, key_id: str, secret: str) -> str:
-    """The Authorization header of AWS signature version 4 for S3; ``headers`` hold host and x-amz-date."""
-    names = sorted(headers, key=str.lower)
-    canonical = "\n".join([method, path, "", "".join(f"{n.lower()}:{headers[n].strip()}\n" for n in names),
-                           ";".join(n.lower() for n in names), body_hash])
-    date = headers["x-amz-date"]
-    scope = f"{date[:8]}/{region}/s3/aws4_request"
-    to_sign = "\n".join(["AWS4-HMAC-SHA256", date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-    key = f"AWS4{secret}".encode()
-    for part in (date[:8], region, "s3", "aws4_request"):
-        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
-    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
-    return (f"AWS4-HMAC-SHA256 Credential={key_id}/{scope}, "
-            f"SignedHeaders={';'.join(n.lower() for n in names)}, Signature={signature}")
-
-
-class Bucket:
-    """The four calls the upload needs, path style, below the two screenshot folders only."""
-
-    def __init__(self, environ) -> None:
-        missing = [n for n in ("S3_ENDPOINT", "S3_BUCKET", "S3_GITHUB_TRANSPORT_ACCESS_KEY",
-                               "S3_GITHUB_TRANSPORT_SECRET_KEY") if not environ.get(n, "").strip()]
-        if missing:
-            raise UploadError(f"not set: {', '.join(missing)}")
-        endpoint = environ["S3_ENDPOINT"].strip()
-        url = urllib.parse.urlsplit(endpoint if "://" in endpoint else f"https://{endpoint}")
-        self.secure, self.host, self.base = url.scheme != "http", url.netloc, url.path.rstrip("/")
-        self.name = environ["S3_BUCKET"].strip()
-        self.region = environ.get("S3_REGION", "").strip() or "us-east-1"
-        self.key_id = environ["S3_GITHUB_TRANSPORT_ACCESS_KEY"].strip()
-        self.secret = environ["S3_GITHUB_TRANSPORT_SECRET_KEY"].strip()
-
-    def path(self, key: str) -> str:
-        if not key.startswith((f"{CURRENT}/", f"{PREVIOUS}/")) or ".." in key.split("/") or "" in key.split("/"):
-            raise UploadError("refused a key outside the screenshot folders")
-        return urllib.parse.quote(f"{self.base}/{self.name}/{key}", safe="/-_.~")
-
-    def call(self, method: str, key: str, body: bytes = b"", extra: dict | None = None, missing_ok: bool = False):
-        """The reply's body; None for an object that is not there when ``missing_ok``."""
-        path, body_hash = self.path(key), hashlib.sha256(body).hexdigest()
-        for attempt in range(1, TRIES + 1):
-            now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            headers = {"host": self.host, "x-amz-content-sha256": body_hash, "x-amz-date": now, **(extra or {})}
-            headers["Authorization"] = sign(method, path, headers, body_hash, self.region, self.key_id, self.secret)
-            connection = (http.client.HTTPSConnection if self.secure else http.client.HTTPConnection)(self.host, timeout=60)
-            try:
-                connection.request(method, path, body=body or None, headers={**headers, "Content-Length": str(len(body))})
-                reply = connection.getresponse()
-                status, data = reply.status, reply.read()
-            except (OSError, http.client.HTTPException) as error:
-                status, data = 0, type(error).__name__.encode()
-            finally:
-                connection.close()
-            # A copy can answer 200 and hold an error.
-            failed = status >= 300 or status == 0 or ("x-amz-copy-source" in headers and b"<Error>" in data)
-            if not failed:
-                return data
-            if status == 404 and missing_ok and b"NoSuchBucket" not in data:
-                return None
-            if attempt == TRIES or 300 <= status < 500:
-                code = re.search(rb"<Code>([A-Za-z0-9]+)</Code>", data)
-                why = code.group(1).decode() if code else data.decode() if status == 0 else ""
-                operation = "COPY" if "x-amz-copy-source" in headers else method
-                raise UploadError(f"{operation} {key}: {status or 'no answer'} {why}".rstrip(),
-                                  denied=status == 403 and why == "AccessDenied")
-            time.sleep(attempt)
-
-    def copy(self, source: str, target: str, known: bool) -> None:
-        """Keep ``source`` at ``target``; a source that is not there is nothing to keep. ``known``: the index names the
-        source. A refusal of one it does not name is that of a missing object; a write that is refused fails anyway."""
-        try:
-            self.call("PUT", target, extra={"x-amz-copy-source": self.path(source)[len(self.base):]}, missing_ok=True)
-        except UploadError as error:
-            if known or not error.denied:
-                raise
-
-    def put(self, key: str, body: bytes, kind: str) -> None:
-        digest = base64.b64encode(hashlib.md5(body).digest()).decode()
-        self.call("PUT", key, body, {"content-md5": digest, "content-type": kind})
+FACTS = ("route", "state", "step", "action", "appearance")
 
 
 def safe_picture(route: str) -> bool:
@@ -163,39 +75,51 @@ def folders(project: str, device: str, issue: str) -> tuple[str, str]:
     return f"{CURRENT}/{project}/{device}", f"{PREVIOUS}/{project}/{device}"
 
 
-def upload_device(bucket, project: str, device: str, pictures: dict, commit: str, whole: bool, issue: str) -> None:
+def named(device: str, files: dict, steps: list, previous: str) -> tuple[dict, set]:
+    """Every name of one device before anything is uploaded: name to Picture, and the names of before that a new one
+    replaces. Two different pictures with one name stop the upload."""
+    pictures, sources, before = {}, {}, set()
+    for file, local in files.items():
+        body = local.read_bytes()
+        described = names.described(file, steps)
+        if not names.NAMES_OF_NS_55_3 and len(described) > 1:
+            described = [{**described[0], "step": None}]  # one file, one name: a number several steps share is none
+        for facts in described:
+            try:
+                name = names.picture_name(**facts) if names.NAMES_OF_NS_55_3 else file
+                names.check_key(f"{previous}/{name}", facts["route"])
+            except ValueError as error:
+                raise UploadError(f"{device}/{file}: {error}") from None
+            if name in pictures and (pictures[name].body != body or pictures[name].facts != facts):
+                raise UploadError(f"one name for two pictures: {device}/{sources[name]} and {device}/{file}")
+            if names.is_cut(name):
+                print(f"screenshots: the route in the name of {device}/{name} is cut, the folders keep it whole")
+            pictures[name], sources[name] = Picture(body, facts), file
+            if name != file:
+                before.add(file)
+    return pictures, before - set(pictures)
+
+
+def removals(pictures: dict, before: set, whole: bool):
+    """What the index of now says is gone: after a run of every screen all it did not draw, else only old names."""
+    def gone(index: dict) -> list:
+        for name, picture in pictures.items():
+            entry = index["pictures"].get(name) or {}
+            other = [f for f in FACTS if names.NAMES_OF_NS_55_3 and f in entry and entry[f] != picture.facts[f]]
+            if other:
+                raise UploadError(f"one name for two pictures: {name} is in the index with another {', '.join(other)} "
+                                  f"({', '.join(str(entry[f]) for f in other)})")
+        known = {*index["pictures"], *index["claims"]}
+        return sorted(n for n in (known if whole else known & before) if n not in pictures and safe_picture(n))
+    return gone
+
+
+def upload_device(bucket, project: str, device: str, files: dict, commit: str, committed_at: str, whole: bool,
+                  issue: str, steps: list) -> Outcome:
     current, previous = folders(project, device, issue)
-    refused = None
-    try:
-        raw = bucket.call("GET", f"{current}/index.json", missing_ok=True)
-    except UploadError as error:
-        if not error.denied:
-            raise
-        # Not there yet, or a key that is refused: the first write to the folder tells which.
-        raw, refused = None, error
-    try:
-        index = dict(json.loads(raw)["pictures"]) if raw else {}
-    except (ValueError, KeyError, TypeError):
-        raise UploadError(f"{current}/index.json cannot be read; nothing of {device} is changed") from None
-    at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    written = False
-    try:
-        for route, file in pictures.items():
-            bucket.copy(f"{current}/{route}", f"{previous}/{route}", route in index)
-            bucket.put(f"{current}/{route}", file.read_bytes(), "image/png")
-            index[route] = {"commit": commit, "at": at}
-            written = True
-        if whole and not issue:
-            for route in [r for r in index if r not in pictures and safe_picture(r)]:
-                bucket.copy(f"{current}/{route}", f"{previous}/{route}", True)
-                bucket.call("DELETE", f"{current}/{route}", missing_ok=True)
-                del index[route]
-    finally:
-        # Also after a broken run, the index says which pictures are new.
-        # An index that could not be read is not replaced before a write has proven that the folder is ours.
-        if written or not refused:
-            document = {"project": project, "device": device, "pictures": dict(sorted(index.items()))}
-            bucket.put(f"{current}/index.json", json.dumps(document, indent=1).encode(), "application/json")
+    pictures, before = named(device, files, steps, previous)
+    folder = Folder(bucket, current, previous, {"project": project, "device": device}, commit, committed_at)
+    return folder.publish(pictures, removals(pictures, before, whole and not issue))
 
 
 def check(project: str, environ) -> None:
@@ -239,8 +163,28 @@ def issue_key(given: str, options: str) -> str:
     return key
 
 
-def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: str = "") -> int:
-    """Upload every device of ``out``; the number of pictures."""
+def steps_of(options: str) -> list:
+    try:
+        return [s for s in json.loads(options or "{}").get("screenshot_steps") or [] if isinstance(s, dict)]
+    except (ValueError, AttributeError, TypeError):
+        raise UploadError("CI_OPTIONS_JSON cannot be read") from None
+
+
+def utc(moment: datetime.datetime) -> str:
+    return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def commit_time(commit: str) -> str:
+    """The commit's time in UTC, as the index holds it."""
+    seconds = git("show", "-s", "--format=%ct", commit)
+    if not seconds.isdigit():
+        raise UploadError("the commit's time is not known: run this in a checkout that has it, or pass --committed-at")
+    return utc(datetime.datetime.fromtimestamp(int(seconds), datetime.timezone.utc))
+
+
+def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: str = "", committed_at: str = "",
+           steps: list | None = None) -> int:
+    """Upload every device of ``out``; the number of pictures that were uploaded. UploadError when one failed."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise UploadError("no commit: run this in the checkout the pictures were drawn from")
     devices = {}
@@ -252,11 +196,22 @@ def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: st
     if not devices:
         print("screenshots: no picture was drawn, nothing to upload")
         return 0
-    bucket = Bucket(environ)
-    for device, pictures in devices.items():
-        upload_device(bucket, project, device, pictures, commit, whole, issue)
-        print(f"screenshots: {len(pictures)} pictures uploaded to {folders(project, device, issue)[0]}/")
-    return sum(map(len, devices.values()))
+    committed_at = committed_at or commit_time(commit)
+    bucket, uploaded, failed = Bucket(environ), 0, []
+    for device, files in devices.items():
+        outcome = upload_device(bucket, project, device, files, commit, committed_at, whole, issue, steps or [])
+        uploaded += len(outcome.uploaded)
+        print(f"screenshots: {len(outcome.uploaded)} pictures uploaded to {folders(project, device, issue)[0]}/")
+        for name in outcome.later:
+            print(f"screenshots: {device}/{name} is left out, a later commit has it")
+        for name in outcome.lost:
+            print(f"screenshots: {device}/{name} was removed while another job wrote it; it is missing again")
+        for name, why in outcome.failed.items():
+            print(f"FAIL upload {device}/{name}: {why}", flush=True)
+            failed.append(f"{device}/{name} ({why})")
+    if failed:
+        raise UploadError(f"{len(failed)} pictures were not uploaded: {', '.join(failed)}")
+    return uploaded
 
 
 def main(argv: list[str] | None = None, environ=os.environ) -> int:
@@ -266,10 +221,20 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
     parser.add_argument("--whole", action="store_true")
     parser.add_argument("--project", default="")
     parser.add_argument("--commit", default="")
+    parser.add_argument("--committed-at", default="", help="the commit's time, ISO 8601 with its zone")
     parser.add_argument("--issue", default="")
     args = parser.parse_args(argv)
     if args.check == bool(args.out):
         parser.error("give OUT_DIR or --check")
+    committed_at = ""
+    if args.committed_at:
+        try:
+            moment = datetime.datetime.fromisoformat(args.committed_at.replace("Z", "+00:00"))
+        except ValueError:
+            parser.error("--committed-at is not a time")
+        if not moment.tzinfo:
+            parser.error("--committed-at has no zone")
+        committed_at = utc(moment)
     try:
         options = environ.get("CI_OPTIONS_JSON", "")
         if args.check:
@@ -277,7 +242,7 @@ def main(argv: list[str] | None = None, environ=os.environ) -> int:
             print("screenshots: the bucket takes, gives, copies and deletes")
             return 0
         upload(args.out, project_name(args.project, options), args.commit or git("rev-parse", "HEAD"), args.whole, environ,
-               issue_key(args.issue, options))
+               issue_key(args.issue, options), committed_at, steps_of(options))
     except UploadError as error:
         print(f"screenshots upload failed: {error}", file=sys.stderr)
         return 1
