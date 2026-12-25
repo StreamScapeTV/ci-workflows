@@ -13,10 +13,11 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
+import cpd_dart_view  # noqa: E402
 import quality_sarif as qs  # noqa: E402
 
 SYSTEM_TOOLS = ("bash", "sh", "git", "head", "mkdir", "rm", "cat", "dirname", "find", "grep", "env", "sed", "tr",
-                "ls", "chmod", "printf", "awk")
+                "ls", "chmod", "printf", "awk", "mktemp", "mv")
 # The tracked files of the fixture project: every finding of the stubs below names one of them.
 TRACKED = ("lib/a.dart", "lib/b.dart", "pubspec.lock", "Sources/A.swift", "app/A.kt", "app/main.py", "src/a.ts",
            "src/old.ts", "src/ui/a.ts", "src/db/b.ts")
@@ -216,6 +217,36 @@ class QualityStageScripts(unittest.TestCase):
         self.assert_ran(summary, ["lizard", "cpd", "osv"])
         languages = [json.loads(l)[json.loads(l).index("--language") + 1] for l in log.read_text().splitlines()]
         self.assertEqual(languages, ["cs", "typescript"])
+
+    def test_a_file_cpd_cannot_read_is_named_and_the_run_is_incomplete(self):
+        self.common_stubs()
+        code = "final s = 'x ${pair.$1}';\n"
+        (self.project / "lib/a.dart").write_text(code)
+        log = self.tmp / "read.txt"
+        # A CPD that reads the listed files, finds a clone in a.dart and cannot lex b.dart.
+        (self.bin / "pmd").write_text(f"""#!{sys.executable}
+import sys
+if "--file-list" not in sys.argv: sys.exit(0)
+a, b = [n for n in open(sys.argv[sys.argv.index("--file-list") + 1]).read().split() if n.endswith(".dart")]
+open({str(log)!r}, "w").write(open(a).read())
+print('<pmd-cpd><error filename="%s" msg="Lexical error"/><duplication lines="1" tokens="100">'
+      '<file line="1" path="%s"/><file line="1" path="%s"/></duplication></pmd-cpd>' % (b, a, a))
+sys.exit(5)
+""")
+        result, summary = self.run_kind("flutter")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("${", log.read_text())  # CPD read the view
+        self.assertEqual((self.project / "lib/a.dart").read_text(), code)  # the repository did not change
+        self.assertIn("quality: cpd: not analyzed: lib/b.dart: Lexical error", result.stdout)
+        by_name = {a["name"]: a for a in summary["analyzers"]}
+        self.assertFalse(by_name["cpd"]["complete"])
+        self.assertIn("lib/b.dart: Lexical error", by_name["cpd"]["note"])
+        where = self.assert_sarif("cpd", 1)[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        self.assertEqual(where, "lib/a.dart")
+        self.assert_sarif("lizard", 1)
+        report = {d["analyzer"]: d["run"] for d in json.loads((self.project / ".quality/report.json").read_text())}
+        self.assertEqual((report["cpd"]["complete"], len(report["cpd"]["findings"])), (False, 1))
+        self.assertTrue(report["lizard"]["complete"])
 
     def test_architecture_tools_run_only_with_their_config(self):
         self.common_stubs()
@@ -459,6 +490,50 @@ class Converter(unittest.TestCase):
         self.assertEqual(qs.relative("file:///r/a%20b/c.py", Path("/r")), "a b/c.py")
         self.assertEqual(qs.relative("./src/a.ts", Path("/r")), "src/a.ts")
         self.assertEqual(qs.relative("/elsewhere/x", Path("/r")), "/elsewhere/x")
+
+
+class CpdDartView(unittest.TestCase):
+    """The view CPD reads (cpd_dart_view.py): strings that interpolate become plain ones, nothing moves."""
+
+    CODE = ("// it's a comment: ${x.$1}\n"
+            "/* ' /* nested */ ' */\n"
+            "final a = 'n ${r.$1} and $r.$2';\n"
+            "final b = \"${f({'k': r'/+$'}, (v) { return '}'; })}\";\n"
+            "final c = '''\n${r.$1}\n''';\n"
+            "final d = 'n ${r.$1} and $r.$2';\n"
+            "final e = r'$1' + 'plain' + 'two ${\n  r.$1\n}';\n")
+
+    def test_lines_stay_equal_strings_stay_equal_and_no_interpolation_is_left(self):
+        lines = cpd_dart_view.view(self.CODE).split("\n")
+        self.assertEqual(len(lines), len(self.CODE.split("\n")))
+        self.assertEqual(lines[:2], self.CODE.split("\n")[:2])
+        value = {line.split(" = ")[0]: line.split(" = ")[1] for line in lines if " = " in line}
+        self.assertEqual(value["final a"], value["final d"])
+        self.assertNotEqual(value["final a"], value["final b"])
+        self.assertRegex(value["final b"], r"^'[0-9a-f]{16}';$")
+        self.assertTrue(value["final e"].startswith("r'$1' + 'plain' + '''"))
+        self.assertNotIn("${", "\n".join(lines[2:]))
+
+    @unittest.skipUnless(shutil.which("pmd"), "PMD is not installed")
+    def test_pmd_finds_a_copied_block_beside_record_interpolation(self):
+        tmp = Path(os.path.realpath(tempfile.mkdtemp()))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        block = "".join(f"  final v{i} = pair.$1 + pair.$2 * {i};\n" for i in range(12))
+        source = "String f((int, int) pair) {\n" + block + "  return 'sum ${pair.$1} $pair.$2';\n}\n"
+        (tmp / "one.dart").write_text(source)
+        (tmp / "two.dart").write_text("// a copy\n\n" + source)
+        (tmp / "files").write_text("one.dart\ntwo.dart\n")
+        script = f'. "{ROOT}/scripts/ci/quality-common.sh"; quality_cpd dart; quality_finish'
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        subprocess.run(["git", "add", "one.dart", "two.dart"], cwd=tmp, check=True)
+        result = subprocess.run(["bash", "-c", script], cwd=tmp, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entry = json.loads((tmp / ".quality/summary.json").read_text())["analyzers"][0]
+        self.assertTrue(entry["complete"], entry["note"])
+        found = json.loads((tmp / ".quality/cpd.sarif").read_text())["runs"][0]["results"]
+        places = [(l["physicalLocation"]["artifactLocation"]["uri"], l["physicalLocation"]["region"]["startLine"])
+                  for l in found[0]["locations"]]
+        self.assertEqual(sorted(places), [("one.dart", 1), ("two.dart", 3)])
 
 
 if __name__ == "__main__":
