@@ -71,6 +71,14 @@ def index_of(store) -> dict:
     return json.loads(store.objects[INDEX])
 
 
+def truthful(store) -> None:
+    """An entry that says what lies in the folder before says it of the object that is there."""
+    for name, entry in index_of(store)["pictures"].items():
+        if "previous" in entry:
+            kept = store.objects[f"{PREVIOUS}/{name}"]
+            assert entry["previous"]["sha256"] == hashlib.sha256(kept).hexdigest(), (name, entry, kept)
+
+
 def interleave(jobs: list, writes_only: bool, switches: int):
     """Run two jobs in every order of their requests (``writes_only``: of their writes), with at most ``switches`` times
     that a job is interrupted. ``jobs``: () -> (store, [callable(before) -> None, ...]). Yields (store, results)."""
@@ -144,6 +152,7 @@ class TwoJobsTests(unittest.TestCase):
         for name, entry in index["pictures"].items():
             body = store.objects[f"{CURRENT}/{name}"]
             self.assertEqual((entry["sha256"], entry["size"]), (hashlib.sha256(body).hexdigest(), len(body)), name)
+        truthful(store)
         return index["pictures"]
 
     def seeded(self, content: dict):
@@ -259,6 +268,45 @@ class TwoJobsTests(unittest.TestCase):
         entries = self.check(store)
         self.assertEqual(sorted(entries), ["a.png", "b.png", "gone.png"])
         self.assertEqual(entries["a.png"]["commit"], "0" * 40)
+
+    def test_an_entry_says_what_lies_in_the_folder_before(self):
+        store = self.seeded({"x.png": b"one"})
+        first = index_of(store)["pictures"]["x.png"]
+        self.assertNotIn("previous", first)
+        for body, before in ((b"two", first), (b"two", None)):  # another picture, then the same one again
+            before = before or index_of(store)["pictures"]["x.png"]
+            run(Job(store), {"x.png": body}, OLD)
+            truthful(store)
+            self.assertEqual(index_of(store)["pictures"]["x.png"]["previous"],
+                             {f: before[f] for f in ("sha256", "commit", "at")})
+
+    def test_a_job_that_dies_or_breaks_off_never_leaves_a_wrong_previous(self):
+        for dies in range(1, 40):
+            store = self.seeded({"x.png": b"one", "y.png": b"y"})
+            run(Job(store), {"x.png": b"two", "y.png": b"y2"}, OLD)
+            try:
+                run(Job(store, dies=dies), {"x.png": b"three"}, NEW, whole=True)
+            except (Dead, UploadError):
+                pass
+            truthful(store)
+        store = self.seeded({"x.png": b"one"})
+        run(Job(store), {"x.png": b"two"}, OLD)
+
+        class OnlyCurrent(Job):  # the write of the picture fails after the copy
+            def send(self, method, path, body, headers):
+                if method == "PUT" and path.endswith(f"/{CURRENT}/x.png"):
+                    return 400, {}, b"<Error><Code>IncompleteBody</Code></Error>"
+                return super().send(method, path, body, headers)
+
+        self.assertTrue(run(OnlyCurrent(store), {"x.png": b"three"}, NEW).failed)
+        self.assertEqual(store.objects[f"{PREVIOUS}/x.png"], b"two")
+        self.assertNotIn("previous", index_of(store)["pictures"]["x.png"])
+
+    def test_a_picture_that_is_not_the_one_of_its_entry_leaves_previous_out(self):
+        store = self.seeded({"x.png": b"one"})
+        store.objects[f"{CURRENT}/x.png"], store.meta[f"{CURRENT}/x.png"] = b"other", {}
+        run(Job(store), {"x.png": b"two"}, NEW)
+        self.assertNotIn("previous", index_of(store)["pictures"]["x.png"])
 
     def test_no_picture_is_downloaded_and_an_old_entry_is_replaced(self):
         store = FakeStore({INDEX: json.dumps({"pictures": {"x.png": {"commit": "unknown", "at": "2026-01-01T00:00:00Z"},

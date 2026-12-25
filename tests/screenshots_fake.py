@@ -46,6 +46,8 @@ class FakeStore:
         if source:
             if source not in self.objects:
                 return error(404, "NoSuchKey")
+            if headers.get("x-amz-copy-source-if-match", self.etag(source)) != self.etag(source):
+                return error(412, "PreconditionFailed")
             self.objects[key], self.meta[key] = self.objects[source], self.meta.get(source, {})
             return 200, {}, b"<CopyObjectResult/>"
         if wanted := headers.get("if-match"):
