@@ -23,6 +23,7 @@ import urllib.request
 import uuid
 
 import apple_signing_keychain as keychain_step
+import log_redact
 import repository_apple_physical_device as signing
 
 ROOT_NAME = "central-apple-credential-preflight-v1"
@@ -183,7 +184,9 @@ def _jwt(key_file: Path, key_id: str, issuer: str) -> str:
     payload = {"iss":issuer, "iat":timestamp, "exp":timestamp+600, "aud":"appstoreconnect-v1"}
     message = ".".join(_b64(json.dumps(v,separators=(",",":"),sort_keys=True).encode()) for v in (header,payload))
     der = _call(["openssl", "dgst", "-sha256", "-sign", str(key_file)], input_bytes=message.encode("ascii"))
-    return message + "." + _b64(_ecdsa_der_to_jose(der))
+    token = message + "." + _b64(_ecdsa_der_to_jose(der))
+    log_redact.register(token)  # before its first use (NS-37.12)
+    return token
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

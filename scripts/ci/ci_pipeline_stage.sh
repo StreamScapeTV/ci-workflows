@@ -43,6 +43,8 @@ run_stage() {
     "${script}"
   ) >> "${log}" 2>&1
   code=$?
+  # A register of secrets that cannot be read means the log is not sent: the stage did not pass (NS-37.12).
+  if test -n "${CI_LOG_SECRETS_FILE:-}"; then python3 "${central}/scripts/ci/log_redact.py" check >> "${log}" 2>&1 || code=1; fi
   case "${code}" in 0) echo passed ;; 78) echo skipped ;; *) echo failed ;; esac > "${result}.tmp"
   mv "${result}.tmp" "${result}"
 }

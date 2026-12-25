@@ -243,6 +243,16 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or
   Play already has. For OCI releases, the registry refuses an existing image or chart version.
 
+## What a job's log hides (Agent State NS-37.12)
+
+The literal secret values of the job, in their escaped, URL-quoted and base64 forms, and nothing that only looks like a
+secret. `scripts/ci/log_redact.py` holds the rules. On GitHub the log shipper copies each stage log and report file line by
+line into `ci-work/sent/` with the values replaced, and Alloy reads only those copies. Its values are the `CI_SECRET_*`
+variables of the step that starts the stream (every secret a step of the job gives to a stage or its setup; a new secret is
+added there) and the register, the file `CI_LOG_SECRETS_FILE`: one JSON string per line. A script registers a value it makes
+before its first use, with `printf '%s' "$value" | python3 …/log_redact.py register` or `log_redact.register(value)`;
+without the variable nothing happens. A register that cannot be read fails the job and nothing more is sent.
+
 ## ci.yaml: another secret behind a standard name (Agent State NS-45.3, owner 25 Dec 2026, CW#1317)
 
 A project may say which existing secret stands behind a standard secret name, in an optional `ci.yaml` in the root of its
@@ -431,7 +441,7 @@ step alone is a pipeline with that one stage.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
-  `Release`, which come after build and test; lint, build and test never see them. A flutter release gets only its target's
+  `Release`, which come after build and test; lint, build and test never see them (the log shippers hold them, to replace them). A flutter release gets only its target's
   (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
   artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
   image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in

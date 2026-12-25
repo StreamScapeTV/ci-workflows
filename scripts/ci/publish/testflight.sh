@@ -31,6 +31,7 @@ claims="$(printf '{"iss":"%s","iat":%s,"exp":%s,"aud":"appstoreconnect-v1"}' "${
 unsigned="$(printf '{"alg":"ES256","kid":"%s","typ":"JWT"}' "${APP_STORE_CONNECT_KEY_ID}" | b64).$(printf '%s' "${claims}" | b64)"
 signature="$(printf '%s' "${unsigned}" | openssl dgst -sha256 -sign "${key}" | openssl asn1parse -inform DER \
   | awk -F: '/INTEGER/ { v = $NF; while (length(v) < 64) v = "0" v; printf "%s", substr(v, length(v) - 63) }' | xxd -r -p | b64)"
+printf '%s' "${unsigned}.${signature}" | python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register
 asc() { curl -fsSg -H "Authorization: Bearer ${unsigned}.${signature}" "https://api.appstoreconnect.apple.com/v1/$1"; }
 case "${ipa}" in
   *.ipa) unzip -p "${ipa}" 'Payload/*.app/Info.plist' > "${keys}/Info.plist" ;;

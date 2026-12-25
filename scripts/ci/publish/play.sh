@@ -21,7 +21,9 @@ claims="$(jq -nc --arg iss "$(jq -r .client_email <<<"${GOOGLE_PLAY_SERVICE_ACCO
   '{iss: $iss, scope: "https://www.googleapis.com/auth/androidpublisher", aud: "https://oauth2.googleapis.com/token", iat: $now, exp: ($now + 600)}')"
 unsigned="$(printf '{"alg":"RS256","typ":"JWT"}' | b64).$(printf '%s' "${claims}" | b64)"
 assertion="${unsigned}.$(printf '%s' "${unsigned}" | openssl dgst -sha256 -sign "${work}/key.pem" | b64)"
+printf '%s' "${assertion}" | python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register
 token="$(curl -fsS -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer -d "assertion=${assertion}" https://oauth2.googleapis.com/token | jq -r .access_token)"
+printf '%s' "${token}" | python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register
 api="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${CI_PACKAGE_NAME}/edits"
 call() { curl -fsS -H "Authorization: Bearer ${token}" "$@"; }
 edit="$(call -X POST -H 'Content-Type: application/json' -d '{}' "${api}" | jq -r .id)"

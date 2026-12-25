@@ -13,6 +13,7 @@ fail() { say "prepare failed: $1" >&2; exit 1; }
 
 header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${TOKEN}" | base64 | tr -d '\n')"
 echo "::add-mask::${header#AUTHORIZATION: basic }"
+printf '%s' "${TOKEN}" | python3 "$(dirname "${BASH_SOURCE[0]}")/log_redact.py" register --basic x-access-token
 repo() { git -c core.hooksPath=/dev/null "$@"; }
 remote() {
   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="${header}" \

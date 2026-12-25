@@ -28,7 +28,6 @@ NAME_CHARS, MSG_CHARS = 256, 500
 CUT = " [cut]"
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|#x1B\[[0-9;]*m")  # the last: pytest's XML
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t"}
 
 
@@ -37,7 +36,7 @@ ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t"}
 
 def clean(text: str) -> str:
     text = ANSI.sub("", str(text)).replace("\r\n", "\n").replace("\r", "\n")
-    return PRIVATE_KEY.sub("[redacted private key]", CONTROL.sub("", text)).strip()
+    return CONTROL.sub("", text).strip()
 
 
 def escape(text: str) -> str:

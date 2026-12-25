@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import os
-import re
 import stat
 import sys
 import tempfile
@@ -15,8 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import log_redact  # noqa: E402
 import loki_stream  # noqa: E402
-import report_lines  # noqa: E402
 
 URL = "https://loki.example.test"
 SECRET = "s3cr3t-Value/with+chars=1234"
@@ -49,46 +48,17 @@ FAKE_ALLOY = textwrap.dedent('''\
 ''')
 
 
-class SecretTests(unittest.TestCase):
-    def test_secret_forms_are_collected_longest_first(self):
-        values = loki_stream.scrub_values({"CI_SECRET_A": SECRET, "OTHER": "ignored", "CI_SECRET_EMPTY": ""})
-        self.assertIn(SECRET.encode(), values)
-        self.assertIn(loki_stream.base64.b64encode(SECRET.encode()), values)
-        self.assertIn(loki_stream.urllib.parse.quote(SECRET, safe="").encode(), values)
-        self.assertNotIn(b"ignored", values)
-        self.assertEqual(values, sorted(values, key=len, reverse=True))
-
-    def test_the_expression_matches_every_form_and_nothing_else(self):
-        expression = loki_stream.scrub_expression(loki_stream.scrub_values({"CI_SECRET_A": SECRET}))
-        pattern = re.compile(expression)
-        for form in (SECRET, loki_stream.base64.b64encode(SECRET.encode()).decode(), "s3cr3t-Value%2Fwith%2Bchars%3D1234"):
-            self.assertEqual(pattern.sub("[REDACTED]", f"token {form} end"), "token [REDACTED] end")
-        self.assertEqual(pattern.sub("[REDACTED]", "plain line"), "plain line")
-        self.assertIsNone(loki_stream.scrub_expression([]))
-
-    def test_regex_metacharacters_in_a_secret_are_literal(self):
-        expression = loki_stream.scrub_expression(loki_stream.scrub_values({"CI_SECRET_A": "a.b*c(d)|e[f]{g}^$+?\\h"}))
-        self.assertEqual(re.sub(expression, "X", "k a.b*c(d)|e[f]{g}^$+?\\h k"), "k X k")
-        self.assertEqual(re.sub(expression, "X", "k aXb*c(d)|e[f]{g}^$+?\\h k"), "k aXb*c(d)|e[f]{g}^$+?\\h k")
-
-
 class ConfigTests(unittest.TestCase):
-    def config(self, expression="(abc)"):
-        return loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", expression=expression,
+    def config(self):
+        return loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log",
                                         labels={"project": "p", "request_id": "r1", "stage": "lint", "source": "github", "service_name": "ci", "os": "linux"})
 
-    def test_labels_path_url_and_redaction_are_in_the_config(self):
+    def test_labels_path_and_url_are_in_the_config(self):
         text = self.config()
         self.assertIn('"__path__" = "/tmp/job.log"', text)
         for pair in ('"project" = "p"', '"request_id" = "r1"', '"stage" = "lint"', '"source" = "github"', '"service_name" = "ci"', '"os" = "linux"'):
             self.assertIn(pair, text)
         self.assertIn(f'url        = "{URL}/loki/api/v1/push"', text)
-        self.assertIn('expression = "(abc)"', text)
-        self.assertIn("forward_to = [loki.process.scrub.receiver]", text)
-
-    def test_without_a_secret_there_is_no_redaction_stage(self):
-        text = self.config(expression=None)
-        self.assertNotIn("loki.process", text)
         self.assertIn("forward_to = [loki.write.loki.receiver]", text)
 
     def test_the_level_is_not_computed_anywhere(self):
@@ -108,22 +78,15 @@ class ConfigTests(unittest.TestCase):
 
 class ReportStreamTests(unittest.TestCase):
     def test_the_report_file_is_a_second_target_and_only_it_has_step(self):
-        config = loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", expression=None, report_path="/tmp/report.log",
+        config = loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", report_path="/tmp/report.log",
                                           labels={"request_id": "r"})
         targets = config.split("path_targets = [", 1)[1].split("]\n", 1)[0].split("}, {")
         self.assertEqual(len(targets), 2)
         self.assertNotIn("step", targets[0])
         self.assertIn('"__path__" = "/tmp/report.log"', targets[1])
         self.assertIn('"step" = "report"', targets[1])
-        alone = loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", expression=None, labels={})
+        alone = loki_stream.build_config(loki_url=URL, log_path="/tmp/job.log", labels={})
         self.assertNotIn("step", alone)
-
-    def test_a_secret_is_found_as_a_report_line_writes_it(self):
-        for secret in ('pa"ss\\word-é', 'line "one"\nsecond\ttab'):
-            expression = loki_stream.scrub_expression(loki_stream.scrub_values({"CI_SECRET_A": secret}))
-            line = report_lines.line_of(report_lines.finding("error", f"it is {secret} here"))
-            self.assertEqual(re.sub(expression, "[REDACTED]", line), 'level=error msg="it is [REDACTED] here"')
-
 
 class BinaryTests(unittest.TestCase):
     def test_platform_keys(self):
@@ -254,7 +217,8 @@ class SuperviseTests(unittest.TestCase):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             code = loki_stream.supervise(binary=str(self.binary), config=f"# mode={mode}\n", stop_file=self.stop,
-                                         log_path=self.log, ready_timeout=15, poll=0.05, **kw)
+                                         filters=(log_redact.LineFilter(self.log, self.root / "sent.log", log_redact.Redactor([])),),
+                                         ready_timeout=15, poll=0.05, **kw)
         return code, errors.getvalue()
 
     def test_every_line_read_and_sent_ends_cleanly(self):
@@ -282,7 +246,7 @@ class SuperviseTests(unittest.TestCase):
         self.assertIn("Alloy exited at start", errors)
         self.assertIn("config error: boom", errors)
 
-    def test_the_configuration_with_the_secrets_is_gone_after_the_run(self):
+    def test_the_work_folder_is_gone_after_the_run(self):
         made = []
         real = tempfile.mkdtemp
         with mock.patch.object(loki_stream.tempfile, "mkdtemp", side_effect=lambda **k: made.append(real(**k)) or made[-1]):
@@ -336,19 +300,20 @@ class CliTests(unittest.TestCase):
         self.assertIn("one bounded segment", err)
         supervise.assert_not_called()
 
-    def test_secrets_come_from_stdin_into_the_redaction_and_not_the_environment(self):
-        with mock.patch.object(loki_stream, "supervise", return_value=0) as supervise, \
+    def test_secrets_from_stdin_go_into_the_filter_and_never_into_the_configuration(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(loki_stream, "supervise", return_value=0) as supervise, \
              mock.patch.object(loki_stream, "ensure_binary", return_value="/opt/alloy"):
             code, _ = self.run_main(["stream", "--repository", "o/p", "--request-id", "r1", "--stage", "lint",
-                                     "--log-path", "/tmp/job.log", "--stop-file", "/tmp/stop", "--secrets-stdin"],
+                                     "--log-path", f"{folder}/job.log", "--stop-file", "/tmp/stop", "--secrets-stdin"],
                                     environ={"RUNNER_OS": "Linux"}, stdin=json.dumps({"CI_SECRET_A": SECRET, "OTHER": "ignored"}))
-        self.assertEqual(code, 0)
-        config = supervise.call_args.kwargs["config"]
-        self.assertIn("(", config)
+            self.assertEqual(code, 0)
+            config = supervise.call_args.kwargs["config"]
+            redactor = supervise.call_args.kwargs["filters"][0].redactor
         self.assertIn('"os" = "linux"', config)
         self.assertIn('"project" = "p"', config)
-        self.assertRegex(config, r'expression = ".*s3cr3t')
-        self.assertNotIn("ignored", config)
+        self.assertNotIn("s3cr3t", config)
+        self.assertEqual(redactor(f"{SECRET} ignored".encode()), b"[REDACTED] ignored")
 
     def test_a_local_job_gets_the_source_and_machine_labels_instead_of_os(self):
         with mock.patch.object(loki_stream, "supervise", return_value=0) as supervise, \

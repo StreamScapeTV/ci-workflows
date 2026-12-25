@@ -1,6 +1,6 @@
 name: Stream a stage log to Loki
 
-description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase connect only joins the private network when needed and requires Loki to be reachable (for a workflow step that launches the shipper itself, so the shipper can hold the job's secrets for redaction); phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background supervisor of stock Grafana Alloy (pinned release, sha256 checked) that tails the growing log and pushes it with the labels project, request_id, stage, source=github, service_name=ci and os, redacting the job's secrets, so the lines are visible in Grafana within a second or two while the job runs (the level of a line is not computed: the repository writes [ERROR]/[WARNING]/logfmt/JSON and Loki detects it); phase stop waits until every line is sent and ends it (run stop with if: always()). A push that Loki refuses or drops fails the job with a message naming Loki."
+description: "Live log streaming straight to Loki over the private network (no log object is written to S3). phase connect only joins the private network when needed and requires Loki to be reachable (for a workflow step that launches the shipper itself, so the shipper can hold the job's secrets for redaction); phase start joins the private network when Loki is not reachable yet (hosted runners), fails at once with a Loki message if it still is not, then launches a background supervisor of stock Grafana Alloy (pinned release, sha256 checked) that tails the growing log and pushes it with the labels project, request_id, stage, source=github, service_name=ci and os, with the values of the CI_SECRET_* variables of this step and of the register CI_LOG_SECRETS_FILE replaced, so the lines are visible in Grafana within a second or two while the job runs (the level of a line is not computed: the repository writes [ERROR]/[WARNING]/logfmt/JSON and Loki detects it); phase stop waits until every line is sent and ends it (run stop with if: always()). A push that Loki refuses or drops fails the job with a message naming Loki."
 
 inputs:
   loki_url:
@@ -110,10 +110,16 @@ runs:
             rm -f -- "${state}.stop" "${state}.pid" "${state}.exit"
             # The shipper outlives this step, so a later step cannot `wait` for it (exit 127):
             # record its real exit status in a file instead.
-            ( python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/loki_stream.py" stream \
+            # The values go to the shipper on standard input, and it starts without the variables that hold them.
+            scripts="${GITHUB_ACTION_PATH}/../../scripts/ci"
+            values="$(python3 "${scripts}/log_redact.py" collect)"
+            without=()
+            for name in "${!CI_SECRET_@}"; do without+=(-u "${name}"); done
+            printf '%s' "${values}" | env ${without[@]+"${without[@]}"} \
+              bash -c 'python3 "$@"; echo "$?" > "$0"' "${state}.exit" "${scripts}/loki_stream.py" stream --secrets-stdin \
                 --loki-url "${STREAM_LOKI_URL}" \
                 --repository "${STREAM_REPOSITORY}" --request-id "${STREAM_REQUEST_ID}" --stage "${STREAM_STAGE}" \
-                --log-path "${STREAM_LOG_PATH}" --report-path "${STREAM_REPORT_PATH}" --stop-file "${state}.stop" --interval "${STREAM_INTERVAL}"; echo "$?" > "${state}.exit" ) \
+                --log-path "${STREAM_LOG_PATH}" --report-path "${STREAM_REPORT_PATH}" --stop-file "${state}.stop" --interval "${STREAM_INTERVAL}" \
               >"${state}.out" 2>&1 &
             printf '%s\n' "$!" > "${state}.pid"
             ;;
