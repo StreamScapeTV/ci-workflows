@@ -7,9 +7,10 @@ from __future__ import annotations
 import hashlib
 import re
 
-# THE SWITCH. True: a picture is uploaded under ``picture_name`` and the picture of its old name moves to the folder
-# before; Agent State's route_file makes the same names. False: under the path the project's script gave it.
-NAMES_OF_NS_55_3 = True
+# THE SWITCH. False: a picture is uploaded under the path the project's script gave it, which is the name Agent State
+# reads today. True: it is uploaded under ``picture_name`` and the picture of its old name moves to the folder before.
+# Turn it on only once Agent State's route_file and step_files make these names (ASS#892, ASS#893).
+NAMES_OF_NS_55_3 = False
 
 DEVICES = ("iphone", "ipad", "android-phone", "android-tablet", "macos", "windows", "linux", "web")
 MAX_FILE, MAX_KEY, MAX_ROUTE, CUT = 240, 1024, 512, 24

@@ -131,7 +131,7 @@ class ReadAndReportTests(JobTest):
         shot = next(p for p in report["pictures"] if p["step"] == 7 and p["device"] == "iphone")
         self.assertEqual({k: shot[k] for k in ("route", "state", "action", "appearance")},
                          {"route": "/settings", "state": None, "action": "tap_add", "appearance": "light"})
-        entry = self.entries("iphone")["settings/settings__tap_add__step-7.png"]
+        entry = self.entries("iphone")["settings@7-tap_add.png"]
         for fact in ("sha256", "size", "route", "state", "step", "action", "device", "appearance", "commit", "at"):
             self.assertIn(fact, entry)
 
@@ -173,7 +173,7 @@ class ReadAndReportTests(JobTest):
         self.assertEqual(self.calls(), [])
 
     def test_a_picture_that_was_not_uploaded_is_not_reported(self):
-        self.server.fake.broken = "screenshots/example/iphone/settings/settings__page.png"
+        self.server.fake.broken = "screenshots/example/iphone/settings.png"
         done = self.job()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         keys = [p["key"] for p in self.reported()["pictures"]]
@@ -183,7 +183,7 @@ class ReadAndReportTests(JobTest):
     def test_a_client_without_a_job_id_draws_and_uploads_as_before(self):
         done = self.stage(self.source, kind="xcode", AGENT_STATE_URL="http://127.0.0.1:1", AGENT_STATE_KEY=STATE_KEY)
         self.passed(done)
-        self.assertIn("screenshots/example/iphone/settings/settings__page.png", self.server.fake.objects)
+        self.assertIn("screenshots/example/iphone/settings.png", self.server.fake.objects)
         done = self.stage(self.source, kind="xcode", CI_OPTIONS_JSON='{"scope": "missing"}')
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertEqual(self.calls(), [])
@@ -194,12 +194,12 @@ class ScopeTests(JobTest):
         self.passed(self.job({"appearances": ["dark", "light"]}, answer=inventory(appearances=["dark", "light"])))
         index = "screenshots/example/iphone/index.json"
         document = json.loads(self.server.fake.objects[index])
-        del document["pictures"]["settings/settings__page__dark.png"]
+        del document["pictures"]["settings@dark.png"]
         self.server.fake.objects[index] = json.dumps(document).encode()
         options = {"scope": "missing", "appearances": ["dark", "light"]}
         self.passed(self.job(options, answer=inventory(appearances=["dark", "light"])))
         self.assertEqual(self.calls(), [{"routes": ["/settings"], "steps": None, "devices": ["iphone"], "appearances": ["dark"]}])
-        self.assertEqual([p["key"] for p in self.reported()["pictures"]], ["screenshots/example/iphone/settings/settings__page__dark.png"])
+        self.assertEqual([p["key"] for p in self.reported()["pictures"]], ["screenshots/example/iphone/settings@dark.png"])
         done = self.job(options, answer=inventory(appearances=["dark", "light"]))
         self.passed(done)
         self.assertIn("nothing to draw", done.stdout)
@@ -229,7 +229,7 @@ class ScopeTests(JobTest):
                                                                          '"UNSET", "iphone ipad web"'))
         self.passed(self.job({"devices": ["iphone", "web"]}, answer=inventory(devices=["iphone", "web"])))
         self.assertEqual({p["device"] for p in self.reported()["pictures"]}, {"iphone"})
-        self.assertNotIn("screenshots/example/web/settings/settings__page.png", self.server.fake.objects)
+        self.assertNotIn("screenshots/example/web/settings.png", self.server.fake.objects)
 
     def test_a_job_whose_devices_are_all_of_another_target_passes_with_nothing_to_draw(self):
         self.supports("")
