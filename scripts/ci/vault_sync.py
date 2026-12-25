@@ -6,7 +6,8 @@ check   reads VAULT_SYNC_NAMES (the dispatch input, a comma list of secret names
         ``names=,A,B,`` to GITHUB_OUTPUT, so a step can test ``contains(..., ',A,')`` exactly.
 set N   reads the value of secret N from VAULT_VALUE and calls set_vault_secret (agent_state_api) at AGENT_STATE_URL with
         AGENT_STATE_KEY. The value and the key are masked first; neither is ever printed, nor passed on a command line.
-        Prints only the name and Agent State's result (created or replaced).
+        Prints only the name and Agent State's result (created or replaced). With VAULT_KEEP_EXISTING=1 it writes only when
+        list_vault_secret_names says the vault does not hold the name yet; a list that cannot be read refuses too.
 """
 from __future__ import annotations
 
@@ -74,6 +75,18 @@ def rpc(url: str, key: str, name: str, args: dict, opener=urllib.request.urlopen
     return json.loads(raw) if raw else None
 
 
+def is_set(url: str, key: str, name: str, opener=urllib.request.urlopen) -> bool:
+    """Whether the vault holds ``name``, by the names list alone (no value is read). RuntimeError when it cannot be told."""
+    try:
+        rows = rpc(url, key, "list_vault_secret_names", {"p_actor": "owner"}, opener)
+    except ValueError:
+        rows = None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and isinstance(r.get("name"), str)
+                                             and isinstance(r.get("set"), bool) for r in rows):
+        raise RuntimeError("list_vault_secret_names: the reply cannot be read")
+    return any(r["name"] == name and r["set"] for r in rows)
+
+
 def check(env: dict) -> int:
     try:
         names = parse_names(env.get("VAULT_SYNC_NAMES", ""), env.get("VAULT_SYNC_ALLOWED", ""))
@@ -103,6 +116,10 @@ def set_secret(name: str, env: dict, opener=urllib.request.urlopen, out=sys.stdo
         return 1
     run = env.get("GITHUB_REPOSITORY", "GitHub") + " vault-sync " + env.get("GITHUB_RUN_ID", "")
     try:
+        if env.get("VAULT_KEEP_EXISTING") == "1" and is_set(url, key, name, opener):
+            print(f"vault-sync: {name} is already set in the vault and is not replaced without the owner's approval; "
+                  "nothing written", file=sys.stderr)
+            return 1
         reply = rpc(url, key, "set_vault_secret",
                     {"p_name": name, "p_value": value, "p_actor": "owner", "p_description": f"copied from {run.strip()}"}, opener)
     except RuntimeError as error:

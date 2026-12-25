@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -45,6 +46,10 @@ ALLOWED += REVENUECAT_NAMES
 # The Directus license key of the tests (owner, 24 Dec 2026).
 SOURCES["DIRECTUS_LICENSE_KEY"] = "DIRECTUS_LICENSE_KEY"
 ALLOWED.append("DIRECTUS_LICENSE_KEY")
+# The S3 transport names of the screenshots (owner, 25 Dec 2026, ASS#887); their steps never replace a set value.
+TRANSPORT_NAMES = ["S3_ENDPOINT", "S3_BUCKET", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY"]
+SOURCES.update({n: n for n in TRANSPORT_NAMES})
+ALLOWED += TRANSPORT_NAMES
 SECRET_REF = re.compile(r"secrets(?:\.([A-Za-z0-9_]+)|\[)")
 
 
@@ -93,6 +98,8 @@ class VaultSyncWorkflowTests(unittest.TestCase):
             self.assertEqual(step["env"]["VAULT_VALUE"], "${{ secrets.%s }}" % SOURCES[name])
             self.assertEqual(step["if"], "${{ contains(steps.names.outputs.names, ',%s,') }}" % name)
             self.assertEqual(step["run"], f"python3 central-ci/scripts/ci/vault_sync.py set {name}")
+            self.assertEqual(step["env"].get("VAULT_KEEP_EXISTING"), "1" if name in TRANSPORT_NAMES else None)
+            self.assertEqual(SECRET_REF.findall(yaml.safe_dump(step)), [SOURCES[name], "AGENT_STATE_KEY"])
         # Only the copy steps see a release secret or the client key; the check step sees neither.
         for step in steps:
             dumped = yaml.safe_dump(step)
@@ -187,6 +194,45 @@ class VaultSyncScriptTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("HTTP 403 P0001 not_allowed", err.getvalue())
         self.assertNotIn("TEAM123", err.getvalue())
+
+    def keep(self, listing: bytes | Exception, env: dict | None = None) -> tuple[int, list[str], str]:
+        calls, err = [], io.StringIO()
+
+        def opener(request, timeout):
+            calls.append(request.full_url.rsplit("/", 1)[1])
+            if calls[-1] == "set_vault_secret":
+                return Response(b'{"result": "created"}')
+            self.assertEqual(json.loads(request.data), {"p_actor": "owner"})
+            if isinstance(listing, Exception):
+                raise listing
+            return Response(listing)
+
+        base = {"VAULT_VALUE": "new-value", "AGENT_STATE_KEY": "k", "AGENT_STATE_URL": "http://as", "VAULT_KEEP_EXISTING": "1"}
+        with contextlib.redirect_stderr(err):
+            code = mod.set_secret("S3_BUCKET", {**base, **(env or {})}, opener, io.StringIO())
+        self.assertNotIn("new-value", err.getvalue())
+        return code, calls, err.getvalue()
+
+    def test_a_set_name_is_kept_and_nothing_written(self):
+        code, calls, err = self.keep(b'[{"name": "S3_BUCKET", "set": true}]')
+        self.assertEqual((code, calls), (1, ["list_vault_secret_names"]))
+        self.assertIn("S3_BUCKET is already set in the vault", err)
+
+    def test_an_unset_name_is_written(self):
+        for listing in (b"[]", b'[{"name": "S3_BUCKET", "set": false}, {"name": "S3_ENDPOINT", "set": true}]'):
+            code, calls, _ = self.keep(listing)
+            self.assertEqual((code, calls), (0, ["list_vault_secret_names", "set_vault_secret"]), listing)
+
+    def test_an_unreadable_list_refuses(self):
+        for listing in (b"", b"<html>", b'{"name": "S3_BUCKET"}', b'[{"name": "S3_BUCKET"}]', b'["S3_BUCKET"]',
+                        urllib.error.URLError("down")):
+            code, calls, err = self.keep(listing)
+            self.assertEqual((code, calls), (1, ["list_vault_secret_names"]), listing)
+            self.assertIn("list_vault_secret_names", err)
+
+    def test_other_names_are_written_without_asking(self):
+        code, calls, _ = self.keep(b"[]", {"VAULT_KEEP_EXISTING": ""})
+        self.assertEqual((code, calls), (0, ["set_vault_secret"]))
 
 
 if __name__ == "__main__":
