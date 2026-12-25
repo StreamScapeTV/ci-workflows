@@ -99,7 +99,7 @@ class VaultSyncWorkflowTests(unittest.TestCase):
             self.assertEqual(step["if"], "${{ contains(steps.names.outputs.names, ',%s,') }}" % name)
             self.assertEqual(step["run"], f"python3 central-ci/scripts/ci/vault_sync.py set {name}")
             self.assertEqual(step["env"].get("VAULT_KEEP_EXISTING"), "1" if name in TRANSPORT_NAMES else None)
-            self.assertEqual(SECRET_REF.findall(yaml.safe_dump(step)), [SOURCES[name], "AGENT_STATE_KEY"])
+            self.assertEqual(sorted(SECRET_REF.findall(yaml.safe_dump(step))), sorted([SOURCES[name], "AGENT_STATE_KEY"]))
         # Only the copy steps see a release secret or the client key; the check step sees neither.
         for step in steps:
             dumped = yaml.safe_dump(step)
