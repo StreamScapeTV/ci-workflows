@@ -86,5 +86,6 @@ def merge(total: dict, found: dict) -> None:
                 known[part] += [item for item in route[part] if item not in known[part]]
 
 
-def result(commit: str, committed_at: str, devices: dict, pictures: list) -> dict:
-    return {"commit": commit, "committed_at": committed_at, "devices": devices, "pictures": pictures}
+def result(commit: str, committed_at: str, devices: dict, pictures: list, stock: dict | None) -> dict:
+    return {"commit": commit, "committed_at": committed_at, "devices": devices, "pictures": pictures,
+            **({"stock": stock} if stock else {})}

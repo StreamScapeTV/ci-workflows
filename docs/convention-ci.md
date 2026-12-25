@@ -72,7 +72,9 @@ routes asked for in `options.test_selectors` (none: every screen). `scripts/ci/s
 **The job** (`scripts/ci/screenshots_job.py`, NS-55.11 to NS-55.13): with `CI_SCREENSHOT_JOB` (the Agent State job id;
 on GitHub the request id), `AGENT_STATE_URL` and `AGENT_STATE_KEY` it reads once (`get_capture_inventory`), draws,
 uploads and reports once (`report_capture`: the pictures that were uploaded, with their sha256 and size, and what a scan
-found). A refused read or report fails the job with its reason. Without them (an older client) it draws and uploads as
+found). The report, and that of files uploaded from a machine, also carries `stock`: the pictures in the bucket by device
+and appearance, counted from the index of each device folder after the upload (NS-55.13); it is left out when an index
+cannot be read. A refused read or report fails the job with its reason. Without them (an older client) it draws and uploads as
 before, and the scope `missing`, `kind` and `discover` are refused. The client hands the key to a script that names
 `AGENT_STATE_KEY`, which each `<kind>/screenshots.sh` does.
 

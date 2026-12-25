@@ -123,11 +123,12 @@ class ReadAndReportTests(JobTest):
         headers = {k.lower(): v for k, v in self.state.calls[0][2].items()}
         self.assertEqual((headers["apikey"], headers["content-profile"]), (STATE_KEY, "agent_state_api"))
         report = self.reported()
-        self.assertEqual(sorted(report), ["commit", "committed_at", "devices", "pictures"])
+        self.assertEqual(sorted(report), ["commit", "committed_at", "devices", "pictures", "stock"])
         self.assertEqual(len(report["pictures"]), 6)  # two screens and one shot, on two devices
         for picture in report["pictures"]:
             content = self.server.fake.objects[picture["key"]]
             self.assertEqual((picture["sha256"], picture["size"]), (hashlib.sha256(content).hexdigest(), len(content)))
+        self.assertEqual(report["stock"]["devices"], {"ipad": {"light": 3}, "iphone": {"light": 3}})
         shot = next(p for p in report["pictures"] if p["step"] == 7 and p["device"] == "iphone")
         self.assertEqual({k: shot[k] for k in ("route", "state", "action", "appearance")},
                          {"route": "/settings", "state": None, "action": "tap_add", "appearance": "light"})
@@ -205,6 +206,17 @@ class ScopeTests(JobTest):
         self.assertIn("nothing to draw", done.stdout)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.reported()["pictures"], [])
+        both = {"light": 3, "dark": 3}
+        self.assertEqual(self.reported()["stock"]["devices"], {"ipad": both, "iphone": both})
+
+    def test_the_count_is_of_every_device_folder_and_not_of_an_issue(self):
+        folder = "screenshots/example"
+        self.server.fake.objects[f"{folder}/web/index.json"] = json.dumps({"pictures": {"a.png": {}, "b.png": {"appearance": "dark"}}}).encode()
+        self.server.fake.objects[f"{folder}/issues/AA-1/web/index.json"] = json.dumps({"pictures": {"c.png": {}}}).encode()
+        self.passed(self.job())
+        stock = self.reported()["stock"]
+        self.assertEqual(stock["devices"]["web"], {"other": 1, "dark": 1})
+        self.assertRegex(stock["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
     def test_missing_in_an_empty_bucket_draws_the_screens_and_the_steps(self):
         self.passed(self.job({"scope": "missing"}))

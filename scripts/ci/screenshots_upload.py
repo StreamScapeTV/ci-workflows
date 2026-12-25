@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import screenshots_names as names  # noqa: E402
 from screenshots_bucket import CURRENT, PREVIOUS, Bucket, UploadError, sign  # noqa: E402,F401
-from screenshots_publish import Folder, Outcome, Picture  # noqa: E402
+from screenshots_publish import Folder, Outcome, Picture, now  # noqa: E402
 
 DEVICES = names.DEVICES
 # One part of a route: a name or a [value], the last one with its state after @ and the shot of a step after a second @.
@@ -131,6 +131,23 @@ def removals(pictures: dict, before: set, whole: bool, appearances: list | None 
                 and appearance_of(n, index["pictures"].get(n) or {}) not in appearances}
         return sorted(n for n in ((known - kept) if whole else known & before) if n not in pictures and safe_picture(n))
     return gone
+
+
+def stock(bucket, project: str) -> dict | None:
+    """The pictures the project has in the bucket now, by device and appearance, as the index of each device folder says
+    (NS-55.13); those of issues are not among them. None when an index cannot be read: then nothing is said."""
+    at, devices = now(), {}
+    try:
+        for device in DEVICES:
+            current, previous = folders(project, device, "")
+            for entry in Folder(bucket, current, previous, {}, "", "").read()[0]["pictures"].values():
+                look = entry.get("appearance") if entry.get("appearance") in ("light", "dark") else "other"
+                counts = devices.setdefault(device, {})
+                counts[look] = counts.get(look, 0) + 1
+    except UploadError as error:
+        print(f"screenshots: the pictures were not counted: {error}")
+        return None
+    return {"at": at, "devices": devices}
 
 
 def upload_device(bucket, project: str, device: str, files: dict, commit: str, committed_at: str, whole: bool,
