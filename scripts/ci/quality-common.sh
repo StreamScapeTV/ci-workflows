@@ -2,7 +2,7 @@
 # Shared part of every scripts/ci/<kind>/quality.sh (docs/convention-ci.md, "Quality stage"). Sourced, never run.
 # The kind script calls quality_common <PMD CPD languages>, then quality_run for its own analyzers, then
 # quality_finish. Each analyzer writes ${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif; summary.json lists them all.
-# lizard, osv-scanner and gitleaks are installed when missing (quality-tools.sh: pinned, checksummed, cached per user).
+# lizard and osv-scanner are installed when missing (quality-tools.sh: pinned, checksummed, cached per user).
 # A tool that is not installed is skipped with a line saying so. Findings never fail the stage; only a tool that
 # crashed (an exit code outside the analyzer's list, or output that cannot be read) makes quality_finish exit 1.
 
@@ -97,11 +97,6 @@ quality_record() {
 quality_run() {
   local name="$1" format="$2" ok="$3" tool code=0 version raw
   tool=("$4")
-  if [[ " ${QUALITY_DISABLED} " == *" ${name} "* ]]; then
-    echo "quality: ${name} skipped (switched off)"
-    quality_record "${name}" skipped "" "" "${format}" "switched off"
-    return 0
-  fi
   shift 4
   while test $# -gt 0 && test "$1" != "--"; do tool+=("$1"); shift; done
   test $# -gt 0 && shift
@@ -132,24 +127,16 @@ quality_config() {
   return 1
 }
 
-# Analyzers that are switched off: reported as skipped, never installed or run. gitleaks is off for now (owner,
-# 25 Dec 2026, CW#1321); take its name out of this line to switch it on again, here and on GitHub.
-QUALITY_DISABLED="${QUALITY_DISABLED-gitleaks}"
-
-# quality_common <PMD CPD language...>: lizard, PMD CPD, osv-scanner and gitleaks over the tracked files.
-# osv-scanner walks the folder but skips the git-ignored paths itself; gitleaks reads the history of the checked-out
-# commit only (the branches of agent worktrees are not the project's).
+# quality_common <PMD CPD language...>: lizard, PMD CPD and osv-scanner over the tracked files.
+# osv-scanner walks the folder but skips the git-ignored paths itself.
 quality_common() {
-  local language gitleaks=(dir)
-  if test "${QUALITY_GIT}" = 1; then gitleaks=(git --log-opts=HEAD); fi
+  local language
   quality_run lizard lizard "0 1" lizard -- --warnings_only --input_file "${QUALITY_FILES}"
   for language in "$@"; do
     QUALITY_PART="${language}" quality_run cpd cpd-xml "0 4 5" pmd -- cpd --language "${language}" \
       --minimum-tokens 100 --format xml --file-list "${QUALITY_FILES}" --no-fail-on-violation
   done
   quality_run osv sarif "0 1 128" osv-scanner -- scan source --recursive --format sarif .
-  quality_run gitleaks sarif "0" gitleaks -- "${gitleaks[@]}" --redact --no-banner --exit-code 0 \
-    --report-format sarif --report-path "${QUALITY_OUT}/gitleaks.sarif" .
 }
 
 # quality_finish: SARIF conversion, fingerprints and summary.json (scripts/ci/quality_sarif.py).

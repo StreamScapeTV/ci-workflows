@@ -3,8 +3,7 @@ description: >-
   The common analyzers of the quality stage (scripts/ci/quality-common.sh) on a GitHub-hosted runner, which has none of
   them: lizard, PMD (CPD) and osv-scanner, at the versions and checksums of scripts/ci/quality-tools.tsv, with
   the same installer a developer machine uses (scripts/ci/quality-tools.sh). One that cannot be installed is skipped by
-  the stage with a note. gitleaks is switched off (QUALITY_DISABLED in quality-common.sh); the stage installs it itself
-  when it is switched on again.
+  the stage with a note.
 
 runs:
   using: composite

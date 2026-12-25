@@ -107,11 +107,9 @@ Agent State imports them and deduplicates findings by fingerprint. The same scri
 machine: in the project folder, `<ci-workflows copy>/scripts/ci/<kind>/quality.sh`.
 
 Every `scripts/ci/<kind>/quality.sh` sources `scripts/ci/quality-common.sh`, which runs over the tracked files
-(`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages),
-**osv-scanner** (known vulnerabilities of the dependencies) and **gitleaks** (secrets in the Git history, redacted).
-**gitleaks is switched off for now** (owner, 25 Dec 2026, CW#1321), on machines and on GitHub: it is not installed or run,
-and the stage log and `summary.json` list it as skipped with the note `switched off`, never as passed. The switch is
-`QUALITY_DISABLED` in `scripts/ci/quality-common.sh`; its code, pinned versions and every project's configuration stay.
+(`git ls-files`): **lizard** (function complexity and size), **PMD CPD** (copied code, the kind's languages) and
+**osv-scanner** (known vulnerabilities of the dependencies). Nothing scans the source for secrets: Gitleaks was removed
+(owner, 25 Dec 2026, CW#1321).
 The kind adds its own analyzers, each with the project's own configuration file; an architecture tool runs only when
 the project has its configuration:
 
@@ -130,9 +128,9 @@ git-ignored path, so a run in a project folder that holds agent worktrees report
 (`--force-exclude`), detekt and dependency-cruiser are given the tracked files of their languages, and `dart analyze` the
 top-level folders that hold tracked Dart files (so the `analysis_options.yaml` excludes still apply). A tool that walks
 the folder skips the git-ignored paths: ESLint by `--ignore-pattern` from the same helper, ruff, knip and osv-scanner
-by themselves. gitleaks reads the history of the checked-out commit (`--log-opts=HEAD`), not the agent branches. A
+by themselves. A
 finding a tool still reports in a project file that is not tracked (custom_lint takes no paths) is dropped when the
-SARIF files are written; gitleaks findings are kept, as they may name a file deleted since.
+SARIF files are written.
 
 Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
 as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.
@@ -140,7 +138,7 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 ### Output contract
 
 * Every analyzer that ran writes **one SARIF 2.1.0 file** to `${CI_QUALITY_OUT:-.quality}/<analyzer>.sarif` in the
-  project folder. `<analyzer>` is a short stable name: `lizard`, `cpd`, `osv`, `gitleaks`, `flutter-analyze`,
+  project folder. `<analyzer>` is a short stable name: `lizard`, `cpd`, `osv`, `flutter-analyze`,
   `custom-lint`, `swiftlint`, `periphery`, `detekt`, `eslint`, `knip`, `dependency-cruiser`, `ruff`, `vulture`,
   `import-linter`. Tools without SARIF output (lizard, `dart analyze`, custom_lint, CPD XML, the Code Climate JSON of
   knip and Periphery, ESLint JSON, dependency-cruiser JSON, import-linter, vulture) are converted by
@@ -152,10 +150,10 @@ as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not
 * `${CI_QUALITY_OUT:-.quality}/summary.json` (`schemaVersion` 1) lists every analyzer in `analyzers[]`:
   `name`, `ran` (`true|false`), `version` (the tool's own version line, `null` when unknown), `complete` (`true` when
   it covered the whole project without reporting files it could not analyze), `results`, `sarif` (file name, `null`
-  when none), `exitCodes` and `note` (for example `lizard is not installed` or `switched off`). `ran`, `skipped` and `failed` list the
+  when none), `exitCodes` and `note` (for example `lizard is not installed`). `ran`, `skipped` and `failed` list the
   names, and the stage log prints the same line (`quality: ran …; skipped …; failed …`).
 * A tool that is not installed is skipped with a line saying so; a missing tool never fails the stage.
-* lizard, osv-scanner and gitleaks, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
+* lizard and osv-scanner, when missing, are installed by `scripts/ci/quality-tools.sh` on Linux and macOS
   (amd64/arm64), on a developer machine and on a hosted runner (`actions/quality-tools` runs the same installer, with
   PMD): the versions and sha256 checksums are pinned in `scripts/ci/quality-tools.tsv`, the files go to
   `${XDG_CACHE_HOME:-$HOME/.cache}/ci-quality-tools/<tool>-<version>/` (lizard into a venv there) and are reused; no

@@ -10,7 +10,7 @@
 
 QUALITY_TOOLS_HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # What quality_run installs when it is missing; PMD needs a Java the machine must bring, so it is installed on request.
-QUALITY_TOOLS_AUTO="lizard osv-scanner gitleaks"
+QUALITY_TOOLS_AUTO="lizard osv-scanner"
 QUALITY_TOOL_BIN=""
 QUALITY_TOOL_ERROR=""
 
@@ -38,7 +38,6 @@ _qt_install() {
     if test "${got}" != "${sha}"; then QUALITY_TOOL_ERROR="checksum mismatch for ${url##*/}"; return 1; fi
     case "${kind}" in
       file) mv "${file}" "${dest}/bin/${tool}"; chmod +x "${dest}/bin/${tool}" ;;
-      tgz) tar -xzf "${file}" -C "${dest}/bin" "${tool}" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
       unzip) unzip -q -j "${file}" "${tool}" -d "${dest}/bin" && chmod +x "${dest}/bin/${tool}" \
              || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
       deb) dpkg-deb -x "${file}" "${dest}/root" || { QUALITY_TOOL_ERROR="${url##*/} cannot be unpacked"; return 1; } ;;
