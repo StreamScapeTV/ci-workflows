@@ -85,10 +85,12 @@ exits non-zero, keeping the other pictures. Without the script the stage is skip
 **Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<route>.png`; the picture that was there
 is first copied to the same path below `screenshots-previous/`; `index.json` of each device names every picture's commit and
 time. A run of every screen that drew all of them also moves the pictures of screens that are gone to
-`screenshots-previous/`. The project is `options.project`, else the repository's name. The bucket is that of the backups:
-the script writes, copies and deletes only below `screenshots/` and `screenshots-previous/` and lists nothing. Its five
-`BACKUP_S3_*` values reach the script step of this stage alone (on a machine: the job's environment), never the project's
-script, and are never printed.
+`screenshots-previous/`. The project is `options.project`, else the repository's name. The bucket is the transport
+one, which holds logs and releases too: the script writes, copies and deletes only below `screenshots/` and
+`screenshots-previous/` and lists nothing. Its values `S3_ENDPOINT`, `S3_BUCKET`, `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
+`S3_GITHUB_TRANSPORT_SECRET_KEY` reach the script step of this stage alone (on a machine: the job's environment), never the
+project's script, and are never printed. Before anything is drawn, `screenshots_upload.py --check` writes, reads, copies and
+deletes one small object of its own, so a key that may not do this fails the stage at once.
 
 A key that may not list is refused (403 `AccessDenied`) where an object is missing: such a refusal of an `index.json` means
 "not there yet" when the writes to its folder succeed. A failed request is reported with its operation and S3 error code.

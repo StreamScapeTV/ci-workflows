@@ -54,6 +54,8 @@ class StandIn(BaseHTTPRequestHandler):
             wanted = wanted or (key if self.command == "GET" else "")
             if wanted and wanted not in store.objects:
                 return self.reply(403, b"<Error><Code>AccessDenied</Code></Error>")
+        if store.broken_folder and self.command == "PUT" and key.startswith(store.broken_folder):
+            return self.reply(403, b"<Error><Code>AccessDenied</Code></Error>")
         if store.broken and self.command == "PUT" and key.endswith(store.broken):
             return self.reply(400, b"<Error><Code>IncompleteBody</Code><Message>secret detail</Message></Error>")
         if self.command == "PUT" and (source := self.headers.get("x-amz-copy-source")):
@@ -78,15 +80,15 @@ class StandInTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
         self.server.objects, self.server.requests, self.server.broken = {BACKUP: b"the backup"}, [], ""
-        self.server.refuse, self.server.no_list = "", False
+        self.server.refuse, self.server.no_list, self.server.broken_folder = "", False, ""
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.work = Path(temporary.name)
-        self.env = {"BACKUP_S3_ENDPOINT": f"http://127.0.0.1:{self.server.server_port}", "BACKUP_S3_BUCKET": "pictures",
-                    "BACKUP_S3_REGION": "", "BACKUP_S3_ACCESS_KEY_ID": KEY_ID, "BACKUP_S3_SECRET_ACCESS_KEY": SECRET}
+        self.env = {"S3_ENDPOINT": f"http://127.0.0.1:{self.server.server_port}", "S3_BUCKET": "pictures",
+                    "S3_REGION": "", "S3_GITHUB_TRANSPORT_ACCESS_KEY": KEY_ID, "S3_GITHUB_TRANSPORT_SECRET_KEY": SECRET}
 
     def out(self, pictures: dict) -> Path:
         out = Path(tempfile.mkdtemp(dir=self.work))
@@ -195,6 +197,17 @@ class UploadTests(StandInTest):
             self.run_upload({"iphone/a.png": b"a"})
         self.assertNotIn(("PUT", "screenshots/example/iphone/index.json"), self.server.requests)
 
+    def test_the_check_tries_every_call_and_leaves_nothing_behind(self):
+        before = dict(self.server.objects)
+        upload.check("example", self.env)
+        self.assertEqual(self.server.objects, before)
+        self.assertEqual([command for command, _ in self.server.requests], ["PUT", "GET", "PUT", "DELETE", "DELETE"])
+        # Only the second folder refuses: the check fails and still removes what it wrote.
+        self.server.broken_folder = "screenshots-previous/"
+        with self.assertRaises(upload.UploadError):
+            upload.check("example", self.env)
+        self.assertEqual(self.server.objects, before)
+
     def test_a_name_that_is_no_route_or_device_uploads_nothing(self):
         for pictures in ({"iphone/.hidden.png": b"x"}, {"watch/a.png": b"x"}, {"iphone/a b.png": b"x"}):
             with self.subTest(pictures=list(pictures)), self.assertRaises(upload.UploadError):
@@ -217,7 +230,7 @@ class ScriptTests(StandInTest):
     PROJECT = """#!/usr/bin/env bash
 mkdir -p "$2/android-phone"
 printf 'picture' > "$2/android-phone/settings.png"
-echo "$1 ${*:3} key=${BACKUP_S3_SECRET_ACCESS_KEY:-none}" > "${CI_OUT}/called"
+echo "$1 ${*:3} key=${S3_GITHUB_TRANSPORT_SECRET_KEY:-none}" > "${CI_OUT}/called"
 if test -n "${SCREENSHOT_STEPS:-}"; then cat "${SCREENSHOT_STEPS}" > "${CI_OUT}/steps"; fi
 if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; exit 1; fi
 """
@@ -248,6 +261,13 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         self.assertEqual((self.ci_out / "called").read_text(), "android /settings /accounts key=none\n")
         self.assertEqual(self.server.objects["screenshots/example/android-phone/settings.png"], b"picture")
         self.assertNotIn(SECRET, done.stdout + done.stderr)
+
+    def test_a_bucket_that_takes_nothing_fails_before_anything_is_drawn(self):
+        self.server.refuse = "AccessDenied"
+        done = self.stage(self.checkout(self.PROJECT))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("PUT screenshots/example/.check/", done.stderr)
+        self.assertFalse((self.ci_out / "called").exists())
 
     def test_the_steps_reach_the_project_as_a_file_and_their_pictures_go_to_the_issue(self):
         steps = [{"step": 412, "route": "/accounts", "actions": [{"do": "shot", "name": "a"}]}]

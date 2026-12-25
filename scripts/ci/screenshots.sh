@@ -11,6 +11,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${here}/report-common.sh"
 target="${CI_PRODUCT_TARGET:-$1}"
 if ! test -x tools/screenshots.sh; then echo "the project has no executable tools/screenshots.sh"; exit 78; fi
+# A bucket that takes no picture is known now, not after half an hour of drawing.
+python3 "${here}/screenshots_upload.py" --check
 read -r -a routes <<< "${CI_TEST_SELECTORS:-}"
 out="${CI_OUT:?}/screenshots"
 rm -rf -- "${out:?}"
@@ -26,8 +28,8 @@ if test -f "${steps}"; then export SCREENSHOT_STEPS="${steps}"; else unset SCREE
 
 # The bucket's key is for the upload alone, never for the project's code.
 code=0
-env -u BACKUP_S3_ENDPOINT -u BACKUP_S3_BUCKET -u BACKUP_S3_REGION -u BACKUP_S3_ACCESS_KEY_ID \
-  -u BACKUP_S3_SECRET_ACCESS_KEY tools/screenshots.sh "${target}" "${out}" ${routes[@]+"${routes[@]}"} 2>&1 |
+env -u S3_ENDPOINT -u S3_BUCKET -u S3_REGION -u S3_GITHUB_TRANSPORT_ACCESS_KEY \
+  -u S3_GITHUB_TRANSPORT_SECRET_KEY tools/screenshots.sh "${target}" "${out}" ${routes[@]+"${routes[@]}"} 2>&1 |
   tee "${report_dir}/screenshots.log" || code=$?
 # Every "FAIL <screen>: <why>" line is a failure of the job's result.
 while IFS= read -r line; do
