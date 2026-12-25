@@ -30,7 +30,8 @@ if sys.argv[1] == "test":
         picture.parent.mkdir(parents=True, exist_ok=True)
         picture.write_bytes(b"picture")
     (marks / "route-0").touch()
-    (marks / "asked-7").touch()
+    if os.environ.get("ASKS"):
+        (marks / ("asked-" + os.environ["ASKS"])).touch()
     print(os.environ.get("SAYS", "ok"))
 """
 
@@ -94,7 +95,7 @@ class DrawTests(unittest.TestCase):
     def test_a_failed_screen_a_broken_device_and_what_nobody_drew_fail_the_run(self):
         done = self.draw("macos", "out", SAYS="FAIL macos/plants.png: the pot is broken")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        done = self.draw("ios", "out", "/settings", "/nowhere", BREAKS="ipad")
+        done = self.draw("ios", "out", "/settings", "/nowhere", BREAKS="ipad", ASKS="7")
         self.assertEqual(done.returncode, 1)
         self.assertIn("FAIL ipad: the run ended before every screen was drawn", done.stdout)
         self.assertIn("FAIL /nowhere: no screen has this route", done.stdout)
