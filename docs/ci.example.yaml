@@ -6,6 +6,16 @@
 #
 # Left: the standard name the CI scripts read. Right: the name of a secret that already exists (a GitHub secret of
 # ci-workflows, a vault secret on a machine); any name, there is no naming rule. Names only: never write a value here.
+#
+# A flutter project may also add its own checks and pinned tools to the shared release and test stages; every key is optional:
+#
+#   release:
+#     before_build: tools/release/before_build.sh     # tracked script, before the release build
+#     before_upload: tools/release/before_upload.sh   # tracked script, after the build, before any upload
+#     cocoapods: 1.16.2                               # exact version, `pod install --deployment`
+#     apple_sdk: 27                                   # lowest Xcode and platform SDK major version
+#   test:
+#     also: tools/also_test.sh                        # tracked script, after the tests passed
 secrets:
   # A RevenueCat key that is listed here is also built into a flutter app (--dart-define) by the shared release.
   REVENUECAT_IOS_KEY: EXAMPLE_APP_REVENUECAT_IOS

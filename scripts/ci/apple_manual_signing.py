@@ -174,7 +174,8 @@ def manual_project(content: bytes, platform: str, profile: str, team: str) -> by
 
 def export_options(content: bytes, bundle: str, profile: str, team: str, installer: str | None) -> bytes:
     options = plistlib.loads(content)
-    options.update(signingStyle="manual", signingCertificate=CERTIFICATE, teamID=team,
+    # only ever write the file: publish/testflight.sh uploads it, and a release check must not (NS-50.16)
+    options.update(destination="export", signingStyle="manual", signingCertificate=CERTIFICATE, teamID=team,
                    provisioningProfiles={bundle: profile})
     if installer:
         options["installerSigningCertificate"] = installer

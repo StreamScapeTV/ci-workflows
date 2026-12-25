@@ -56,6 +56,11 @@ scripts:
   flutter_lint_sh: scripts/ci/flutter/lint.sh
   flutter_package_deb_sh: scripts/ci/flutter/package-deb.sh
   flutter_release_sh: scripts/ci/flutter/release.sh
+  publish_release_steps_sh: scripts/ci/publish/release-steps.sh
+  flutter_release_check_sh: scripts/ci/flutter/release-check.sh
+  publish_google_services_sh: scripts/ci/publish/google-services.sh
+  test_also_sh: scripts/ci/test-also.sh
+  publish_apple_export_sh: scripts/ci/publish/apple-export.sh
   android_upload_key_sh: scripts/ci/publish/android-upload-key.sh
   flutter_test_sh: scripts/ci/flutter/test.sh
   flutter_ui_test_sh: scripts/ci/flutter/ui-test.sh

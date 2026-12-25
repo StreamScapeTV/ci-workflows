@@ -21,7 +21,10 @@ report() { echo "${stage}: $1"; echo "result=$1" >> "${GITHUB_OUTPUT}"; }
 
 run_stage() {
   local script="${central}/scripts/ci/${KIND}/${stage}.sh" code
-  if git -C "${source_dir}" ls-files -s -- ".ci/${stage}.sh" | grep -q '^100755 '; then
+  if test "${stage}" = release && test "${RELEASE_CHECK:-}" = true; then
+    # release-check (NS-50.16): the shared script that stops before the upload, never the project's .ci/release.sh
+    script="${central}/scripts/ci/${KIND}/release-check.sh"
+  elif git -C "${source_dir}" ls-files -s -- ".ci/${stage}.sh" | grep -q '^100755 '; then
     script="./.ci/${stage}.sh"; echo "the project's own .ci/${stage}.sh overrides the standard step" >> "${log}"
   fi
   export CI_OUT="${RUNNER_TEMP}/ci-out"

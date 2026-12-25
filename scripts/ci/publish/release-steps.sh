@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Sourced by release.sh: what ci.yaml's release: section adds (Agent State NS-50.15), the release check (NS-50.16) and the
+# targets whose release takes more than a line. Uses release.sh's here, p, t, d, n, b and v.
+# shellcheck disable=SC2034,SC2154  # set by release.sh, which sources this; hook_* are read by name in run_hook
+
+fail() { echo "$*" >&2; exit 2; }
+ci_yaml() { python3 "${here}/../ci_yaml.py" "$@"; }
+# The request's options.release_check says it too, so a machine never publishes what GitHub would only check.
+if printf '%s' "${CI_OPTIONS_JSON:-}" | jq -e '.release_check == true' >/dev/null 2>&1; then export CI_RELEASE_CHECK=1; fi
+
+# A release check: the target is named, the version is pubspec.yaml's, and no store credential stays in the job.
+start_release_check() {
+  local line name names
+  case "${CI_PRODUCT_TARGET:-}" in
+    android) ;;
+    ios|macos) test "${GITHUB_ACTIONS:-}" != true || fail "release-check of ${t} runs on a Mac only: on GitHub the signed build needs the App Store Connect key for its provisioning profile, and a release check is given no store credential" ;;
+    *) fail "release-check needs the target android, ios or macos" ;;
+  esac
+  line="$(sed -nE "s/^version:[[:space:]]*[\"']?([0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?(\+[0-9]+)?)[\"']?[[:space:]]*(#.*)?\$/\1/p" pubspec.yaml | head -n 1)"
+  test -n "${line}" || fail "pubspec.yaml has no version: line (1.2.3 or 1.2.3+45)"
+  CI_VERSION="${line%%+*}"; CI_BUILD_NUMBER=1
+  [[ "${line}" != *+* ]] || CI_BUILD_NUMBER="${line##*+}"
+  names="$(ci_yaml store)"
+  for name in ${names}; do unset "${name}"; done
+}
+
+load_release_settings() {
+  root="$(git rev-parse --show-toplevel)"
+  hook_before_build="$(ci_yaml get release.before_build)"
+  hook_before_upload="$(ci_yaml get release.before_upload)"
+  cocoapods="$(ci_yaml get release.cocoapods)"
+  apple_sdk="$(ci_yaml get release.apple_sdk)"
+  store_names="$(ci_yaml store)"
+}
+
+source_state() { (cd "${root}" && { git rev-parse HEAD; git status --porcelain --untracked-files=no; git diff HEAD; }) | git hash-object --stdin; }
+
+# run_hook <key> [NAME=value...]: the project's script, without store credentials. It fails the release when it fails or
+# changes a tracked file.
+run_hook() {
+  local key="$1" path before code=0 name
+  shift
+  name="hook_${key}"; path="${!name}"
+  test -n "${path}" || return 0
+  before="$(source_state)"
+  echo "release.${key}: ${path}"
+  (
+    cd "${root}"
+    for name in ${store_names}; do unset "${name}"; done
+    if test -x "${path}"; then env "$@" "./${path}"; else env "$@" bash "./${path}"; fi
+  ) || code=$?
+  test "${code}" = 0 || { echo "release.${key} (${path}) failed with exit ${code}: nothing is uploaded" >&2; exit 1; }
+  test "$(source_state)" = "${before}" || { echo "release.${key} (${path}) changed tracked files: nothing is uploaded" >&2; exit 1; }
+}
+
+# before_upload <built file> [archive]: the hook, then, for a release check, the end of the job.
+before_upload() {
+  local evidence="${CI_OUT:?}/release-evidence"
+  rm -rf -- "${evidence:?}"; mkdir -p "${evidence}"
+  run_hook before_upload "CI_RELEASE_FILE=$1" "CI_RELEASE_ARCHIVE=${2:-}" "CI_RELEASE_EVIDENCE=${evidence}"
+  test -n "${CI_RELEASE_CHECK:-}" || return 0
+  test -e "$1" || fail "the release built no file to check"
+  echo "checked, nothing uploaded: a release would upload $(basename "$1") (${t} ${CI_VERSION}, build ${CI_BUILD_NUMBER})"
+  exit 0
+}
+
+release_android() {
+  local code=0
+  if test -z "${CI_RELEASE_CHECK:-}"; then
+    bash "${p}/play.sh" --check || code=$?
+    case "${code}" in 0) ;; 10) exit 0 ;; *) exit "${code}" ;; esac
+  fi
+  run_hook before_build
+  # The upload key lasts for the build and the hook (the signer check), google-services.json for the build alone.
+  (
+    source "${p}/android-upload-key.sh"
+    (source "${p}/google-services.sh"; flutter build appbundle "${v[@]}")
+    cp build/app/outputs/bundle/release/*.aab "${d}/"
+    if test -n "${hook_before_upload}${CI_RELEASE_CHECK:-}"; then before_upload "$(ls "${d}"/*.aab | head -n 1)"; fi
+  )
+  # a release check ended inside the subshell
+  test -n "${CI_RELEASE_CHECK:-}" || bash "${p}/play.sh"
+}
+
+require_apple_sdk() {
+  local sdk=iphoneos xcode version
+  test -n "${apple_sdk}" || return 0
+  test "${t}" = ios || sdk=macosx
+  xcode="$(xcodebuild -version | awk 'NR == 1 {print $2}')"
+  version="$(xcrun --sdk "${sdk}" --show-sdk-version)"
+  [[ "${xcode%%.*}" =~ ^[0-9]+$ && "${version%%.*}" =~ ^[0-9]+$ && "${xcode%%.*}" -ge "${apple_sdk}" && "${version%%.*}" -ge "${apple_sdk}" ]] ||
+    fail "release.apple_sdk ${apple_sdk}: this has Xcode ${xcode:-unknown} with the ${sdk} SDK ${version:-unknown}"
+}
+
+# The exact CocoaPods of ci.yaml, in a folder of this job alone, then `pod install --deployment`. Its `pod` comes first on
+# PATH, so flutter's own pod step uses it too.
+pinned_cocoapods() {
+  local found
+  test -n "${cocoapods}" || return 0
+  pods="$(mktemp -d)"
+  trap 'rm -rf -- "${pods:?}"' EXIT
+  trap 'exit 143' HUP INT TERM
+  export LANG=en_US.UTF-8
+  GEM_HOME="${pods}/gems" GEM_PATH="${pods}/gems" gem install cocoapods --version "${cocoapods}" --install-dir "${pods}/gems" --bindir "${pods}/bin" --no-document
+  mkdir -p "${pods}/path"
+  printf '#!/usr/bin/env bash\nGEM_HOME="%s" GEM_PATH="%s" exec "%s" "$@"\n' "${pods}/gems" "${pods}/gems" "${pods}/bin/pod" > "${pods}/path/pod"
+  chmod +x "${pods}/path/pod"
+  export PATH="${pods}/path:${PATH}"
+  found="$(pod --version | tail -n 1)"
+  test "${found}" = "${cocoapods}" || fail "release.cocoapods ${cocoapods}: the installed pod is ${found:-unknown}"
+  flutter precache "--${t}"
+  (cd "${t}" && pod install --deployment)
+}
+
+release_apple() {
+  local destination=() file="" archive="${CI_OUT}/Runner.xcarchive"
+  require_apple_sdk
+  run_hook before_build
+  pinned_cocoapods
+  flutter build "${t}" --config-only "${v[@]}"
+  test "${t}" != ios || destination=(-destination generic/platform=iOS)
+  # an earlier job of the same commit on a machine leaves its file in CI_OUT
+  rm -f -- "${d:?}"/*.ipa "${d:?}"/*.pkg
+  bash "${here}/archive-apple.sh" "${t}" "${d}" ${destination[@]+"${destination[@]}"}
+  if test -n "${hook_before_upload}${CI_RELEASE_CHECK:-}"; then
+    # A machine's archive-apple.sh only archives: the hook and the check get a file exported from it, never an upload.
+    test "${GITHUB_ACTIONS:-}" = true || bash "${p}/apple-export.sh" export "${d}"
+    file="$(find "${d}" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | sort | head -n 1)"
+    test -n "${file}" || fail "the export made no ipa or pkg"
+    before_upload "${file}" "${archive}"
+  fi
+  bash "${p}/testflight.sh"
+}
+
+# The registry holds one file per version, so a build number is part of the version there.
+release_windows() {
+  local pv="${CI_VERSION}${b:+.${b}}" f
+  f="${d}/${n}_${pv}_x64.msix"
+  bash "${p}/registry.sh" generic "${f}" --check
+  run_hook before_build
+  flutter build windows "${v[@]}"
+  dart run msix:create --build-windows false --version "${CI_VERSION}.${b:-0}" --output-path "${d}" --output-name "${n}_${pv}_x64"
+  before_upload "${f}"
+  bash "${p}/registry.sh" generic "${f}"
+}
+
+release_linux() {
+  local pv="${CI_VERSION}${b:+-${b}}" f
+  f="${d}/${n}_${pv}_amd64.deb"
+  bash "${p}/registry.sh" debian "${f}" --check
+  run_hook before_build
+  flutter build linux "${v[@]}"
+  CI_VERSION="${pv}" bash "${here}/package-deb.sh" "${n}" "${f}"
+  before_upload "${f}"
+  bash "${p}/registry.sh" debian "${f}"
+}
+
+release_web() {
+  bash "${p}/cloudflare.sh" --check
+  run_hook before_build
+  flutter build web --release
+  before_upload "$(pwd)/build/web"
+  bash "${p}/cloudflare.sh"
+}
