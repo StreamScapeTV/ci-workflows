@@ -114,12 +114,12 @@ class StandInTest(unittest.TestCase):
 
 class UploadTests(StandInTest):
     def test_first_second_and_third_run_keep_the_newest_and_the_one_before(self):
-        route = "iphone/accounts/[id]@dark.png"
+        route = "iphone/accounts/[id]/accounts_[id]__page__dark.png"
         for number, commit in ((1, COMMIT), (2, LATER), (3, LATER)):
             self.run_upload({route: f"run {number}".encode()}, commit)
-        self.assertEqual(self.objects("screenshots")["accounts/[id]@dark.png"], b"run 3")
-        self.assertEqual(self.objects("screenshots-previous"), {"accounts/[id]@dark.png": b"run 2"})
-        entry = self.index()["accounts/[id]@dark.png"]
+        self.assertEqual(self.objects("screenshots")["accounts/[id]/accounts_[id]__page__dark.png"], b"run 3")
+        self.assertEqual(self.objects("screenshots-previous"), {"accounts/[id]/accounts_[id]__page__dark.png": b"run 2"})
+        entry = self.index()["accounts/[id]/accounts_[id]__page__dark.png"]
         self.assertEqual(entry["commit"], LATER)
         datetime.datetime.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ")
         document = json.loads(self.objects("screenshots")["index.json"])
@@ -128,26 +128,26 @@ class UploadTests(StandInTest):
     def test_a_whole_run_moves_a_removed_screen_and_a_run_of_one_route_does_not(self):
         self.run_upload({"iphone/settings.png": b"s", "iphone/settings/about.png": b"a"})
         self.run_upload({"iphone/settings.png": b"s2"}, LATER, whole=False)
-        self.assertEqual(sorted(self.index()), ["settings.png", "settings/about.png"])
-        self.assertEqual(self.index()["settings/about.png"]["commit"], COMMIT)
+        self.assertEqual(sorted(self.index()), ["settings/settings__page.png", "settings/about/settings_about__page.png"])
+        self.assertEqual(self.index()["settings/about/settings_about__page.png"]["commit"], COMMIT)
         self.run_upload({"iphone/settings.png": b"s3"}, LATER)
-        self.assertEqual(sorted(self.index()), ["settings.png"])
-        self.assertNotIn("settings/about.png", self.objects("screenshots"))
-        self.assertEqual(self.objects("screenshots-previous")["settings/about.png"], b"a")
+        self.assertEqual(sorted(self.index()), ["settings/settings__page.png"])
+        self.assertNotIn("settings/about/settings_about__page.png", self.objects("screenshots"))
+        self.assertEqual(self.objects("screenshots-previous")["settings/about/settings_about__page.png"], b"a")
 
     def test_the_pictures_of_an_issue_never_replace_those_of_the_integration_branch(self):
         self.run_upload({"iphone/accounts.png": b"main"})
-        shot = "iphone/accounts@412-menu-open.png"
+        shot = "iphone/accounts@412-menu_open.png"
         self.assertTrue(upload.safe_picture("accounts@dark@412-menu-open.png"))
         for content in (b"one", b"two"):
             upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7", TIMES[LATER])
         folder = "screenshots/example/issues/EX#7/iphone"
-        self.assertEqual(self.server.fake.objects[f"{folder}/accounts@412-menu-open.png"], b"two")
-        self.assertEqual(self.server.fake.objects[f"{folder}/previous/accounts@412-menu-open.png"], b"one")
+        self.assertEqual(self.server.fake.objects[f"{folder}/accounts/accounts__menu_open__step-412.png"], b"two")
+        self.assertEqual(self.server.fake.objects[f"{folder}/previous/accounts/accounts__menu_open__step-412.png"], b"one")
         self.assertEqual(list(json.loads(self.server.fake.objects[f"{folder}/index.json"])["pictures"]),
-                         ["accounts@412-menu-open.png"])
-        self.assertEqual(self.objects("screenshots")["accounts.png"], b"main")
-        self.assertEqual(list(self.index()), ["accounts.png"])
+                         ["accounts/accounts__menu_open__step-412.png"])
+        self.assertEqual(self.objects("screenshots")["accounts/accounts__page.png"], b"main")
+        self.assertEqual(list(self.index()), ["accounts/accounts__page.png"])
         for key in ("../x", "a/b"):
             with self.subTest(key=key), self.assertRaises(upload.UploadError):
                 upload.issue_key(key, "")
@@ -166,11 +166,11 @@ class UploadTests(StandInTest):
 
     def test_an_upload_that_breaks_off_keeps_the_old_picture_and_says_which_are_new(self):
         self.run_upload({"iphone/a.png": b"a", "iphone/b.png": b"b"})
-        self.server.fake.broken = "screenshots/example/iphone/b.png"
+        self.server.fake.broken = "screenshots/example/iphone/b/b__page.png"
         with self.assertRaises(upload.UploadError) as raised:
             self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b2"}, LATER)
-        self.assertEqual(self.objects("screenshots")["b.png"], b"b")
-        self.assertEqual({k: v["commit"] for k, v in self.index().items()}, {"a.png": LATER, "b.png": COMMIT})
+        self.assertEqual(self.objects("screenshots")["b/b__page.png"], b"b")
+        self.assertEqual({k: v["commit"] for k, v in self.index().items()}, {"a/a__page.png": LATER, "b/b__page.png": COMMIT})
         self.assertIn("IncompleteBody", str(raised.exception))
         self.assertNotIn("secret", str(raised.exception))
 
@@ -178,9 +178,9 @@ class UploadTests(StandInTest):
         self.server.fake.no_list = True
         self.run_upload({"iphone/a.png": b"a"})
         self.run_upload({"iphone/a.png": b"a2", "iphone/b.png": b"b"}, LATER)
-        self.assertEqual(self.objects("screenshots")["a.png"], b"a2")
-        self.assertEqual(self.objects("screenshots-previous"), {"a.png": b"a"})
-        self.assertEqual(sorted(self.index()), ["a.png", "b.png"])
+        self.assertEqual(self.objects("screenshots")["a/a__page.png"], b"a2")
+        self.assertEqual(self.objects("screenshots-previous"), {"a/a__page.png": b"a"})
+        self.assertEqual(sorted(self.index()), ["a/a__page.png", "b/b__page.png"])
 
     def test_a_refusal_names_the_operation_and_the_code_and_nothing_else(self):
         for code in ("AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId", "NoSuchBucket"):
@@ -243,7 +243,7 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         done = self.stage(self.checkout(self.PROJECT), CI_TEST_SELECTORS="/settings /accounts")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual((self.ci_out / "called").read_text(), "android /settings /accounts key=none\n")
-        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings.png"], b"picture")
+        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings/settings__page.png"], b"picture")
         self.assertNotIn(SECRET, done.stdout + done.stderr)
 
     def test_a_bucket_that_takes_nothing_fails_before_anything_is_drawn(self):
@@ -260,7 +260,7 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
             {"project": "example", "screenshot_steps": steps, "screenshot_issue": "EX#7"}))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(json.loads((self.ci_out / "steps").read_text()), steps)
-        self.assertIn("screenshots/example/issues/EX#7/android-phone/settings.png", self.server.fake.objects)
+        self.assertIn("screenshots/example/issues/EX#7/android-phone/settings/settings__page.png", self.server.fake.objects)
         self.assertIn(b"gone.png", self.server.fake.objects["screenshots/example/android-phone/index.json"])
 
     def test_an_issue_without_a_step_to_draw_asks_for_no_screen_at_all(self):
@@ -270,20 +270,20 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
     def test_a_failed_screen_fails_the_stage_and_the_others_are_uploaded(self):
         source = self.checkout(self.PROJECT)
         (source / "broken").touch()
-        self.server.fake.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"accounts.png": {}}}'
-        self.server.fake.objects["screenshots/example/android-phone/accounts.png"] = b"old"
+        self.server.fake.objects["screenshots/example/android-phone/index.json"] = b'{"pictures": {"accounts/accounts__page.png": {}}}'
+        self.server.fake.objects["screenshots/example/android-phone/accounts/accounts__page.png"] = b"old"
         done = self.stage(source)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings.png"], b"picture")
-        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/accounts.png"], b"old")
+        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings/settings__page.png"], b"picture")
+        self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/accounts/accounts__page.png"], b"old")
         self.assertIn('level=error rule="screenshots" msg="android-phone/accounts.png: Not on screen"', self.report.read_text())
 
     def test_a_picture_that_cannot_be_uploaded_fails_the_stage_and_is_named_in_the_report(self):
-        self.server.fake.broken = "screenshots/example/android-phone/settings.png"
+        self.server.fake.broken = "screenshots/example/android-phone/settings/settings__page.png"
         done = self.stage(self.checkout(self.PROJECT))
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("0 pictures uploaded", done.stdout)
-        self.assertIn('msg="upload android-phone/settings.png: PUT', self.report.read_text())
+        self.assertIn('msg="upload android-phone/settings/settings__page.png: PUT', self.report.read_text())
 
     def test_the_stage_step_never_runs_a_screenshots_script_of_the_project_in_its_place(self):
         action = (ROOT / "actions/ci-run-script/action.yml").read_text()
