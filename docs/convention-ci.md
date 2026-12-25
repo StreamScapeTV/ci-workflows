@@ -325,6 +325,8 @@ test:
   `CI_RELEASE_EVIDENCE` (an empty folder). No script gets a store's upload credential, under its standard or its mapped
   name; the upload keystore stays, for a signer check. A script that fails (78 included) or changes a tracked file fails
   the release before anything is uploaded.
+- `cocoapods` is installed with the first `gem` on PATH whose pod then prints that version; the release fails, naming each
+  one tried, when none does.
 - On a machine `before_upload` (ios, macos) gets an ipa or pkg exported from the archive; the archive is what is uploaded.
 - **google-services.json:** with `CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH` (GitHub), or on a machine the secret `ci.yaml`
   maps to `ANDROID_GOOGLE_SERVICES_JSON_BASE64`, the shared release puts it at `android/app/google-services.json` (mode

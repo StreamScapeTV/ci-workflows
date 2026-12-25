@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import base64
+import functools
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 
 from tests.test_flutter_targets import PUBLISH_STUB, Sandbox
 
@@ -58,6 +61,22 @@ def git(folder: Path, *args: str) -> None:
                    capture_output=True)
 
 
+@functools.cache
+def path_without_gem() -> str:
+    """PATH with no real `gem`: a folder that has one is replaced by links to all its other files, so no test can reach a
+    Ruby of the machine that runs it."""
+    folders = []
+    for folder in os.environ["PATH"].split(os.pathsep):
+        if os.path.exists(os.path.join(folder, "gem")):
+            links = Path(tempfile.mkdtemp())
+            for name in os.listdir(folder):
+                if name != "gem":
+                    (links / name).symlink_to(os.path.join(folder, name))
+            folder = str(links)
+        folders.append(folder)
+    return os.pathsep.join(folders)
+
+
 class Project(Sandbox):
     def __init__(self, ci_yaml: str | None = CI_YAML, stub_publish: bool = True, files: dict | None = None):
         super().__init__(stub_publish)
@@ -81,7 +100,8 @@ class Project(Sandbox):
 
     def release(self, target: str, stage: str = "release", **env: str):
         shutil.rmtree(self.out, ignore_errors=True)
-        base = {"CI_EXPORT_OPTIONS": "ios/ExportOptions.plist", "TMPDIR": str(self.root / "tmp")}
+        base = {"CI_EXPORT_OPTIONS": "ios/ExportOptions.plist", "TMPDIR": str(self.root / "tmp"),
+                "PATH": f"{self.bin}{os.pathsep}{path_without_gem()}"}
         return self.run(stage, target, **{**base, **env})
 
 
@@ -94,4 +114,4 @@ def services(value: str = "firebase-config") -> str:
     return base64.b64encode(value.encode()).decode()
 
 
-__all__ = ["CI_YAML", "HOOKS", "PINS", "PUBLISH_STUB", "Project", "STORE", "git", "machine", "services"]
+__all__ = ["CI_YAML", "HOOKS", "PINS", "PUBLISH_STUB", "Project", "STORE", "git", "machine", "path_without_gem", "services"]

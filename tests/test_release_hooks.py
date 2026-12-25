@@ -8,7 +8,7 @@ import subprocess
 import time
 import unittest
 
-from tests.release_fixture import CI_YAML, HOOKS, Project, STORE, machine, services
+from tests.release_fixture import CI_YAML, HOOKS, Project, STORE, machine, path_without_gem, services
 
 VERSION = "--release --build-name 1.4.0 --build-number 42"
 SERVICES = "android/app/google-services.json"
@@ -107,6 +107,50 @@ class HookTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn(message, result.stderr)
                 self.assertEqual(len(starts(log, "flutter build", "publish/")), built)
+
+
+# A Ruby that starts and cannot install, and one that installs a pod that does not start.
+NO_INSTALL = '#!/bin/sh\necho "cannot load such file -- socket" >&2\nexit 1\n'
+DEAD_POD = r"""#!/usr/bin/env bash
+while test $# -gt 0; do test "$1" != --bindir || bin="$2"; shift; done
+mkdir -p "${bin}" && printf '#!/bin/sh\necho 1.16.2\nexit 1\n' > "${bin}/pod" && chmod +x "${bin}/pod"
+echo "half installed"
+"""
+
+
+class GemTests(unittest.TestCase):
+    def release(self, first: str, second: str | None = None):
+        """An iOS release with `first` as the first gem on PATH; the next is the fixture's working one, or `second`."""
+        box = Project()
+        folder = box.root / "first ruby"
+        folder.mkdir()
+        gems = [folder / "gem", box.bin / "gem"]
+        for path, text in zip(gems, (first, second)):
+            if text:
+                path.write_text(text)
+                path.chmod(0o755)
+        # the first folder twice: a gem is tried once
+        path = os.pathsep.join([str(folder), str(folder), str(box.bin), path_without_gem()])
+        result, log = box.release("ios", **machine(PATH=path))
+        return result, log, [str(gem) for gem in gems]
+
+    def test_the_next_gem_is_used_when_one_cannot_give_the_pinned_pod(self):
+        for first in (NO_INSTALL, DEAD_POD):
+            with self.subTest(first=first):
+                result, log, gems = self.release(first)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"release.cocoapods 1.16.2: installed with {gems[1]}\n", result.stdout)
+                self.assertNotIn("socket", result.stdout + result.stderr)
+                self.assertNotIn("half installed", result.stdout + result.stderr)
+                self.assertEqual(len(starts(log, "pinned-pod install --deployment")), 1)
+
+    def test_no_working_gem_fails_before_the_build_and_names_each(self):
+        result, log, gems = self.release(NO_INSTALL, DEAD_POD)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(f"no gem on PATH installed it, tried: {gems[0]}, {gems[1]}\n", result.stderr)
+        self.assertIn("cannot load such file -- socket", result.stderr)
+        self.assertIn("half installed", result.stderr)
+        self.assertFalse(starts(log, "flutter build", "flutter precache", "publish/"))
 
 
 class GoogleServicesTests(unittest.TestCase):
