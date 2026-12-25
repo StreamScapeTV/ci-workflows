@@ -2,6 +2,7 @@
 """Upload the pictures of a screenshots run to the bucket (Agent State NS-55.3 and 55.4).
 
     screenshots_upload.py OUT_DIR [--whole] [--project P] [--commit SHA] [--issue KEY]
+    screenshots_upload.py --check [--project P]
 
 ``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/<route>.png``; the picture that was there goes
 to the same path below ``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names each
@@ -12,9 +13,13 @@ The pictures of an issue (--issue, else ``screenshot_issue`` of CI_OPTIONS_JSON)
 ``screenshots/<project>/issues/<KEY>/<device>/``, their index.json and the copy before (``previous/``) beside them. They
 never replace those of the integration branch, and --whole moves nothing there.
 
-The bucket holds the backups too: every key written, copied or deleted here begins with ``screenshots/`` or
-``screenshots-previous/``, and nothing is ever listed. The bucket and its key are BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET,
-BACKUP_S3_REGION (else us-east-1), BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY; none of them is printed.
+``--check`` writes one small object below each of the two folders, reads it, copies it and deletes both, so a key that
+may not do this is known before a long drawing.
+
+The bucket holds other things too (logs, releases): every key written, copied or deleted here begins with
+``screenshots/`` or ``screenshots-previous/``, and nothing is ever listed. The bucket and its key are the transport ones:
+S3_ENDPOINT, S3_BUCKET, S3_REGION (else us-east-1), S3_GITHUB_TRANSPORT_ACCESS_KEY and S3_GITHUB_TRANSPORT_SECRET_KEY;
+none of them is printed.
 The project is --project, else ``project`` of CI_OPTIONS_JSON, else the name of the origin repository.
 """
 from __future__ import annotations
@@ -32,6 +37,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import uuid
 from pathlib import Path
 
 DEVICES = ("iphone", "ipad", "android-phone", "android-tablet", "macos", "windows", "linux", "web")
@@ -72,17 +78,17 @@ class Bucket:
     """The four calls the upload needs, path style, below the two screenshot folders only."""
 
     def __init__(self, environ) -> None:
-        missing = [n for n in ("BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID",
-                               "BACKUP_S3_SECRET_ACCESS_KEY") if not environ.get(n, "").strip()]
+        missing = [n for n in ("S3_ENDPOINT", "S3_BUCKET", "S3_GITHUB_TRANSPORT_ACCESS_KEY",
+                               "S3_GITHUB_TRANSPORT_SECRET_KEY") if not environ.get(n, "").strip()]
         if missing:
             raise UploadError(f"not set: {', '.join(missing)}")
-        endpoint = environ["BACKUP_S3_ENDPOINT"].strip()
+        endpoint = environ["S3_ENDPOINT"].strip()
         url = urllib.parse.urlsplit(endpoint if "://" in endpoint else f"https://{endpoint}")
         self.secure, self.host, self.base = url.scheme != "http", url.netloc, url.path.rstrip("/")
-        self.name = environ["BACKUP_S3_BUCKET"].strip()
-        self.region = environ.get("BACKUP_S3_REGION", "").strip() or "us-east-1"
-        self.key_id = environ["BACKUP_S3_ACCESS_KEY_ID"].strip()
-        self.secret = environ["BACKUP_S3_SECRET_ACCESS_KEY"].strip()
+        self.name = environ["S3_BUCKET"].strip()
+        self.region = environ.get("S3_REGION", "").strip() or "us-east-1"
+        self.key_id = environ["S3_GITHUB_TRANSPORT_ACCESS_KEY"].strip()
+        self.secret = environ["S3_GITHUB_TRANSPORT_SECRET_KEY"].strip()
 
     def path(self, key: str) -> str:
         if not key.startswith((f"{CURRENT}/", f"{PREVIOUS}/")) or ".." in key.split("/") or "" in key.split("/"):
@@ -192,6 +198,20 @@ def upload_device(bucket, project: str, device: str, pictures: dict, commit: str
             bucket.put(f"{current}/index.json", json.dumps(document, indent=1).encode(), "application/json")
 
 
+def check(project: str, environ) -> None:
+    """Write, read, copy and delete one small object of our own; UploadError says what is refused."""
+    bucket, name, body = Bucket(environ), f"{project}/.check/{uuid.uuid4().hex}.txt", b"screenshots check"
+    current, previous = f"{CURRENT}/{name}", f"{PREVIOUS}/{name}"
+    bucket.put(current, body, "text/plain")
+    try:
+        if bucket.call("GET", current) != body:
+            raise UploadError(f"GET {current}: not what was written")
+        bucket.copy(current, previous, True)
+        bucket.call("DELETE", previous)
+    finally:
+        bucket.call("DELETE", current)
+
+
 def git(*args: str) -> str:
     result = subprocess.run(["git", *args], capture_output=True, text=True)
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -241,14 +261,21 @@ def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: st
 
 def main(argv: list[str] | None = None, environ=os.environ) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("out", type=Path)
+    parser.add_argument("out", type=Path, nargs="?")
+    parser.add_argument("--check", action="store_true")
     parser.add_argument("--whole", action="store_true")
     parser.add_argument("--project", default="")
     parser.add_argument("--commit", default="")
     parser.add_argument("--issue", default="")
     args = parser.parse_args(argv)
+    if args.check == bool(args.out):
+        parser.error("give OUT_DIR or --check")
     try:
         options = environ.get("CI_OPTIONS_JSON", "")
+        if args.check:
+            check(project_name(args.project, options), environ)
+            print("screenshots: the bucket takes, gives, copies and deletes")
+            return 0
         upload(args.out, project_name(args.project, options), args.commit or git("rev-parse", "HEAD"), args.whole, environ,
                issue_key(args.issue, options))
     except UploadError as error:
