@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("screenshots_upload", ROOT / "scripts/ci/screenshots_upload.py")
 upload = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = upload  # its dataclass looks itself up there
 spec.loader.exec_module(upload)
 sys.path.insert(0, str(ROOT / "tests"))
 from screenshots_fake import FakeStore  # noqa: E402
