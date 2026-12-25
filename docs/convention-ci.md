@@ -94,7 +94,8 @@ With `kind` only the pictures of the steps of that kind are drawn, in every scop
 that are gone to `screenshots-previous/`; it keeps those of walkers and of an appearance it did not draw, and a run with
 `kind` moves nothing.
 
-**The project's script** is its tracked executable `tools/screenshots.sh TARGET OUT_DIR [ROUTE...]`. It draws with made-up
+**The drawing script** is `TARGET OUT_DIR [ROUTE...]`: the shared one for a Flutter project with
+`tools/screenshots/app.dart` (below), else the project's tracked executable `tools/screenshots.sh`. It draws with made-up
 data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `ipad`, `android-phone`, `android-tablet`,
 `macos`, `windows`, `linux`, `web`; the route's parts are folders (`settings/about.png`, `/` is `index.png`, a value is
 `[name]`), a state follows `@` and a dark picture ends `@dark.png`. For every screen that fails it prints one line
@@ -119,8 +120,42 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
   control in `controls` and in `unreached` as `not_safe`. The side navigation is listed at `/` alone. `complete` is true
   when every screen of the device was scanned.
 
+**The shared drawing of a Flutter project** (NS-55.2, `scripts/ci/flutter/screenshots/`). The project has only
+`tools/screenshots/app.dart` in its root package, which does not import the engine:
+
+```dart
+/// Routes as Agent State writes them: /things/[id], a state after @.
+/// whole: a run of every screen; the app may leave some out on this device.
+List<String> screens(String device, {required bool whole});
+
+/// Pumps a fresh app with made-up data and brings it to [screen], loaded.
+Future<void> open(WidgetTester tester, String screen);
+
+/// After the pictures. Throws if the screen was wrong or still loading. failed: discard the data.
+Future<void> close(WidgetTester tester, {required bool failed});
+```
+
+`draw.py` copies the engine to `.dart_tool/screenshots/`, writes one entry per device, runs `flutter test` on them and
+removes the folder. No simulator or emulator, so every target runs on Linux: `android`, `ios`, `macos`, `windows`, `linux`
+(not `web`). The engine needs only `flutter` and `flutter_test` (a `dev_dependencies` entry) and Dart 3.10.
+
+- Before `open` the engine takes the last app off the screen and sets size, safe areas, `debugDefaultTargetPlatformOverride`
+  and `platformBrightness` (the app follows the system theme for dark), and clears the test text scale. `app.dart` sets its
+  own mocks: `flutter_test_config.dart` under `test/` does not reach the entries. Real HTTP requests are answered with 400.
+- A picture is taken when nothing moves any more; a screen that loads longer is waited for in `open`, or with a `wait` action.
+- `close(failed: false)` follows the pictures. After a failed `open`, action or `close`, `close(failed: true)` is called, so
+  it must also work after a `close` that threw; then the screen gets one more try.
+- A screen that shows an error box fails. `open` and the actions have 90 seconds.
+- Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.
+- A shot's name is lower-case words with single `_`; `swipe` takes `direction` and optionally `on`.
+
+`FLUTTER` (default `flutter`) and `SHOT_PARALLEL` (devices at once, default 2) are read from the environment. A branch of
+this repository is tried on a project before its merge with `options.ci_scripts_ref`, or on a machine, from the project's
+folder: `python3 <ci-workflows>/scripts/ci/flutter/screenshots/draw.py ios <out folder> [ROUTE...]`.
+
 **Only the shared stage** draws: a project's `.ci/screenshots.sh` is not used, because the stage's step has the bucket's
-key and the project's code never gets it (NS-55.5). The project's part is `tools/screenshots.sh` alone.
+key and the project's code never gets it (NS-55.5). The project's part is `tools/screenshots/app.dart` or
+`tools/screenshots.sh` alone.
 
 **Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<name of NS-55.3>`; the picture that was there
 is first copied to the same path below `screenshots-previous/`; `index.json` of each device names for every picture the

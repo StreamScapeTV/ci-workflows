@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The screenshots stage (Agent State NS-55): screenshots_job.py TARGET, in the project's checkout.
+"""The screenshots stage (Agent State NS-55): screenshots_job.py TARGET [DRAWING], in the project's checkout.
 
-One read of Agent State, the runs of the project's tools/screenshots.sh that the job's options name, the upload of the
-pictures, one report. The keys of Agent State and of the bucket are for this process alone: the project's script and all
-it starts get none of them. Exit 78 without the project's script.
+One read of Agent State, the runs of the drawing script that the job's options name, the upload of the pictures, one
+report. The drawing script is DRAWING (the shared one of the kind) when the project has tools/screenshots/app.dart, else
+the project's tools/screenshots.sh. The keys of Agent State and of the bucket are for this process alone: the drawing
+script and all it starts, the project's code too, get none of them. Exit 78 without a drawing script.
 """
 from __future__ import annotations
 
@@ -21,6 +22,8 @@ import screenshots_upload as upload  # noqa: E402
 from screenshots_state import State, StateError  # noqa: E402
 
 SCRIPT = "tools/screenshots.sh"
+# What a project of the shared drawing has instead (NS-55.2).
+APP = "tools/screenshots/app.dart"
 # Never in the environment of the project's code (NS-55.5, NS-55.13); the report of the stage is this process's too.
 KEPT = ("S3_ENDPOINT", "S3_BUCKET", "S3_REGION", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY",
         "AGENT_STATE_URL", "AGENT_STATE_KEY", "CI_REPORT_FILE", "CI_REPORT_TOOL")
@@ -33,9 +36,14 @@ def note(message: str) -> None:
     subprocess.run([sys.executable, str(program), "line", "error", "--rule", "screenshots", message], check=False)
 
 
-def script_command(*arguments: str) -> list:
+def drawing_of(shared: str) -> list | None:
+    """The command that draws; None: the project has nothing to draw with."""
+    if shared and Path(APP).is_file():
+        return [sys.executable, shared]
+    if not os.access(SCRIPT, os.X_OK):
+        return None
     # Windows does not run a script by its first line.
-    return [*(["bash"] if os.name == "nt" else []), SCRIPT if os.name == "nt" else f"./{SCRIPT}", *arguments]
+    return ["bash", SCRIPT] if os.name == "nt" else [f"./{SCRIPT}"]
 
 
 def project_environ(environ, extra: dict) -> dict:
@@ -43,18 +51,18 @@ def project_environ(environ, extra: dict) -> dict:
     return {**kept, **extra}
 
 
-def supported(environ) -> set:
+def supported(drawing: list, environ) -> set:
     """What `--supports` prints. A script that does not name it is not asked: it would draw."""
-    if "--supports" not in Path(SCRIPT).read_text(encoding="utf-8", errors="replace"):
+    if "--supports" not in Path(drawing[-1]).read_text(encoding="utf-8", errors="replace"):
         return set(scope.BASE)
-    done = subprocess.run(script_command("--supports"), env=project_environ(environ, {}), capture_output=True,
+    done = subprocess.run([*drawing, "--supports"], env=project_environ(environ, {}), capture_output=True,
                           text=True, timeout=300)
     if done.returncode != 0:
-        raise scope.Refused(f"{SCRIPT} --supports failed with exit {done.returncode}")
+        raise scope.Refused(f"{Path(drawing[-1]).name} --supports failed with exit {done.returncode}")
     return set(done.stdout.split())
 
 
-def draw_once(job, call, out: Path, number: int, discovery: Path | None, environ) -> tuple[int, list]:
+def draw_once(drawing: list, job, call, out: Path, number: int, discovery: Path | None, environ) -> tuple[int, list]:
     """One run of the script: its exit code and its FAIL lines."""
     extra = {}
     if call.steps is not None:
@@ -69,7 +77,7 @@ def draw_once(job, call, out: Path, number: int, discovery: Path | None, environ
         extra["SCREENSHOT_DISCOVERY"] = str(discovery)
     failures = []
     sys.stdout.flush()
-    with subprocess.Popen(script_command(job.target, str(out), *call.routes), env=project_environ(environ, extra),
+    with subprocess.Popen([*drawing, job.target, str(out), *call.routes], env=project_environ(environ, extra),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for raw in process.stdout:
             line = raw.decode(errors="replace")
@@ -84,7 +92,7 @@ def drawn_files(out: Path) -> dict:
             for folder in out.iterdir() if folder.is_dir()}
 
 
-def draw(job, calls: list, out: Path, environ) -> tuple[bool, dict]:
+def draw(drawing: list, job, calls: list, out: Path, environ) -> tuple[bool, dict]:
     """Every call; (all passed, what the scans found by device). The scan goes with the tour, else with every call."""
     tours = [c for c in calls if c.steps is None]
     passed, found, problems = True, {}, []
@@ -97,7 +105,7 @@ def draw(job, calls: list, out: Path, environ) -> tuple[bool, dict]:
         if job.discover and (call in tours or not tours):
             discovery = out.parent / f"screenshot-discovery-{number}.json"
             discovery.unlink(missing_ok=True)
-        code, failures = draw_once(job, call, out, number, discovery, environ)
+        code, failures = draw_once(drawing, job, call, out, number, discovery, environ)
         passed = passed and code == 0
         for failure in failures:
             note(failure)
@@ -149,19 +157,20 @@ def options_of(environ) -> dict:
         raise scope.Refused("CI_OPTIONS_JSON cannot be read") from None
 
 
-def read_job(target: str, environ) -> tuple:
+def read_job(drawing: list, target: str, environ) -> tuple:
     """The one read and the job it describes, refused before anything runs when the project cannot do it."""
     state = State.from_env(environ)
     inventory = state.inventory() if state else None
     job = scope.Job(options_of(environ), target, environ.get("CI_TEST_SELECTORS", "").split(), inventory)
     needed = job.needs()
-    if unsupported := needed and needed - supported(environ):
-        raise scope.Refused(f"{SCRIPT} does not support: {', '.join(sorted(unsupported))} (see `{SCRIPT} --supports`)")
+    if unsupported := needed and needed - supported(drawing, environ):
+        name = Path(drawing[-1]).name
+        raise scope.Refused(f"{name} does not support: {', '.join(sorted(unsupported))} (see `{name} --supports`)")
     return state, job
 
 
-def run(target: str, environ) -> int:
-    state, job = read_job(target, environ)
+def run(drawing: list, target: str, environ) -> int:
+    state, job = read_job(drawing, target, environ)
     text = environ.get("CI_OPTIONS_JSON", "")
     project = job.inventory["project"] if job.inventory else upload.project_name("", text)
     issue, commit = upload.issue_key("", text), upload.git("rev-parse", "HEAD")
@@ -177,7 +186,7 @@ def run(target: str, environ) -> int:
         print("screenshots: nothing to draw")
     if scan_only:
         calls = [scope.Call(devices=job.devices, appearances=job.appearances)]
-    passed, found = draw(job, calls, out, environ)
+    passed, found = draw(drawing, job, calls, out, environ)
     pictures = []
     if calls and not scan_only:
         # A whole run that drew everything also moves away the pictures of screens that are gone.
@@ -191,11 +200,12 @@ def run(target: str, environ) -> int:
 
 def main(argv: list, environ=os.environ) -> int:
     target = environ.get("CI_PRODUCT_TARGET") or argv[0]
-    if not os.access(SCRIPT, os.X_OK):
-        print(f"the project has no executable {SCRIPT}")
+    drawing = drawing_of(argv[1] if len(argv) > 1 else "")
+    if drawing is None:
+        print(f"the project has no executable {SCRIPT}" + (f" and no {APP}" if len(argv) > 1 else ""))
         return 78
     try:
-        return run(target, environ)
+        return run(drawing, target, environ)
     except upload.UploadError as error:
         print(f"screenshots upload failed: {error}", file=sys.stderr)
         note(f"upload: {error}")

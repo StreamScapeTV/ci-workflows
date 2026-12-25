@@ -31,7 +31,7 @@ GENERIC_FIXTURE_REPOSITORY = re.compile(
 )
 REPOSITORY_REFERENCE = re.compile(r"StreamScapeTV/([A-Za-z0-9_.-]+)")
 
-TEXT_SUFFIXES = {".json", ".md", ".py", ".sh", ".txt", ".yaml", ".yml"}
+TEXT_SUFFIXES = {".dart", ".json", ".md", ".py", ".sh", ".txt", ".yaml", ".yml"}
 
 
 def repository_text_files() -> list[Path]:

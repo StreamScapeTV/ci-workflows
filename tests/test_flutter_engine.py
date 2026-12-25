@@ -1,0 +1,117 @@
+"""The shared drawing of a Flutter project (Agent State NS-55.2, NS-55.8) with the real SDK: draw.py on the invented app
+of tests/fixtures/flutter_screens. Skipped without ``flutter``; REQUIRE_FLUTTER=1 fails instead."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+DRAW = ROOT / "scripts/ci/flutter/screenshots/draw.py"
+APP = ROOT / "tests/fixtures/flutter_screens"
+MISSING = not shutil.which("flutter") and not os.environ.get("REQUIRE_FLUTTER")
+
+
+def shot(name: str) -> dict:
+    return {"do": "shot", "name": name}
+
+
+def wait(text: str) -> dict:
+    return {"do": "wait", "text": text}
+
+
+def swipe(direction: str, then: str) -> list:
+    return [{"do": "swipe", "direction": direction}, wait(then)]
+
+
+@unittest.skipIf(MISSING, "no flutter on PATH")
+class EngineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.work = Path(temporary.name)
+        cls.app = cls.work / "app"
+        shutil.copytree(APP, cls.app, ignore=shutil.ignore_patterns(".dart_tool", "build", "pubspec.lock"))
+
+    def draw(self, target: str, *routes: str, steps: list | None = None, **env):
+        out = Path(tempfile.mkdtemp(dir=self.work))
+        environment = {**os.environ, "SCREENSHOT_STEPS": "", "SCREENSHOT_DEVICES": "", "SCREENSHOT_APPEARANCES": "", **env}
+        if steps is not None:
+            file = out.parent / f"{out.name}.json"
+            file.write_text(json.dumps(steps))
+            environment["SCREENSHOT_STEPS"] = str(file)
+        done = subprocess.run([sys.executable, str(DRAW), target, str(out), *routes], cwd=self.app, env=environment,
+                              capture_output=True, text=True, timeout=900)
+        pictures = {file.relative_to(out).as_posix(): file.read_bytes() for file in out.rglob("*") if file.is_file()}
+        return done, pictures
+
+    def failures(self, done) -> list:
+        return sorted(line.split(": ")[0] for line in done.stdout.splitlines() if line.startswith("FAIL "))
+
+    def test_every_screen_on_each_device_and_a_broken_one_beside_the_others(self):
+        done, pictures = self.draw("ios")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(self.failures(done), ["FAIL ipad/broken.png", "FAIL iphone/broken.png"], done.stdout)
+        self.assertIn("the pot is broken", done.stdout)
+        names = ["flaky.png", "index.png", "plants.png", "plants/[id].png", "plants@empty.png"]
+        self.assertEqual(sorted(pictures), [f"{d}/{n}" for d in ("ipad", "iphone") for n in names], done.stdout)
+        # Width and height of a PNG: its points twice, the safe area inside.
+        self.assertEqual(struct.unpack(">II", pictures["iphone/index.png"][16:24]), (804, 1748))
+        self.assertEqual(struct.unpack(">II", pictures["ipad/index.png"][16:24]), (2388, 1668))
+        self.assertNotEqual(pictures["iphone/plants.png"], pictures["iphone/plants@empty.png"])
+
+    def test_routes_in_the_appearances_asked_for_and_dark_looks_dark(self):
+        done, pictures = self.draw("macos", "/plants", SCREENSHOT_APPEARANCES="light dark")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sorted(pictures), ["macos/plants.png", "macos/plants@dark.png"])
+        self.assertNotEqual(pictures["macos/plants.png"], pictures["macos/plants@dark.png"])
+        done, pictures = self.draw("macos", "/@dark", "/nowhere")
+        self.assertEqual(self.failures(done), ["FAIL /nowhere"], done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/index@dark.png"])
+
+    def test_the_actions_of_steps_give_their_shots(self):
+        steps = [
+            {"step": 1, "route": "/", "actions": [
+                {"do": "type", "on": "Note", "text": "Sunny"}, wait("Sunny"),
+                {"do": "tap", "on": "Water"}, wait("Watered"),
+                {"do": "long_press", "on": "Hold me"}, wait("Held"), shot("after_tapping"),
+                {"do": "scroll", "to": "end"}, shot("at_the_end")]},
+            {"step": 2, "route": "/", "actions": [
+                {"do": "tap", "on": "Open plants"}, wait("Basil"), {"do": "back"}, {"do": "wait", "seconds": 0.2},
+                wait("Water"), shot("back_home")]},
+            {"step": 3, "route": "/pages", "actions": [
+                *swipe("left", "Right page"), *swipe("right", "Middle page"), *swipe("up", "Bottom page"),
+                *swipe("down", "Middle page"), *swipe("down", "Top page"), shot("top_page")]},
+            {"step": 4, "route": "/plants", "state": "empty"},
+        ]
+        done, pictures = self.draw("android", steps=steps, SCREENSHOT_DEVICES="android-phone")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        names = ["index@1-after_tapping", "index@1-at_the_end", "index@2-back_home", "pages@3-top_page", "plants@empty"]
+        self.assertEqual(sorted(pictures), [f"android-phone/{n}.png" for n in names])
+        self.assertNotEqual(pictures["android-phone/index@1-after_tapping.png"],
+                            pictures["android-phone/index@1-at_the_end.png"])
+
+    def test_a_step_that_cannot_be_done_names_the_action_and_keeps_no_picture(self):
+        steps = [
+            {"step": 5, "route": "/", "actions": [shot("before_the_tap"), {"do": "tap", "on": "no such thing"}]},
+            {"step": 6, "route": "/plants", "actions": [shot("Not A Name")]},
+            {"step": 7, "route": "/plants", "actions": [shot("the_list")]},
+            {"step": 8, "route": "/nowhere"},
+        ]
+        done, pictures = self.draw("macos", steps=steps)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn('FAIL macos/index.png: step 5: action 2 tap "no such thing": not on screen', done.stdout)
+        self.assertIn('step 6: action 1 shot: "shot" needs a "name"', done.stdout)
+        self.assertIn("FAIL step 8: no screen of this target has its route", done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/plants@7-the_list.png"])
+
+
+if __name__ == "__main__":
+    unittest.main()

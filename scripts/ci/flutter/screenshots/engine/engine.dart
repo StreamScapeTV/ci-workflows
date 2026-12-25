@@ -1,0 +1,147 @@
+// @dart=3.10
+/// Draws one device of a project's screens with `flutter test` (Agent State
+/// NS-55.2). The project's `tools/screenshots/app.dart` says which screens
+/// there are and opens them; this does the rest.
+library;
+
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'devices.dart';
+import 'picture.dart';
+import 'screens.dart';
+import 'steps.dart';
+
+/// `screens` of the project's `app.dart`.
+typedef Screens = List<String> Function(String device, {required bool whole});
+
+/// Draws the pictures of [device]: every screen, the routes asked for, or the
+/// steps of a walkthrough, as the environment of `draw.py` says.
+void drawDevice(
+  String device, {
+  required Screens screens,
+  required Open open,
+  required Close close,
+}) {
+  final environment = Platform.environment;
+  final binding = DrawingBinding.ensureInitialized();
+  // A tap that lands on something else fails its step.
+  WidgetController.hitTestWarningShouldBeFatal = true;
+  reportFailures(device);
+
+  testWidgets('draw $device', (tester) async {
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+    final shadows = debugDisableShadows;
+    debugDisableShadows = false;
+    await loadFonts();
+    final drawing = Drawing(
+      tester,
+      device,
+      devices[device]!,
+      open: open,
+      close: close,
+      out: '${environment['SHOT_OUT']}/$device',
+    );
+    drawing.surface.apply(tester);
+    final named = words(environment['SCREENSHOT_APPEARANCES']).toSet();
+    final steps = readStepsAt(environment['SCREENSHOT_STEPS']);
+    final run = _Run(drawing, named.isEmpty ? null : named, environment);
+    if (steps == null) {
+      await run.tour(screens, words(environment['SHOT_ROUTES']));
+    } else {
+      await run.walk(screens, steps.where((step) => step.isFor(device)));
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    drawing.surface.reset(tester);
+    debugDisableShadows = shadows;
+    // `draw.py` tells a finished device from a broken run.
+    run.mark(device);
+  }, timeout: Timeout.none);
+}
+
+/// Says what failed the run outside of a screen. It is set before the test,
+/// which checks that its body leaves it as it was.
+void reportFailures(String device) {
+  final report = reportTestException;
+  reportTestException = (details, description) {
+    final where = '${details.stack}'.split('\n').take(8).join(' | ');
+    say('FAIL $device: ${firstLine(details.exception)}');
+    say('     at $where');
+    report(details, description);
+  };
+}
+
+class _Run {
+  _Run(this.drawing, this.appearances, this.environment);
+
+  final Drawing drawing;
+
+  /// The appearances asked for; null draws light, or what a route says.
+  final Set<String>? appearances;
+  final Map<String, String> environment;
+
+  /// Every screen, or those the [routes] ask for.
+  Future<void> tour(Screens screens, List<String> routes) async {
+    final listed = paths(screens(drawing.device, whole: routes.isEmpty));
+    final looks = <({String path, bool dark})>{};
+    if (routes.isEmpty) {
+      for (final path in listed) {
+        looks.addAll(looksOf(path, appearances));
+      }
+    }
+    for (final (number, route) in routes.indexed) {
+      final asked = routeLook(route);
+      for (final path in listed) {
+        if (!routeWanted(path, asked.screen, listed)) continue;
+        mark('route-$number');
+        looks.addAll(looksOf(path, appearances, dark: asked.dark));
+      }
+    }
+    for (final look in looks) {
+      await drawing.draw(look.path, dark: look.dark);
+    }
+  }
+
+  Future<void> walk(Screens screens, Iterable<WayStep> steps) async {
+    final listed = paths(screens(drawing.device, whole: false));
+    for (final step in steps) {
+      mark('asked-${step.step}');
+      final route = routeLook(step.place);
+      if (!listed.contains(route.screen)) continue;
+      mark('drew-${step.step}');
+      for (final look in looksOf(route.screen, appearances, dark: route.dark)) {
+        await drawing.draw(look.path, dark: look.dark, step: step);
+      }
+    }
+  }
+
+  /// The paths of the screens the project lists; one that cannot be the name
+  /// of a picture fails alone.
+  Set<String> paths(List<String> listed) {
+    final found = <String>{};
+    for (final screen in listed) {
+      if (isScreen(screen)) {
+        found.add(routePath(screen));
+      } else {
+        say('FAIL ${drawing.device}/$screen: not a route with its state');
+      }
+    }
+    return found;
+  }
+
+  /// Leaves a mark for `draw.py` to read.
+  void mark(String name) {
+    if (environment['SHOT_DONE'] case final String done) {
+      File('$done/$name').createSync(recursive: true);
+    }
+  }
+}
+
+List<String> words(String? text) => [
+  for (final word in (text ?? '').split(' '))
+    if (word.isNotEmpty) word,
+];

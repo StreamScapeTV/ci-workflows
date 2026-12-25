@@ -1,0 +1,154 @@
+// @dart=3.10
+/// The devices of Agent State NS-55.3 that `flutter test` can draw, the
+/// binding that draws them and the fonts.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// The live binding, drawing the whole view and nothing of its own on it. The
+/// automated binding would not let pictures and timers of the app run.
+class DrawingBinding extends LiveTestWidgetsFlutterBinding {
+  static DrawingBinding? _instance;
+
+  static DrawingBinding ensureInitialized() => _instance ??= DrawingBinding();
+
+  @override
+  ViewConfiguration createViewConfigurationFor(RenderView renderView) {
+    final view = renderView.flutterView;
+    return TestViewConfiguration.fromView(
+      size: view.physicalSize / view.devicePixelRatio,
+      view: view,
+    );
+  }
+
+  /// No label with the test's name in the picture.
+  @override
+  void setLabel(String value) {}
+
+  /// Errors are reported once, at the end.
+  @override
+  void reportExceptionNoticed(FlutterErrorDetails exception) {}
+}
+
+class Surface {
+  const Surface(
+    this.size,
+    this.platform, {
+    this.top = 0,
+    this.bottom = 0,
+    this.ratio = 2,
+  });
+
+  /// In logical pixels.
+  final Size size;
+  final TargetPlatform platform;
+
+  /// The safe area.
+  final double top;
+  final double bottom;
+
+  /// Pixels of the picture for one logical pixel.
+  final double ratio;
+
+  /// Size, safe area, platform and appearance, as the app sees them.
+  void apply(WidgetTester tester, {bool dark = false}) {
+    debugDefaultTargetPlatformOverride = platform;
+    final padding = FakeViewPadding(top: top * ratio, bottom: bottom * ratio);
+    tester.view
+      ..devicePixelRatio = ratio
+      ..physicalSize = size * ratio
+      ..padding = padding
+      ..viewPadding = padding;
+    tester.platformDispatcher
+      ..platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light
+      ..clearTextScaleFactorTestValue();
+    tester.binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
+  }
+
+  void reset(WidgetTester tester) {
+    debugDefaultTargetPlatformOverride = null;
+    tester.view.reset();
+    tester.platformDispatcher.clearAllTestValues();
+  }
+}
+
+const devices = <String, Surface>{
+  'iphone': Surface(Size(402, 874), TargetPlatform.iOS, top: 62, bottom: 34),
+  'ipad': Surface(Size(1194, 834), TargetPlatform.iOS, top: 24, bottom: 20),
+  'android-phone': Surface(
+    Size(412, 915),
+    TargetPlatform.android,
+    top: 28,
+    bottom: 24,
+    ratio: 2.625,
+  ),
+  'android-tablet': Surface(
+    Size(1280, 800),
+    TargetPlatform.android,
+    top: 28,
+    bottom: 24,
+  ),
+  'macos': Surface(Size(1440, 900), TargetPlatform.macOS),
+  'windows': Surface(Size(1440, 900), TargetPlatform.windows),
+  'linux': Surface(Size(1440, 900), TargetPlatform.linux),
+};
+
+/// The families a platform's own text asks for. Apple's may not be copied, and
+/// Roboto stands in for them.
+const _textFamilies = [
+  'Roboto',
+  'CupertinoSystemText',
+  'CupertinoSystemDisplay',
+  '.AppleSystemUIFont',
+  '.SF UI Text',
+  '.SF UI Display',
+];
+
+Future<void> _load(String family, Iterable<Future<ByteData>> fonts) async {
+  final loader = FontLoader(family);
+  fonts.forEach(loader.addFont);
+  await loader.load();
+}
+
+/// Loads the fonts of the app and of the Flutter SDK: `flutter test` draws
+/// boxes for every family nobody loaded.
+Future<void> loadFonts() async {
+  final manifest =
+      jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
+  for (final family in manifest.cast<Map<String, dynamic>>()) {
+    final fonts = (family['fonts'] as List).cast<Map<String, dynamic>>();
+    await _load(family['family'] as String, [
+      for (final font in fonts) rootBundle.load(font['asset'] as String),
+    ]);
+  }
+  final sdk =
+      Platform.environment['FLUTTER_ROOT'] ??
+      (throw StateError('FLUTTER_ROOT is not set; use flutter test.'));
+  final roboto = Directory('$sdk/bin/cache/artifacts/material_fonts')
+      .listSync()
+      .whereType<File>()
+      .where((file) => file.uri.pathSegments.last.startsWith('Roboto-'))
+      .map((file) => file.readAsBytesSync().buffer.asByteData())
+      .toList();
+  for (final family in _textFamilies) {
+    await _load(family, roboto.map(Future.value));
+  }
+}
+
+/// The app's frame as it is drawn.
+Future<Uint8List> renderPng(WidgetTester tester, Surface surface) async {
+  final view = tester.binding.renderViews.first;
+  // ignore: invalid_use_of_protected_member
+  final layer = view.layer! as OffsetLayer;
+  final image = await layer.toImage(Offset.zero & view.size * surface.ratio);
+  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  return bytes!.buffer.asUint8List();
+}
