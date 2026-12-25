@@ -7,11 +7,15 @@ class GardenApp extends StatelessWidget {
   const GardenApp({
     required this.start,
     this.plants = const ['Basil'],
+    this.wide = false,
     super.key,
   });
 
   final String start;
   final List<String> plants;
+
+  /// Which letters a [TypePage] shows.
+  final bool wide;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -24,8 +28,31 @@ class GardenApp extends StatelessWidget {
         '/' => const HomePage(),
         '/plants' => PlantsPage(plants),
         '/pages' => const SwipePage(),
+        final name? when name.startsWith('/type/') => TypePage(
+          family: name.split('/').last,
+          wide: wide,
+        ),
         _ => Scaffold(appBar: AppBar(title: const Text('One plant'))),
       },
+    ),
+  );
+}
+
+/// A few letters in one font family: narrow ones or wide ones, which a font
+/// draws differently and the box glyph does not.
+class TypePage extends StatelessWidget {
+  const TypePage({required this.family, required this.wide, super.key});
+
+  final String family;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: Text(
+        wide ? 'WWWWWW' : 'iiiiii',
+        style: TextStyle(fontFamily: family, fontSize: 40),
+      ),
     ),
   );
 }

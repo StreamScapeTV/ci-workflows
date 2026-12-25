@@ -14,6 +14,11 @@ List<String> screens(String device, {required bool whole}) => [
   '/plants/[id]',
   // A screen only a run that asks for it draws.
   if (!whole) '/pages',
+  if (!whole)
+    for (final family in ['Menlo', 'monospace', 'Nowhere']) ...[
+      '/type/$family',
+      '/type/$family@wide',
+    ],
   // These two show what a failure does.
   '/broken',
   '/flaky',
@@ -26,6 +31,7 @@ Future<void> open(WidgetTester tester, String screen) async {
         ? Builder(builder: (_) => throw StateError('the pot is broken'))
         : GardenApp(
             start: screen.split('@').first,
+            wide: screen.endsWith('@wide'),
             plants: screen.endsWith('@empty') ? const [] : const ['Basil'],
           ),
   );

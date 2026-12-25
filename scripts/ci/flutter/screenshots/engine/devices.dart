@@ -111,7 +111,44 @@ const _textFamilies = [
   '.SF UI Display',
 ];
 
+/// The usual names of a fixed-width font. Roboto Mono of the Flutter SDK
+/// stands in for all of them, the same file on every system.
+const _monoFamilies = [
+  'monospace',
+  'ui-monospace',
+  'Menlo',
+  'Monaco',
+  'Courier',
+  'Courier New',
+  'Consolas',
+  'SF Mono',
+  'SFMono-Regular',
+  'Roboto Mono',
+  'RobotoMono',
+];
+
+/// Every family that has a font after [loadFonts].
+final loadedFamilies = <String>{};
+
+/// The files of the SDK's [folder] whose name starts with [prefix].
+List<ByteData> _sdkFonts(String folder, String prefix) {
+  final sdk =
+      Platform.environment['FLUTTER_ROOT'] ??
+      (throw StateError('FLUTTER_ROOT is not set; use flutter test.'));
+  final directory = Directory('$sdk/bin/cache/$folder');
+  // A family without its file is named by the picture that asks for it.
+  if (!directory.existsSync()) return const [];
+  return directory
+      .listSync()
+      .whereType<File>()
+      .where((file) => file.uri.pathSegments.last.startsWith(prefix))
+      .map((file) => file.readAsBytesSync().buffer.asByteData())
+      .toList();
+}
+
 Future<void> _load(String family, Iterable<Future<ByteData>> fonts) async {
+  if (fonts.isEmpty) return;
+  loadedFamilies.add(family);
   final loader = FontLoader(family);
   fonts.forEach(loader.addFont);
   await loader.load();
@@ -128,17 +165,18 @@ Future<void> loadFonts() async {
       for (final font in fonts) rootBundle.load(font['asset'] as String),
     ]);
   }
-  final sdk =
-      Platform.environment['FLUTTER_ROOT'] ??
-      (throw StateError('FLUTTER_ROOT is not set; use flutter test.'));
-  final roboto = Directory('$sdk/bin/cache/artifacts/material_fonts')
-      .listSync()
-      .whereType<File>()
-      .where((file) => file.uri.pathSegments.last.startsWith('Roboto-'))
-      .map((file) => file.readAsBytesSync().buffer.asByteData())
-      .toList();
+  final roboto = _sdkFonts('artifacts/material_fonts', 'Roboto-');
   for (final family in _textFamilies) {
     await _load(family, roboto.map(Future.value));
+  }
+  final mono = _sdkFonts(
+    'dart-sdk/bin/resources/devtools/assets/fonts/Roboto_Mono',
+    'RobotoMono-',
+  );
+  // A family the app ships itself stays as the app has it.
+  for (final family in _monoFamilies) {
+    if (loadedFamilies.contains(family)) continue;
+    await _load(family, mono.map(Future.value));
   }
 }
 

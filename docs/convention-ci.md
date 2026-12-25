@@ -147,6 +147,9 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
 - A picture is taken when nothing moves any more; a screen that loads longer is waited for in `open`, or with a `wait` action.
 - `close(failed: false)` follows the pictures. After a failed `open`, action or `close`, `close(failed: true)` is called, so
   it must also work after a `close` that threw; then the screen gets one more try.
+- Fonts: the app's own, Roboto for the system families, and Roboto Mono of the Flutter SDK for `monospace`, `Menlo`,
+  `Courier` and the other usual fixed-width names. A family without a font is drawn as boxes and named once per device on a
+  `FONT` line of the output (text a `CustomPainter` draws itself is not looked at).
 - A screen that shows an error box fails. `open` and the actions have 90 seconds.
 - Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.
 - A shot's name is lower-case words with single `_`; `swipe` takes `direction` and optionally `on`.

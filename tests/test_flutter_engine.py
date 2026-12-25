@@ -76,6 +76,21 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.failures(done), ["FAIL /nowhere"], done.stdout)
         self.assertEqual(sorted(pictures), ["macos/index@dark.png"])
 
+    def test_fixed_width_families_have_a_font_and_an_unknown_one_is_named(self):
+        routes = [f"/type/{family}{state}" for family in ("Menlo", "monospace", "Nowhere") for state in ("", "@wide")]
+        done, pictures = self.draw("macos", *routes)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        narrow = {family: pictures[f"macos/type/{family}.png"] for family in ("Menlo", "monospace", "Nowhere")}
+        wide = {family: pictures[f"macos/type/{family}@wide.png"] for family in narrow}
+        # The box glyph is the same for every letter.
+        self.assertEqual(narrow["Nowhere"], wide["Nowhere"])
+        self.assertNotEqual(narrow["Menlo"], wide["Menlo"])
+        self.assertNotEqual(narrow["monospace"], wide["monospace"])
+        self.assertEqual(narrow["Menlo"], narrow["monospace"])
+        named = [line for line in done.stdout.splitlines() if line.startswith("FONT ")]
+        self.assertEqual(len(named), 1, done.stdout)
+        self.assertIn('"Nowhere"', named[0])
+
     def test_the_actions_of_steps_give_their_shots(self):
         steps = [
             {"step": 1, "route": "/", "actions": [

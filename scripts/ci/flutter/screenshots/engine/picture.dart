@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'devices.dart';
+import 'missing_fonts.dart';
 import 'screens.dart';
 import 'steps.dart';
 import 'way.dart';
@@ -143,6 +144,12 @@ class Drawing {
       if (find.byType(ErrorWidget).evaluate().isNotEmpty) {
         final box = tester.widget<ErrorWidget>(find.byType(ErrorWidget).first);
         throw StateError('the screen threw: ${firstLine(box.message)}');
+      }
+      for (final family in newMissingFamilies(tester)) {
+        say(
+          'FONT $device/$name.png: there is no font for the family '
+          '"$family": its text is drawn as boxes',
+        );
       }
       final file = File('$out/$name.png')..parent.createSync(recursive: true);
       // A picture appears whole or not at all.
