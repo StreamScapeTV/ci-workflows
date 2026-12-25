@@ -49,7 +49,7 @@ class FormTests(unittest.TestCase):
         self.assertEqual(log_redact.Redactor([VALUE])(report.encode()), b'level=error msg="got [REDACTED] here"')
 
     def test_base64_without_its_padding_is_replaced(self):
-        value = "made-up-value-1"  # its base64 ends in padding
+        value = "made-up-value-12"  # its base64 ends in padding
         for padded in (base64.b64encode(value.encode()).decode(), base64.urlsafe_b64encode(value.encode()).decode()):
             self.assertTrue(padded.endswith("="))
             self.assertEqual(hidden([value], f"a {padded.rstrip('=')} b\n"), "a [REDACTED] b\n")
