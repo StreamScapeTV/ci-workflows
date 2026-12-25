@@ -241,6 +241,43 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   exists other than the tag the release is built from. The store scripts also refuse a build that App Store Connect or
   Play already has. For OCI releases, the registry refuses an existing image or chart version.
 
+## ci.yaml: another secret behind a standard name (Agent State NS-45.3, owner 25 Dec 2026, CW#1317)
+
+A project may say which existing secret stands behind a standard secret name, in an optional `ci.yaml` in the root of its
+repository ([example](ci.example.yaml), [schema](ci.schema.json)):
+
+```yaml
+secrets:
+  STANDARD_NAME: EXISTING_SECRET_NAME
+```
+
+Names only, never values; any existing secret name, there is no naming rule. Without the file, or for a name it does not
+list, nothing changes. It is read at the commit that is built, by one script, `scripts/ci/ci_yaml.py`, for every kind and
+for a project's own `.ci` scripts too: GitHub looks the named secret up (one step gives out the names, each step that
+takes a secret reads `secrets[<mapped or default name>]`), a machine's job sets the standard variable from the named
+vault secret (agent-client runs the stage through `ci_yaml.py exec`). A mapping wins over the `FINANCE_` and `DIRECTUS_`
+upload-key repository lists.
+
+- **Standard names:** `DIRECTUS_LICENSE_KEY` (test stage) and, of the release stage, `APP_STORE_CONNECT_KEY_ID`,
+  `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`, the six
+  `APPLE_{DISTRIBUTION,DEVELOPMENT,INSTALLER}_P12_{BASE64,PASSWORD}` (GitHub only: a Mac signs with its own keychain),
+  `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`, `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`,
+  `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD`, `REVENUECAT_IOS_KEY`, `REVENUECAT_ANDROID_KEY`, `REGISTRY_USERNAME`,
+  `REGISTRY_WRITE_TOKEN` (the publishing account; on GitHub the setup still reads private dependencies with CI's own read
+  account), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DOCKERHUB_USERNAME`, `DOCKERHUB_READ_TOKEN`.
+- **Which secrets can be named:** those for jobs. On a machine, what the vault handed the job. On GitHub, a secret of
+  ci-workflows that does not only serve CI itself: names starting `SOURCE_APP_`, `TS_OAUTH_`, `S3_`, `AGENT_STATE_`,
+  `GITHUB_`, `ACTIONS_`, `CF_ACCESS_`, `CLUSTER_INSPECTOR_` or `MIRROR_` are refused. A caller of `ci-pipeline.yml`
+  through `workflow_call` needs `secrets: inherit` for a name the workflow does not declare; ci-broker's dispatch sees
+  every secret.
+- **Failures.** A file that cannot be read, a key given twice, an unknown standard name or a CI-only secret fails the job:
+  every stage fails before its script, and the release before any release step. A named secret that is missing or empty
+  fails the stage and target that need it, with `ci.yaml: STANDARD is mapped to SECRET, which is missing or empty`; the
+  standard secret is never used in its place.
+- The file is read by a small parser of its own (runners and machines need not have PyYAML): the shape above, comments,
+  blank lines and quoted names; anything else is refused.
+- An `options.ci_scripts_ref` older than `ci_yaml.py` fails a job of a project that has a `ci.yaml`.
+
 ## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
 
 A Flutter project with the Agent State setting `ci_targets` gets one job per target for `build`, `ui-test` and
@@ -269,7 +306,8 @@ than this script fails the android ui-test on GitHub.
 
 - **The `FINANCE_` upload key on a machine:** an agent-client job gets every vault value as an environment variable, but not
   the repository variables of GitHub. So the vault also holds `FINANCE_ANDROID_PLAY_UPLOAD_REPOSITORIES`, the same list.
-  `publish/android-upload-key.sh`, sourced by `release.sh` for the appbundle build only, acts when the `owner/name` of
+  A name `ci.yaml` maps (above) is taken first, in any repository, from its standard variable; all four names must then
+  be there. Otherwise `publish/android-upload-key.sh`, sourced by `release.sh` for the appbundle build only, acts when the `owner/name` of
   `origin` is in that list and the environment holds `FINANCE_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`, `…_KEYSTORE_PASSWORD`,
   `…_KEY_ALIAS` and `…_KEY_PASSWORD`: it writes the keystore with mode 600 into a new temporary folder, sets the
   `CI_ANDROID_PLAY_UPLOAD_*` variables for that build and removes the folder when the build ends, also when it fails or the

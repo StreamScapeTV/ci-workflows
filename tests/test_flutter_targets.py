@@ -67,6 +67,11 @@ def load(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+def looked_up(name: str) -> str:
+    """A secret as a release step reads it: the one ci.yaml maps, else the standard one."""
+    return "secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').%s || '%s']" % (name, name)
+
+
 class Sandbox:
     """A Flutter project folder, a copy of scripts/ci with stub publishing helpers, and stub tools on PATH."""
 
@@ -412,6 +417,20 @@ class FinanceUploadKeyOnAMachineTests(unittest.TestCase):
                 self.assertEqual(seen, {"path": "", "rest": ",,"})
                 self.assertEqual(list((box.root / "tmp").iterdir()), [])
 
+    def test_a_mapped_key_signs_in_any_repository_and_wins_over_the_list(self):
+        names = [f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
+        values = [base64.b64encode(b"mapped-keystore").decode(), "mapped-store", "mapped-alias", "mapped-pw"]
+        standard = {**dict(zip(names, values)), "CI_YAML_MAPPED": " ".join(names)}
+        for origin in ("example-app", "example-web"):
+            with self.subTest(origin=origin):
+                box = self.box(f"https://github.com/StreamScapeTV/{origin}.git")
+                result, seen = self.release(box, **FINANCE_KEY, **standard)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((seen["rest"], seen["content"]), ("mapped-store,mapped-alias,mapped-pw", "mapped-keystore"))
+        result, _ = self.release(self.box(), **{**standard, "ANDROID_PLAY_UPLOAD_KEY_ALIAS": ""})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Android upload signing secret is unavailable: ANDROID_PLAY_UPLOAD_KEY_ALIAS", result.stderr)
+
     def test_a_key_already_set_is_kept(self):
         result, seen = self.release(self.box(), CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH="/elsewhere/key.jks", **FINANCE_KEY)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -585,13 +604,13 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
             with self.subTest(secret=name):
                 gate = env[name].split("&&")[0]
                 self.assertEqual({t for t in TARGETS if f"'{t}'" in gate}, targets)
-        self.assertIn("secrets.FORGEJO_REGISTRY_TOKEN", env["REGISTRY_WRITE_TOKEN"])
+        self.assertIn("'FORGEJO_REGISTRY_TOKEN'", env["REGISTRY_WRITE_TOKEN"])
         self.assertIn("vars.PACKAGE_REGISTRY", env["PACKAGE_REGISTRY"])
         identity = steps[names.index("Release: prepare the ephemeral Apple Distribution signing identity")]["env"]
         for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
-            self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
+            self.assertEqual(identity[f"CI_{name}"], "${{ %s }}" % looked_up(name))
         for name in ("APPLE_INSTALLER_P12_BASE64", "APPLE_INSTALLER_P12_PASSWORD"):
-            self.assertEqual(identity[f"CI_{name}"], "${{ env.FLUTTER_TARGET == 'macos' && secrets.%s || '' }}" % name)
+            self.assertEqual(identity[f"CI_{name}"], "${{ env.FLUTTER_TARGET == 'macos' && %s || '' }}" % looked_up(name))
         check = steps[names.index("Release: refuse an already published version")]["env"]
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
         self.assertIn("inputs.kind == 'flutter'", job["env"]["FLUTTER_TARGET"])
@@ -602,13 +621,15 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         cases = {"owner/finance": "FINANCE_", "owner/directus": "DIRECTUS_", "owner/other": "",
                  "owner/finance-other": ""}  # a name that only starts like a listed one
 
-        def evaluate(expression, repository, variables):
+        def evaluate(expression, repository, variables, mapped=()):
             code = expression.strip().removeprefix("${{").removesuffix("}}").strip()
+            code = re.sub(r"fromJSON\(steps\.ci_yaml\.outputs\.secrets \|\| '\{\}'\)\.(\w+)", r"mapped['\1']", code)
             code = code.replace("&&", " and ").replace("||", " or ")
             code = re.sub(r"(vars|inputs|secrets)\.(\w+)", r"\1['\2']", code)
             return eval(code, {"contains": lambda text, part: part in text,
                                "format": lambda pattern, value: pattern.format(value),
                                "vars": collections.defaultdict(str, variables),
+                               "mapped": collections.defaultdict(str, mapped),
                                "inputs": {"repository": repository},
                                # every secret answers with its own name, so the result says which one was chosen
                                "secrets": collections.defaultdict(str, {n: n for n in declared})})
@@ -626,6 +647,12 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                                          f"{prefix}ANDROID_PLAY_UPLOAD_{name}")
                     self.assertEqual(evaluate(env["ANDROID_GOOGLE_SERVICES_JSON_BASE64"], repository, listed),
                                      "DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64" if prefix == "DIRECTUS_" else "")
+            # a name ci.yaml maps wins over both lists, and a mapped secret that is missing gets nothing
+            declared.add("XYZ")
+            for repository in cases:
+                key = "ANDROID_PLAY_UPLOAD_KEY_ALIAS"
+                self.assertEqual(evaluate(env[key], repository, listed, {key: "XYZ"}), "XYZ")
+                self.assertEqual(evaluate(env[key], repository, listed, {key: "NOT_THERE"}), "")
             # a listed repository whose secret is missing gets nothing (the step then fails), never another key
             declared = {n for n in declared if not n.startswith("FINANCE_")}
             for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):

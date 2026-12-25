@@ -71,6 +71,8 @@ runs:
           if test -n "${AUTH_HOME}"; then export HOME="${AUTH_HOME}"; fi
           if test -n "${GIT_CONFIG_PATH}"; then export GIT_CONFIG_GLOBAL="${GIT_CONFIG_PATH}" GIT_TERMINAL_PROMPT=0; fi
           export NSUnbufferedIO=YES
+          # ci.yaml that cannot be read fails the stage before its script (no secret of these stages is mapped on GitHub)
+          python3 "${GITHUB_WORKSPACE}/central-ci/scripts/ci/ci_yaml.py" names >/dev/null || exit 1
           "${script}"
         ) >> "${log}" 2>&1
         code=$?
