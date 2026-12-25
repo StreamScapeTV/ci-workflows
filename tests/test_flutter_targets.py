@@ -460,7 +460,9 @@ class RevenueCatKeysFromCiYamlTests(unittest.TestCase):
                     "macos": "REVENUECAT_IOS_KEY=ios-public-key", "web": None, "windows": None, "linux": None}
         for target, define in expected.items():
             with self.subTest(target=target):
-                result, builds = self.release(target, PACKAGE_REGISTRY="https://registry.example.org/api/packages/o")
+                # a machine's release (an apple one on GitHub needs the signing keychain), its client having applied ci.yaml
+                result, builds = self.release(target, PACKAGE_REGISTRY="https://registry.example.org/api/packages/o",
+                                              GITHUB_ACTIONS="", CI_YAML_MAPPED=" ".join(self.KEYS))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 defines = [word for line in builds for word in line.split() if word.startswith("--dart-define")]
                 self.assertEqual(defines, [f"--dart-define={define}"] if define else [])
