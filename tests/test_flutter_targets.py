@@ -67,6 +67,11 @@ def load(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
+def looked_up(name: str) -> str:
+    """A secret as a release step reads it: the one ci.yaml maps, else the standard one."""
+    return "secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').%s || '%s']" % (name, name)
+
+
 class Sandbox:
     """A Flutter project folder, a copy of scripts/ci with stub publishing helpers, and stub tools on PATH."""
 
@@ -85,7 +90,7 @@ class Sandbox:
         shutil.copytree(ROOT / "scripts/ci/flutter", self.scripts / "flutter")
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
         for name in ("apple_signing_keychain.py", "report-common.sh", "report_lines.py", "report_readers.py", "quality_runs.py",
-                     "quality_sarif.py"):
+                     "quality_sarif.py", "ci_yaml.py"):
             shutil.copy(ROOT / "scripts/ci" / name, self.scripts)
         (self.scripts / "apple_manual_signing.py").write_text(SIGNING_STUB)
         if stub_publish:
@@ -412,6 +417,20 @@ class FinanceUploadKeyOnAMachineTests(unittest.TestCase):
                 self.assertEqual(seen, {"path": "", "rest": ",,"})
                 self.assertEqual(list((box.root / "tmp").iterdir()), [])
 
+    def test_a_mapped_key_signs_in_any_repository_and_wins_over_the_list(self):
+        names = [f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
+        values = [base64.b64encode(b"mapped-keystore").decode(), "mapped-store", "mapped-alias", "mapped-pw"]
+        standard = {**dict(zip(names, values)), "CI_YAML_MAPPED": " ".join(names)}
+        for origin in ("example-app", "example-web"):
+            with self.subTest(origin=origin):
+                box = self.box(f"https://github.com/StreamScapeTV/{origin}.git")
+                result, seen = self.release(box, **FINANCE_KEY, **standard)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((seen["rest"], seen["content"]), ("mapped-store,mapped-alias,mapped-pw", "mapped-keystore"))
+        result, _ = self.release(self.box(), **{**standard, "ANDROID_PLAY_UPLOAD_KEY_ALIAS": ""})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Android upload signing secret is unavailable: ANDROID_PLAY_UPLOAD_KEY_ALIAS", result.stderr)
+
     def test_a_key_already_set_is_kept(self):
         result, seen = self.release(self.box(), CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH="/elsewhere/key.jks", **FINANCE_KEY)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -420,6 +439,58 @@ class FinanceUploadKeyOnAMachineTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
+class RevenueCatKeysFromCiYamlTests(unittest.TestCase):
+    """A RevenueCat key is built into the app (--dart-define) only when the project's ci.yaml maps it (NS-45.3)."""
+
+    MAPPING = "secrets:\n  REVENUECAT_IOS_KEY: XYZ\n  REVENUECAT_ANDROID_KEY: OTHER_NAME\n"
+    KEYS = {"REVENUECAT_IOS_KEY": "ios-public-key", "REVENUECAT_ANDROID_KEY": "android-public-key"}
+
+    def release(self, target: str, mapping: str | None = MAPPING, **env: str):
+        box = Sandbox()
+        if mapping is not None:
+            (box.project / "ci.yaml").write_text(mapping)
+            git = ["git", "-C", str(box.project), "-c", "user.name=t", "-c", "user.email=t@example.org"]
+            subprocess.run([*git, "add", "ci.yaml"], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "ci.yaml"], check=True)
+        result, log = box.run("release", target, **{**self.KEYS, **env})
+        return result, [line for line in log if line.startswith("flutter build")]
+
+    def test_each_target_gets_its_own_mapped_key_and_the_others_none(self):
+        expected = {"android": "REVENUECAT_ANDROID_KEY=android-public-key", "ios": "REVENUECAT_IOS_KEY=ios-public-key",
+                    "macos": "REVENUECAT_IOS_KEY=ios-public-key", "web": None, "windows": None, "linux": None}
+        for target, define in expected.items():
+            with self.subTest(target=target):
+                # a machine's release (an apple one on GitHub needs the signing keychain), its client having applied ci.yaml
+                result, builds = self.release(target, PACKAGE_REGISTRY="https://registry.example.org/api/packages/o",
+                                              GITHUB_ACTIONS="", CI_YAML_MAPPED=" ".join(self.KEYS))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                defines = [word for line in builds for word in line.split() if word.startswith("--dart-define")]
+                self.assertEqual(defines, [f"--dart-define={define}"] if define else [])
+                self.assertNotIn("public-key", result.stdout + result.stderr)
+
+    def test_without_a_mapping_the_command_is_todays(self):
+        for mapping in (None, "secrets:\n  APPLE_TEAM_ID: XYZ\n"):
+            with self.subTest(mapping=mapping):
+                result, builds = self.release("android", mapping)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(builds, ["flutter build appbundle --release --build-name 1.4.0 --build-number 42"])
+
+    def test_a_missing_mapped_key_stops_before_the_build_of_its_target_only(self):
+        result, builds = self.release("android", REVENUECAT_ANDROID_KEY="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ci.yaml: REVENUECAT_ANDROID_KEY is mapped to OTHER_NAME, which is missing or empty", result.stderr)
+        self.assertEqual(builds, [])
+        self.assertEqual(self.release("android", REVENUECAT_IOS_KEY="")[0].returncode, 0)
+
+    def test_a_machine_that_did_not_apply_the_mapping_builds_no_key_in(self):
+        result, builds = self.release("android", GITHUB_ACTIONS="", CI_YAML_MAPPED="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not apply the mapping", result.stderr)
+        self.assertEqual(builds, [])
+        applied, _ = self.release("android", GITHUB_ACTIONS="", CI_YAML_MAPPED="REVENUECAT_ANDROID_KEY")
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+
+
 class PublishRefusalTests(unittest.TestCase):
     def setUp(self):
         self.box = Sandbox(stub_publish=False)
@@ -585,13 +656,13 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
             with self.subTest(secret=name):
                 gate = env[name].split("&&")[0]
                 self.assertEqual({t for t in TARGETS if f"'{t}'" in gate}, targets)
-        self.assertIn("secrets.FORGEJO_REGISTRY_TOKEN", env["REGISTRY_WRITE_TOKEN"])
+        self.assertIn("'FORGEJO_REGISTRY_TOKEN'", env["REGISTRY_WRITE_TOKEN"])
         self.assertIn("vars.PACKAGE_REGISTRY", env["PACKAGE_REGISTRY"])
         identity = steps[names.index("Release: prepare the ephemeral Apple Distribution signing identity")]["env"]
         for name in ("APPLE_DEVELOPMENT_P12_BASE64", "APPLE_DEVELOPMENT_P12_PASSWORD"):
-            self.assertEqual(identity[f"CI_{name}"], "${{ secrets.%s }}" % name)
+            self.assertEqual(identity[f"CI_{name}"], "${{ %s }}" % looked_up(name))
         for name in ("APPLE_INSTALLER_P12_BASE64", "APPLE_INSTALLER_P12_PASSWORD"):
-            self.assertEqual(identity[f"CI_{name}"], "${{ env.FLUTTER_TARGET == 'macos' && secrets.%s || '' }}" % name)
+            self.assertEqual(identity[f"CI_{name}"], "${{ env.FLUTTER_TARGET == 'macos' && %s || '' }}" % looked_up(name))
         check = steps[names.index("Release: refuse an already published version")]["env"]
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
         self.assertIn("inputs.kind == 'flutter'", job["env"]["FLUTTER_TARGET"])
@@ -602,13 +673,15 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         cases = {"owner/finance": "FINANCE_", "owner/directus": "DIRECTUS_", "owner/other": "",
                  "owner/finance-other": ""}  # a name that only starts like a listed one
 
-        def evaluate(expression, repository, variables):
+        def evaluate(expression, repository, variables, mapped=()):
             code = expression.strip().removeprefix("${{").removesuffix("}}").strip()
+            code = re.sub(r"fromJSON\(steps\.ci_yaml\.outputs\.secrets \|\| '\{\}'\)\.(\w+)", r"mapped['\1']", code)
             code = code.replace("&&", " and ").replace("||", " or ")
             code = re.sub(r"(vars|inputs|secrets)\.(\w+)", r"\1['\2']", code)
             return eval(code, {"contains": lambda text, part: part in text,
                                "format": lambda pattern, value: pattern.format(value),
                                "vars": collections.defaultdict(str, variables),
+                               "mapped": collections.defaultdict(str, mapped),
                                "inputs": {"repository": repository},
                                # every secret answers with its own name, so the result says which one was chosen
                                "secrets": collections.defaultdict(str, {n: n for n in declared})})
@@ -626,6 +699,12 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                                          f"{prefix}ANDROID_PLAY_UPLOAD_{name}")
                     self.assertEqual(evaluate(env["ANDROID_GOOGLE_SERVICES_JSON_BASE64"], repository, listed),
                                      "DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64" if prefix == "DIRECTUS_" else "")
+            # a name ci.yaml maps wins over both lists, and a mapped secret that is missing gets nothing
+            declared.add("XYZ")
+            for repository in cases:
+                key = "ANDROID_PLAY_UPLOAD_KEY_ALIAS"
+                self.assertEqual(evaluate(env[key], repository, listed, {key: "XYZ"}), "XYZ")
+                self.assertEqual(evaluate(env[key], repository, listed, {key: "NOT_THERE"}), "")
             # a listed repository whose secret is missing gets nothing (the step then fails), never another key
             declared = {n for n in declared if not n.startswith("FINANCE_")}
             for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):

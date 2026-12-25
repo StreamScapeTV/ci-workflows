@@ -45,8 +45,11 @@ def names() -> list:
 
 
 def secrets_in(value) -> set:
+    """The secrets named: secrets.NAME, and the default of secrets[<what ci.yaml maps> || 'NAME']."""
     text = json.dumps(value)
-    return set(re.findall(r"secrets\.([A-Z0-9_]+)", text)) | ({"<dynamic>"} if "secrets[" in text else set())
+    looked_up = re.findall(r"secrets\[([^\]]*)\]", text)
+    defaults = {re.findall(r"'([A-Z0-9_]+)'", inside)[-1] for inside in looked_up}
+    return set(re.findall(r"secrets\.([A-Z0-9_]+)", text)) | defaults
 
 
 class WorkflowStructure(unittest.TestCase):
@@ -393,7 +396,7 @@ class StageRunner(unittest.TestCase):
         self.output.touch()
         self.script_dir = self.tmp / "central-ci/scripts/ci/node"
         self.script_dir.mkdir(parents=True)
-        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py"):
+        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py", "ci_yaml.py"):
             shutil.copy(ROOT / "scripts/ci" / name, self.script_dir.parent / name)
 
     def stage_script(self, stage: str, body: str, directory: Path | None = None) -> None:

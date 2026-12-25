@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ci.yaml",
+  "description": "Which existing secret stands behind a standard secret name (docs/convention-ci.md, \"ci.yaml\"). Names only.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64": {
+          "$ref": "#/$defs/secretName"
+        },
+        "ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD": {
+          "$ref": "#/$defs/secretName"
+        },
+        "ANDROID_PLAY_UPLOAD_KEY_ALIAS": {
+          "$ref": "#/$defs/secretName"
+        },
+        "ANDROID_PLAY_UPLOAD_KEY_PASSWORD": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_DEVELOPMENT_P12_BASE64": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_DEVELOPMENT_P12_PASSWORD": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_DISTRIBUTION_P12_BASE64": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_DISTRIBUTION_P12_PASSWORD": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_INSTALLER_P12_BASE64": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_INSTALLER_P12_PASSWORD": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APPLE_TEAM_ID": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APP_STORE_CONNECT_API_KEY_P8_BASE64": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APP_STORE_CONNECT_ISSUER_ID": {
+          "$ref": "#/$defs/secretName"
+        },
+        "APP_STORE_CONNECT_KEY_ID": {
+          "$ref": "#/$defs/secretName"
+        },
+        "CLOUDFLARE_ACCOUNT_ID": {
+          "$ref": "#/$defs/secretName"
+        },
+        "CLOUDFLARE_API_TOKEN": {
+          "$ref": "#/$defs/secretName"
+        },
+        "DIRECTUS_LICENSE_KEY": {
+          "$ref": "#/$defs/secretName"
+        },
+        "DOCKERHUB_READ_TOKEN": {
+          "$ref": "#/$defs/secretName"
+        },
+        "DOCKERHUB_USERNAME": {
+          "$ref": "#/$defs/secretName"
+        },
+        "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64": {
+          "$ref": "#/$defs/secretName"
+        },
+        "REGISTRY_USERNAME": {
+          "$ref": "#/$defs/secretName"
+        },
+        "REGISTRY_WRITE_TOKEN": {
+          "$ref": "#/$defs/secretName"
+        },
+        "REVENUECAT_ANDROID_KEY": {
+          "$ref": "#/$defs/secretName"
+        },
+        "REVENUECAT_IOS_KEY": {
+          "$ref": "#/$defs/secretName"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "secretName": {
+      "type": "string",
+      "description": "The name of an existing secret, never a value",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    }
+  }
+}

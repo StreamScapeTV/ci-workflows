@@ -35,6 +35,11 @@ run_stage() {
     if test -n "${AUTH_HOME:-}"; then export HOME="${AUTH_HOME}"; fi
     if test -n "${GIT_CONFIG_PATH:-}"; then export GIT_CONFIG_GLOBAL="${GIT_CONFIG_PATH}" GIT_TERMINAL_PROMPT=0; fi
     export NSUnbufferedIO=YES
+    # ci.yaml (docs/convention-ci.md): a file that cannot be read, or a secret it names that this stage needs and lacks, fails
+    # the stage before its script. The release's secrets are checked by the workflow's own step, before any release step.
+    if test "${stage}" != release; then
+      python3 "${central}/scripts/ci/ci_yaml.py" require --github --kind "${KIND}" --stage "${stage}" || exit 1
+    fi
     "${script}"
   ) >> "${log}" 2>&1
   code=$?

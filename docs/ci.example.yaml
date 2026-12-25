@@ -1,0 +1,16 @@
+# Optional ci.yaml for the ROOT of a project's repository (docs/convention-ci.md, "ci.yaml"). Copy it only if the
+# project needs an override: without the file, or for a name that is not listed, the standard secret is used.
+#
+#   secrets:
+#     STANDARD_NAME: EXISTING_SECRET_NAME
+#
+# Left: the standard name the CI scripts read. Right: the name of a secret that already exists (a GitHub secret of
+# ci-workflows, a vault secret on a machine); any name, there is no naming rule. Names only: never write a value here.
+secrets:
+  # A RevenueCat key that is listed here is also built into a flutter app (--dart-define) by the shared release.
+  REVENUECAT_IOS_KEY: EXAMPLE_APP_REVENUECAT_IOS
+  REVENUECAT_ANDROID_KEY: EXAMPLE_APP_REVENUECAT_ANDROID
+  ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: XYZ
+  ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: EXAMPLE_APP_STORE_PASSWORD
+  ANDROID_PLAY_UPLOAD_KEY_ALIAS: EXAMPLE_APP_ALIAS
+  ANDROID_PLAY_UPLOAD_KEY_PASSWORD: EXAMPLE_APP_KEY_PASSWORD
