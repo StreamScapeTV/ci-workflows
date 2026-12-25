@@ -123,3 +123,7 @@ scripts:
   screenshots_bucket: scripts/ci/screenshots_bucket.py
   screenshots_publish: scripts/ci/screenshots_publish.py
   screenshots_names: scripts/ci/screenshots_names.py
+  screenshots_job: scripts/ci/screenshots_job.py
+  screenshots_scope: scripts/ci/screenshots_scope.py
+  screenshots_capture: scripts/ci/screenshots_capture.py
+  screenshots_state: scripts/ci/screenshots_state.py

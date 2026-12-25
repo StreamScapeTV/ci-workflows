@@ -46,9 +46,6 @@ class NameTests(unittest.TestCase):
                  {"step": 3, "route": "/a", "actions": [{"do": "shot", "name": "x"}]}, {"step": 4, "route": "/b"}]
         self.assertEqual([p[2] for p in shows("a.png", steps)], [1, 2])
 
-    def test_the_names_are_not_switched_on_before_agent_state_reads_them(self):
-        self.assertFalse(names.NAMES_OF_NS_55_3)
-
 
 if __name__ == "__main__":
     unittest.main()

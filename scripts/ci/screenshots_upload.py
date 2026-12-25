@@ -4,8 +4,8 @@
     screenshots_upload.py OUT_DIR [--whole] [--project P] [--commit SHA] [--issue KEY]
     screenshots_upload.py --check [--project P]
 
-``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/<route>.png`` (the names of NS-55.3 once
-screenshots_names.NAMES_OF_NS_55_3 is on); the picture that was there goes to the same path below
+``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/`` under its name of NS-55.3
+(screenshots_names.picture_name); the picture that was there goes to the same path below
 ``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names for each picture the commit and
 its time, when it was uploaded, its sha256 and size and its route, state, step, action and appearance. ``--whole``: the
 run drew every screen, so the pictures of screens it did not draw are moved to ``screenshots-previous/``. A device without
@@ -36,6 +36,7 @@ import re
 import subprocess
 import sys
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,12 +44,20 @@ import screenshots_names as names  # noqa: E402
 from screenshots_bucket import CURRENT, PREVIOUS, Bucket, UploadError, sign  # noqa: E402,F401
 from screenshots_publish import Folder, Outcome, Picture  # noqa: E402
 
-DEVICES = ("iphone", "ipad", "android-phone", "android-tablet", "macos", "windows", "linux", "web")
+DEVICES = names.DEVICES
 # One part of a route: a name or a [value], the last one with its state after @ and the shot of a step after a second @.
 PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]+~-]+(@[A-Za-z0-9_-]+){0,2}")
 NAME = re.compile(r"(?!\.)[A-Za-z0-9_.-]+")
 ISSUE = re.compile(r"(?!\.)[A-Za-z0-9_.#-]{1,64}")
 FACTS = ("route", "state", "step", "action", "appearance")
+
+
+@dataclass
+class Uploaded:
+    """What an upload did: a report entry for each picture that is in the bucket, a line for each that failed."""
+
+    pictures: list = field(default_factory=list)
+    failed: list = field(default_factory=list)
 
 
 def safe_picture(route: str) -> bool:
@@ -75,13 +84,16 @@ def folders(project: str, device: str, issue: str) -> tuple[str, str]:
     return f"{CURRENT}/{project}/{device}", f"{PREVIOUS}/{project}/{device}"
 
 
-def named(device: str, files: dict, steps: list, previous: str) -> tuple[dict, set]:
+def named(device: str, files: dict, steps: list, previous: str, appearances: list | None = None) -> tuple[dict, set]:
     """Every name of one device before anything is uploaded: name to Picture, and the names of before that a new one
     replaces. Two different pictures with one name stop the upload."""
     pictures, sources, before = {}, {}, set()
     for file, local in files.items():
         body = local.read_bytes()
-        described = names.described(file, steps)
+        described = names.described(file, steps, device)
+        if appearances is not None and described[0]["appearance"] not in appearances:
+            print(f"screenshots: {device}/{file} is left out, the job does not draw this appearance")
+            continue
         if not names.NAMES_OF_NS_55_3 and len(described) > 1:
             described = [{**described[0], "step": None}]  # one file, one name: a number several steps share is none
         for facts in described:
@@ -100,8 +112,13 @@ def named(device: str, files: dict, steps: list, previous: str) -> tuple[dict, s
     return pictures, before - set(pictures)
 
 
-def removals(pictures: dict, before: set, whole: bool):
-    """What the index of now says is gone: after a run of every screen all it did not draw, else only old names."""
+def appearance_of(name: str, entry: dict) -> str:
+    return entry.get("appearance") or ("dark" if "@dark" in name or "__dark" in name else "light")
+
+
+def removals(pictures: dict, before: set, whole: bool, appearances: list | None = None):
+    """What the index of now says is gone: after a run of every screen all it did not draw, else only old names. A
+    walker's picture stays, and so does one of an appearance the run did not draw."""
     def gone(index: dict) -> list:
         for name, picture in pictures.items():
             entry = index["pictures"].get(name) or {}
@@ -110,16 +127,22 @@ def removals(pictures: dict, before: set, whole: bool):
                 raise UploadError(f"one name for two pictures: {name} is in the index with another {', '.join(other)} "
                                   f"({', '.join(str(entry[f]) for f in other)})")
         known = {*index["pictures"], *index["claims"]}
-        return sorted(n for n in (known if whole else known & before) if n not in pictures and safe_picture(n))
+        kept = {n for n in known if n.endswith("__walk.png") or appearances is not None
+                and appearance_of(n, index["pictures"].get(n) or {}) not in appearances}
+        return sorted(n for n in ((known - kept) if whole else known & before) if n not in pictures and safe_picture(n))
     return gone
 
 
 def upload_device(bucket, project: str, device: str, files: dict, commit: str, committed_at: str, whole: bool,
-                  issue: str, steps: list) -> Outcome:
+                  issue: str, steps: list, appearances: list | None, done: Uploaded) -> Outcome:
     current, previous = folders(project, device, issue)
-    pictures, before = named(device, files, steps, previous)
+    pictures, before = named(device, files, steps, previous, appearances)
     folder = Folder(bucket, current, previous, {"project": project, "device": device}, commit, committed_at)
-    return folder.publish(pictures, removals(pictures, before, whole and not issue))
+    outcome = folder.publish(pictures, removals(pictures, before, whole and not issue, appearances))
+    done.pictures += [{"key": f"{current}/{n}", "sha256": pictures[n].sha256, "size": len(pictures[n].body),
+                       "device": device, **pictures[n].facts} for n in outcome.uploaded]
+    done.failed += [f"{device}/{n}: {why}" for n, why in outcome.failed.items()]
+    return outcome
 
 
 def check(project: str, environ) -> None:
@@ -183,23 +206,28 @@ def commit_time(commit: str) -> str:
 
 
 def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: str = "", committed_at: str = "",
-           steps: list | None = None) -> int:
-    """Upload every device of ``out``; the number of pictures that were uploaded. UploadError when one failed."""
+           steps: list | None = None, devices: list | None = None, appearances: list | None = None,
+           done: Uploaded | None = None) -> int:
+    """Upload every device of ``out``, those of ``devices`` and ``appearances`` alone when given; the number of pictures
+    that were uploaded, each also noted in ``done``. UploadError when one failed."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise UploadError("no commit: run this in the checkout the pictures were drawn from")
-    devices = {}
+    drawn, done = {}, done or Uploaded()
     for folder in sorted(p for p in out.iterdir() if p.is_dir()):
         if folder.name not in DEVICES:
             raise UploadError(f"{folder.name} is not a device (NS-55.3)")
-        if found := pictures_of(folder):
-            devices[folder.name] = found
-    if not devices:
+        if devices is not None and folder.name not in devices:
+            print(f"screenshots: {folder.name} is left out, the job does not draw this device")
+        elif found := pictures_of(folder):
+            drawn[folder.name] = found
+    if not drawn:
         print("screenshots: no picture was drawn, nothing to upload")
         return 0
     committed_at = committed_at or commit_time(commit)
     bucket, uploaded, failed = Bucket(environ), 0, []
-    for device, files in devices.items():
-        outcome = upload_device(bucket, project, device, files, commit, committed_at, whole, issue, steps or [])
+    for device, files in drawn.items():
+        outcome = upload_device(bucket, project, device, files, commit, committed_at, whole, issue, steps or [],
+                                appearances, done)
         uploaded += len(outcome.uploaded)
         print(f"screenshots: {len(outcome.uploaded)} pictures uploaded to {folders(project, device, issue)[0]}/")
         for name in outcome.later:

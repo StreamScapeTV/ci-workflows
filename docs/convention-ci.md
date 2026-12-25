@@ -69,28 +69,65 @@ A project's own `.ci/<step>.sh` gets `CI_REPORT_FILE` and `CI_REPORT_TOOL` (the 
 job per target like `ui-test`: `<kind>-screenshots.yml` (flutter, xcode, gradle) with `options.product_target`, and the
 routes asked for in `options.test_selectors` (none: every screen). `scripts/ci/screenshots.sh` does the work for all kinds.
 
-**Steps of a walkthrough** (NS-55.8): `options.screenshot_steps` is a list of `{step, route, actions, target}`, where `do`
-of an action is `tap`, `long_press`, `type`, `scroll`, `back`, `wait` or `shot`. The script writes it to a JSON file and
-names it in `SCREENSHOT_STEPS`; the project's script then does those steps instead of the whole tour and writes
-`<device>/<route>@<step>-<shot>.png` (a step without actions: `<device>/<route>.png`). An action that finds nothing fails
-its step and is named in the `FAIL` line. Nothing is moved away as gone after such a run.
+**The job** (`scripts/ci/screenshots_job.py`, NS-55.11 to NS-55.13): with `CI_SCREENSHOT_JOB` (the Agent State job id;
+on GitHub the request id), `AGENT_STATE_URL` and `AGENT_STATE_KEY` it reads once (`get_capture_inventory`), draws,
+uploads and reports once (`report_capture`: the pictures that were uploaded, with their sha256 and size, and what a scan
+found). A refused read or report fails the job with its reason. Without them (an older client) it draws and uploads as
+before, and the scope `missing`, `kind` and `discover` are refused. The client hands the key to a script that names
+`AGENT_STATE_KEY`, which each `<kind>/screenshots.sh` does.
+
+**What is drawn** (`scripts/ci/screenshots_scope.py`) follows `options.scope`, `devices`, `appearances`, `kind` and
+`discover`. A target draws its own devices alone (`ios`: `iphone`, `ipad`; `android`: `android-phone`,
+`android-tablet`; `macos`, `windows`, `linux`, `web`: itself); pictures of another device or appearance are not uploaded.
+
+| Scope | Runs of the project's script |
+|---|---|
+| `full` | one without routes (every screen); with a job then one with the steps that have actions, and those with a state whose picture the first run did not write |
+| `routes` | one with the routes asked for (`options.test_selectors`) |
+| `steps` (also of an issue or walk) | one with the steps in `SCREENSHOT_STEPS` |
+| `missing` | only what has no picture in the index: runs with those routes or steps and those devices and appearances; none when nothing is missing ("nothing to draw") |
+
+A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
+steps are all of other targets (a run of every screen still draws what the project's script draws).
+
+With `kind` only the pictures of the steps of that kind are drawn, in every scope. A run of every screen moves pictures
+that are gone to `screenshots-previous/`; it keeps those of walkers and of an appearance it did not draw, and a run with
+`kind` moves nothing.
 
 **The project's script** is its tracked executable `tools/screenshots.sh TARGET OUT_DIR [ROUTE...]`. It draws with made-up
 data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `ipad`, `android-phone`, `android-tablet`,
 `macos`, `windows`, `linux`, `web`; the route's parts are folders (`settings/about.png`, `/` is `index.png`, a value is
-`[name]`) and a state follows `@`. For every screen that fails it prints one line `FAIL <device>/<route>.png: <why>` and
-exits non-zero, keeping the other pictures. Without the script the stage is skipped (exit 78). `TARGET` is
-`options.product_target`, else `android` (flutter, gradle) or `ios` (xcode).
+`[name]`), a state follows `@` and a dark picture ends `@dark.png`. For every screen that fails it prints one line
+`FAIL <device>/<route>.png: <why>` and exits non-zero, keeping the other pictures. Without the script the stage is skipped
+(exit 78). `TARGET` is `options.product_target`, else `android` (flutter, gradle) or `ios` (xcode). It gets no key.
+
+- `--supports`: the script prints, separated by spaces or lines, what it can do of `missing`, `routes`, `steps`,
+  `devices`, `appearances`, `discover`, and exits 0 without drawing. A script whose text does not contain `--supports` is
+  not asked and counts as `routes steps`. A job that needs a word the script does not print is refused before anything is
+  drawn: `missing` (the script draws exactly the routes or steps, devices and appearances it is given), `devices` (the
+  job's devices are fewer than the target's), `appearances` (anything but `light` alone), `discover`, `routes` and `steps`.
+- `SCREENSHOT_DEVICES`, `SCREENSHOT_APPEARANCES`: space-separated; unset when the job names none.
+- `SCREENSHOT_STEPS`: a JSON file of `{step, route, actions, state, device, control, target}`; the script then does those
+  steps instead of the tour and writes `<device>/<route>@<step>-<shot>.png` (a step without actions: `<device>/<route>.png`,
+  its state as `@<state>`). `do` of an action is `tap`, `long_press`, `type`, `scroll`, `swipe`, `back`, `wait` or `shot`
+  (NS-55.8). An action that finds nothing fails its step and is named in the `FAIL` line.
+- `SCREENSHOT_DISCOVERY` (set for a scan, NS-55.12): the script writes this file, `{"devices": {"<device>": {"complete":
+  true, "routes": [{"route", "title", "controls": [{"control", "state", "kind"}], "unreached": [{"control", "why"}]}]}}}`.
+  A control is its accessibility id (`A-Z a-z 0-9 _ . -`, at most 128), `kind` `ui` or `feature`, `why` one of `hidden`,
+  `disabled`, `needs_permission`, `not_safe`, `not_reached`. The script taps only controls it marks as safe (navigation,
+  tabs, open and close), never one that deletes, sends, pays or signs out, nor one it does not know; it lists such a
+  control in `controls` and in `unreached` as `not_safe`. The side navigation is listed at `/` alone. `complete` is true
+  when every screen of the device was scanned.
 
 **Only the shared stage** draws: a project's `.ci/screenshots.sh` is not used, because the stage's step has the bucket's
 key and the project's code never gets it (NS-55.5). The project's part is `tools/screenshots.sh` alone.
 
-**Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<route>.png`; the picture that was there
+**Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<name of NS-55.3>`; the picture that was there
 is first copied to the same path below `screenshots-previous/`; `index.json` of each device names for every picture the
 commit and its time (`commit`, `committed_at`), when it was uploaded (`uploaded`, also `at`), `sha256`, `size`, `route`,
-`state`, `step`, `action` and `appearance`; an older entry has only `commit` and `at`. A picture that cannot be uploaded is
+`state`, `step`, `action`, `device` and `appearance`; an older entry has only `commit` and `at`. A picture that cannot be uploaded is
 named on a `FAIL upload` line and fails the stage; the others are uploaded. No picture is downloaded. A run of every screen that drew all of them also moves the pictures of screens that are gone to
-`screenshots-previous/`. The project is `options.project`, else the repository's name. The bucket is the transport
+`screenshots-previous/`. The project is that of the job (the one read), else `options.project`, else the repository's name. The bucket is the transport
 one, which holds logs and releases too: the script writes, copies and deletes only below `screenshots/` and
 `screenshots-previous/` and lists nothing. Its values `S3_ENDPOINT`, `S3_BUCKET`, `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
 `S3_GITHUB_TRANSPORT_SECRET_KEY` reach the script step of this stage alone (on a machine: the job's environment), never the
@@ -101,8 +138,11 @@ a picture, and takes its notes out at the end. The note of a job that died holds
 that commit or a later one takes it over. There is no conditional delete: a picture that a run of every screen removes in
 the same moment another job writes it is reported and missing again, never named by the index.
 
-**Names of NS-55.3** (`screenshots_names.py`, examples in `tests/fixtures/screenshot_names.json`): built and tested, not
-yet used for the upload; `NAMES_OF_NS_55_3` there turns them on once Agent State reads them.
+**Names of NS-55.3** (`screenshots_names.py`, examples in `tests/fixtures/screenshot_names.json`): the upload gives
+each picture `<route folders>/<route>__<action>[__state-<state>][__step-<number>][__dark].png`, as Agent State does. The
+name of an action (a shot) is lower-case words with single `_`; another one fails the upload. A picture stored under
+its name of before stays readable through the index until the same picture is uploaded again, which moves it to
+`screenshots-previous/`.
 
 Before anything is drawn, `screenshots_upload.py --check` writes, reads, copies and
 deletes one small object of its own, so a key that may not do this fails the stage at once.
