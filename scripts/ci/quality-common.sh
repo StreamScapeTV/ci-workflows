@@ -108,7 +108,7 @@ quality_run() {
     quality_record "${name}" skipped "" "" "${format}" "${tool[0]} is not installed"
     return 0
   fi
-  version="$({ "${tool[@]}" --version 2>/dev/null || "${tool[@]}" version 2>/dev/null; } | head -n 1)" || true
+  version="$({ "${tool[@]}" --version 2>/dev/null || "${tool[@]}" version 2>/dev/null; } | grep -Eo '[0-9]+(\.[0-9]+)+' | head -n 1)" || true
   raw="${QUALITY_OUT}/raw/${name}${QUALITY_PART:+.${QUALITY_PART}}.out"
   echo "quality: ${name}${QUALITY_PART:+ (${QUALITY_PART})} running (${version:-version unknown})"
   "${tool[@]}" "$@" > "${raw}" || code=$?
