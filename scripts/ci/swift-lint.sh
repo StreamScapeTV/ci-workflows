@@ -38,7 +38,8 @@ report sarif "${report_dir}/swiftlint.sarif" --tool swiftlint
 format_lint() {
   local folder
   for folder in ${format}; do
-    test -n "$(git ls-files -- "${folder}")" || fail "ci.yaml: lint.swift_format names ${folder}, which holds no tracked file"
+    git ls-files -- "${folder}" | grep '\.swift$' > /dev/null \
+      || fail "ci.yaml: lint.swift_format names ${folder}, which holds no tracked .swift file"
   done
   echo "lint: swift format lint --strict ${format}"
   run_tool swift format lint --strict --recursive ${format} 2> "${report_dir}/swift-format.txt"

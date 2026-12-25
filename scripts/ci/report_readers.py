@@ -257,12 +257,29 @@ def xcresult(*query: str) -> dict:
     return json.loads(out.stdout)
 
 
-def read_xcresult(path: Path, args) -> tuple:
+def xcresult_parts(path: Path) -> list:
     if path.is_dir():
-        parts = [xcresult("build-results", "--path", str(path)),
-                 xcresult("test-results", "tests", "--path", str(path))]
-    else:  # the JSON xcresulttool printed
-        parts = [json.loads(path.read_text(encoding="utf-8"))]
+        return [xcresult("build-results", "--path", str(path)), xcresult("test-results", "tests", "--path", str(path))]
+    return [json.loads(path.read_text(encoding="utf-8"))]  # the JSON xcresulttool printed
+
+
+def executed(path: Path) -> dict:
+    """{test bundle: the tests it executed, skipped ones not counted} of a result."""
+    ran: dict = {}
+    pending = [(node, "") for part in xcresult_parts(path) for node in part.get("testNodes") or []]
+    while pending:
+        node, bundle = pending.pop()
+        kind = node.get("nodeType", "")
+        if kind.endswith("test bundle"):
+            bundle = node.get("name", "")
+        if kind == "Test Case" and node.get("result") != "Skipped":
+            ran[bundle] = ran.get(bundle, 0) + 1
+        pending += [(child, bundle) for child in node.get("children") or []]
+    return ran
+
+
+def read_xcresult(path: Path, args) -> tuple:
+    parts = xcresult_parts(path)
     found, tests = [], None
     for part in parts:
         for key, level in (("errors", "error"), ("warnings", "warn"), ("analyzerWarnings", "warn")):

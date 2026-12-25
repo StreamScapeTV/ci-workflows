@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Xcode release of the project in the folder ci.yaml xcode.folder names or xcode-common.sh finds, which holds its
-# ExportOptions.plist. Scheme CI_SCHEME, else the only shared one. CI_VERSION 1.2.3_45 is version 1.2.3, build 45.
+# Xcode release of the project in the folder ci.yaml xcode.folder names, else whose ExportOptions.plist is at the
+# repository root or in the one folder that has it (App/ExportOptions.plist). Scheme CI_SCHEME, else the only shared one. CI_VERSION 1.2.3_45 is version 1.2.3, build 45.
 # On a GitHub runner: archive and App Store export into CI_OUT/dist, which the workflow's publish step uploads.
 # On a machine: archive with the signed-in Xcode account (team APPLE_TEAM_ID when given), then ../publish/testflight.sh.
 set -euo pipefail
 . "$(dirname "$0")/../xcode-common.sh"
 p="$(cd "$(dirname "$0")/../publish" && pwd)"
-xcode_setup; xcode_enter
+xcode_setup; xcode_enter_release
 s="$(xcode_scheme)"; a="${CI_OUT}/App.xcarchive"
 b="${CI_BUILD_NUMBER:-}"; [[ "${CI_VERSION}" != *_* ]] || b="${b:-${CI_VERSION##*_}}"
 u=""; test "${GITHUB_ACTIONS:-}" = true || u=-allowProvisioningUpdates

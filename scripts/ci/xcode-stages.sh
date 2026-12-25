@@ -52,9 +52,10 @@ xcode_test_stage() {
   if test -n "$(xcode_yaml get xcode.packages)"; then
     read -r -a selected <<< "${CI_TEST_SELECTORS:-}" || true
     xcode_packages_prepare "${selected[@]+"${selected[@]}"}"
-    while IFS= read -r target; do only+=("-only-testing:${target}"); done <<< "${xcode_tests}"
+    while IFS=$'\t' read -r _ target; do only+=("-only-testing:${target}"); done <<< "${xcode_tests}"
     xcode_packages_run build-for-testing "${report_dir}/build.xcresult"
     test "${tool_code}" != 0 || xcode_packages_run test-without-building "${report_dir}/test.xcresult" "${only[@]+"${only[@]}"}" -parallel-testing-enabled NO
+    test "${tool_code}" != 0 || xcode_packages_ran "${report_dir}/test.xcresult" ${selected[@]+--each}
   else
     xcode_enter
     s="$(xcode_scheme)"; d="$(xcode_destination)"

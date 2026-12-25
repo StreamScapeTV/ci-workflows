@@ -26,6 +26,7 @@ file, or for a section or key it does not list, nothing changes. A value of a se
         a machine's job: set each mapped standard variable from the named job secret, check, then run COMMAND.
         CI_YAML_JOB_SECRETS holds the names of the secrets the job was handed.
     ci_yaml.py get SECTION.KEY [--dir D]            the value of a key, a list one per line, empty without one
+    ci_yaml.py check --kind K --stage S [--dir D]   fail for a file that cannot be read or a section of another kind
     ci_yaml.py folder [--dir D]                     where the Xcode project lies ("." for the root)
     ci_yaml.py builds [--configuration C] [--target T] [--dir D]   the builds of xcode.build, "CONFIGURATION<tab>DESTINATION"
     ci_yaml.py store [--dir D]                      the variables that hold a store's upload credential, one per line
@@ -273,7 +274,7 @@ def mapped_env(mapping: dict, env: dict) -> dict:
 
 def arguments(argv: list) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="ci_yaml.py")
-    parser.add_argument("action", choices=("names", "require", "defines", "exec", "get", "store", "folder", "builds"))
+    parser.add_argument("action", choices=("names", "require", "defines", "exec", "get", "store", "folder", "builds", "check"))
     parser.add_argument("key", nargs="?", default="")
     parser.add_argument("--dir", default=".")
     parser.add_argument("--kind", default="")
@@ -293,7 +294,9 @@ def _refuse_other_kinds(document: dict, kind: str, stage: str) -> None:
     """A section on a project of another kind would be skipped in silence, and its checks with it."""
     for section in STAGE_SECTIONS.get(stage, ()):
         if kind and kind not in KINDS[section] and document[section]:
-            raise CiYamlError(f"{FILE}: {section}: is for a {' or '.join(KINDS[section])} project, this one is {kind}")
+            article = "an" if KINDS[section][0] == "xcode" else "a"
+            kinds = " or ".join(KINDS[section])
+            raise CiYamlError(f"{FILE}: {section}: is for {article} {kinds} project, this one is {kind}")
 
 
 def _xcode(args: argparse.Namespace, document: dict) -> None:
@@ -321,6 +324,8 @@ def _print(args: argparse.Namespace, document: dict) -> int | None:
             raise CiYamlError(f"ci_yaml.py get: unknown key {args.key!r}")
         value = document[section].get(key, "")
         print("\n".join(value) if isinstance(value, list) else value)
+    elif args.action == "check":
+        pass
     elif args.action in ("folder", "builds"):
         _xcode(args, document)
     else:

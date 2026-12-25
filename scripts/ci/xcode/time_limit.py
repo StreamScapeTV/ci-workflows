@@ -3,68 +3,121 @@
 
     time_limit.py --seconds N [--report FILE] -- COMMAND...
 
-The output is copied line by line. A command still running after N seconds is stopped with everything it started, the
-last test that started and the last output line are printed and written as a report line, and the exit code is 124.
+The output is copied as it comes. The command gets a process group of its own, so that all it started can be stopped. A
+command still running after N seconds is stopped: SIGTERM to the group, then SIGKILL once the group had GRACE seconds; the
+last test that started and the last output line are printed and written as a report line, and the exit code is 124. A
+cancel signal is passed on and the group is killed CANCEL_GRACE later, before the agent client kills the job (3 seconds).
+The end of the command ends the call, whoever still holds its output.
 """
 from __future__ import annotations
 
 import argparse
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
-import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import report_lines  # noqa: E402
 
 # "Test Case '-[A b]' started.", "Test case 'A.b()' started", "Test b() started."; not a suite or the whole run
-STARTED = re.compile(r"\bTest (?!Suite\b|run\b).*\bstarted\b")
-GRACE = 10  # seconds between the polite stop and the kill
+STARTED = re.compile(r"\bTest (?![Ss]uite\b|run\b).*\bstarted\b")
+GRACE, CANCEL_GRACE = 10, 1.5  # seconds between the polite stop and the kill
+DRAIN = 5  # the longest the output is still read after the command ended
+POLL = 0.1
 
 
-def stop(process: subprocess.Popen, sign: int) -> None:
+def stop(group: int, sign: int) -> None:
     try:
-        os.killpg(process.pid, sign)
-    except ProcessLookupError:
+        os.killpg(group, sign)
+    except (ProcessLookupError, PermissionError):  # macOS says the second of a group of ended processes
         pass
 
 
-def run(command: list, seconds: int) -> tuple:
-    """(exit code, last test that started, last output line, whether the limit ended it)."""
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    expired = threading.Event()
-    kill = threading.Timer(seconds + GRACE, stop, (process, signal.SIGKILL))
+def alive(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
 
-    def expire() -> None:
-        if process.poll() is None:
-            expired.set()
-        stop(process, signal.SIGTERM)
 
-    def cancelled(sign: int, _frame) -> None:  # the job is stopped: its processes are in a group of their own
-        stop(process, sign)
+class Output:
+    """Copies the output and remembers the last line and the last test that started."""
 
-    for sign in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sign, cancelled)
-    timers = (threading.Timer(seconds, expire), kill)
-    for timer in timers:
-        timer.daemon = True
-        timer.start()
-    test, last = "none", "(no output)"
-    for raw in process.stdout:
-        sys.stdout.buffer.write(raw)
-        sys.stdout.buffer.flush()
+    def __init__(self) -> None:
+        self.test, self.last, self.rest = "none", "(no output)", b""
+
+    def add(self, chunk: bytes) -> None:
+        try:
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        except OSError:  # the reader of a cancelled job is gone; the group still has to be killed
+            pass
+        *lines, self.rest = (self.rest + chunk).split(b"\n")
+        for line in lines:
+            self._seen(line)
+
+    def close(self) -> None:
+        self._seen(self.rest)
+
+    def _seen(self, raw: bytes) -> None:
         text = raw.decode("utf-8", "replace").strip()
         if text:
-            last = text
+            self.last = text
             if STARTED.search(text):
-                test = text
-    code = process.wait()
-    for timer in timers:
-        timer.cancel()
-    return code, test, last, expired.is_set()
+                self.test = text
+
+
+class Call:
+    def __init__(self, command: list, seconds: int) -> None:
+        self.cancelled, self.expired = 0, False
+        self.kill_at = None  # when the group is killed, once it was asked to stop
+        self.killed = False
+        for sign in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sign, self._cancel)
+        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+        self.limit = time.monotonic() + seconds
+
+    def _cancel(self, sign: int, _frame) -> None:
+        self.cancelled = self.cancelled or sign
+
+    def _stop_when_due(self, ended: bool) -> None:
+        now, group = time.monotonic(), self.process.pid
+        if self.cancelled and (self.kill_at is None or self.kill_at > now + CANCEL_GRACE):
+            stop(group, self.cancelled)
+            self.kill_at = now + CANCEL_GRACE
+        elif self.kill_at is None and not ended and now >= self.limit:
+            self.expired = True
+            stop(group, signal.SIGTERM)
+            self.kill_at = now + GRACE
+        if not self.killed and self.kill_at is not None and now >= self.kill_at:
+            stop(group, signal.SIGKILL)
+            self.killed = True
+
+    def run(self) -> Output:
+        output, pipe, open_, drain_until = Output(), self.process.stdout.fileno(), True, None
+        while True:
+            ended = self.process.poll() is not None
+            self._stop_when_due(ended)
+            ready = bool(select.select([pipe] if open_ else [], [], [], POLL)[0])
+            if ready:
+                chunk = os.read(pipe, 65536)
+                open_ = bool(chunk)
+                output.add(chunk)
+            stopping = self.kill_at is not None and not self.killed and alive(self.process.pid)
+            if ended and not stopping:
+                drain_until = drain_until or time.monotonic() + DRAIN
+                if not ready or time.monotonic() > drain_until:
+                    output.close()
+                    return output
 
 
 def main(argv: list) -> int:
@@ -73,10 +126,15 @@ def main(argv: list) -> int:
     parser.add_argument("--report", default="")
     split = argv.index("--")
     args = parser.parse_args(argv[:split])
-    code, test, last, expired = run(argv[split + 1:], args.seconds)
-    if not expired:
+    call = Call(argv[split + 1:], args.seconds)
+    output = call.run()
+    if call.cancelled:
+        return 128 + call.cancelled
+    code = call.process.returncode
+    if not call.expired:
         return code if code >= 0 else 128 - code
-    message = f"xcodebuild exceeded its limit of {args.seconds} seconds; last test started: {test}; last output: {last}"
+    message = (f"xcodebuild exceeded its limit of {args.seconds} seconds; last test started: {output.test}; "
+               f"last output: {output.last}")
     print(f"error: {message}", file=sys.stderr, flush=True)
     if args.report:
         os.environ["CI_REPORT_FILE"] = args.report

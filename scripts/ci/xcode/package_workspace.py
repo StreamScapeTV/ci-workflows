@@ -5,15 +5,16 @@ packages and runs their test targets; it resolves the versions the packages' tra
 
     package_workspace.py --root DIR --workspace DIR.xcworkspace [PACKAGE...]
 
-The arguments are the packages a test request names (default: every package). Prints the test targets, one per line.
+The arguments are the packages a test request names (default: every package). Prints "PACKAGE<tab>TEST TARGET" lines.
+The targets, platforms and dependencies are those `swift package dump-package` reads from the manifest.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,7 +24,7 @@ import ci_yaml_xcode  # noqa: E402
 from ci_yaml_names import CiYamlError  # noqa: E402
 
 SCHEME = "PackageTests"
-TARGET = re.compile(r'\.(target|testTarget)\(\s*name:\s*"([^"]+)"')
+KINDS = {"regular": "target", "test": "testTarget"}  # what the scheme builds and tests, by the type of a target
 
 
 def chosen(listed: list, selectors: list) -> list:
@@ -34,29 +35,57 @@ def chosen(listed: list, selectors: list) -> list:
     return [package for package in listed if not named or package in named]
 
 
-def targets_of(root: Path, package: str) -> list:
+def manifest_of(root: Path, package: str, scratch: Path) -> dict:
+    done = subprocess.run(["swift", "package", "--package-path", str(root / package), "--scratch-path", str(scratch),
+                           "dump-package"], capture_output=True, text=True, check=False)
+    try:
+        if done.returncode:
+            raise ValueError((done.stderr.strip() or f"exit {done.returncode}").splitlines()[-1])
+        manifest = json.loads(done.stdout)
+        return {"platforms": [p["platformName"] for p in manifest["platforms"]],
+                "targets": [(t["type"], t["name"]) for t in manifest["targets"]],
+                "remote": [d["identity"] for entry in manifest["dependencies"] for source, found in entry.items()
+                           if source != "fileSystem" for d in found]}
+    except (ValueError, KeyError, TypeError) as error:
+        raise CiYamlError(f"{package} cannot be read (swift package dump-package): {error}") from None
+
+
+def targets_of(package: str, manifest: dict) -> list:
     """(kind, name) of the targets of a package that declares macOS and a test target."""
-    manifest = (root / package / "Package.swift").read_text(encoding="utf-8")
-    if ".macOS(" not in manifest:
+    if "macos" not in manifest["platforms"]:
         raise CiYamlError(f"{package} declares no macOS platform: package tests run on macOS")
-    found = TARGET.findall(manifest)
+    found = [(KINDS[kind], name) for kind, name in manifest["targets"] if kind in KINDS]
     if not any(kind == "testTarget" for kind, _ in found):
-        raise CiYamlError(f"{package} declares no .testTarget with a literal name")
+        raise CiYamlError(f"{package} declares no test target")
     return found
 
 
 def resolved_pins(root: Path, listed: list) -> dict | None:
-    """The pins of the Package.resolved files tracked below the listed packages, None without one."""
-    pins, version = {}, None
+    """The pins of the Package.resolved files tracked below the listed packages, None without one. Two files that pin
+    one dependency differently are refused: the one workspace has one version of it."""
+    pins, sources, version = {}, {}, None
     for path in sorted(ci_yaml_xcode.tracked(str(root))):
         below = any(package == "." or path.startswith(package + "/") for package in listed)
         if os.path.basename(path) != "Package.resolved" or not below:
             continue
         document = json.loads((root / path).read_text(encoding="utf-8"))
-        version = document.get("version", version)
+        version = max(version or 0, document.get("version", 1))
         for pin in document.get("pins", []):
-            pins.setdefault(pin["identity"], pin)
+            other = pins.setdefault(pin["identity"], pin)
+            sources.setdefault(pin["identity"], path)
+            if other.get("state") != pin.get("state"):
+                raise CiYamlError(f"{pin['identity']} is pinned differently in {sources[pin['identity']]} and {path}")
     return None if version is None else {"pins": [pins[key] for key in sorted(pins)], "version": version}
+
+
+def check_pinned(manifests: dict, pins: dict | None) -> None:
+    """With trusted plugins, a dependency nothing pins could bring any plugin along (NS-50.17: pinned packages)."""
+    have = {pin["identity"] for pin in (pins or {}).get("pins", [])}
+    for package, manifest in manifests.items():
+        loose = sorted(set(manifest["remote"]) - have)
+        if loose:
+            raise CiYamlError(f"{package} depends on {', '.join(loose)}, which no Package.resolved pins "
+                              "(xcode.package_plugins: trusted)")
 
 
 def reference(location: str, name: str) -> str:
@@ -79,9 +108,14 @@ def scheme_xml(targets: list) -> str:
             '</Testables></TestAction></Scheme>\n')
 
 
-def write(root: Path, workspace: Path, listed: list, selected: list) -> list:
-    """The workspace of the selected packages; returns their test targets."""
-    found = {package: targets_of(root, package) for package in selected}
+def write(root: Path, workspace: Path, listed: list, selected: list, trusted: bool) -> list:
+    """The workspace of the selected packages; returns their (package, test target) pairs."""
+    scratch = workspace.parent / "dump-package"
+    manifests = {package: manifest_of(root, package, scratch) for package in selected}
+    found = {package: targets_of(package, manifests[package]) for package in selected}
+    pins = resolved_pins(root, listed)
+    if trusted:
+        check_pinned(manifests, pins)
     shutil.rmtree(workspace, ignore_errors=True)
     schemes = workspace / "xcshareddata" / "xcschemes"
     schemes.mkdir(parents=True)
@@ -93,12 +127,11 @@ def write(root: Path, workspace: Path, listed: list, selected: list) -> list:
         f'<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0">{refs}</Workspace>\n', encoding="utf-8")
     targets = [(where[package], kind, name) for package in selected for kind, name in found[package]]
     (schemes / f"{SCHEME}.xcscheme").write_text(scheme_xml(targets), encoding="utf-8")
-    pins = resolved_pins(root, listed)
     if pins:
         swiftpm = workspace / "xcshareddata" / "swiftpm"
         swiftpm.mkdir()
         (swiftpm / "Package.resolved").write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
-    return [name for _, kind, name in targets if kind == "testTarget"]
+    return [(package, name) for package in selected for kind, name in found[package] if kind == "testTarget"]
 
 
 def main(argv: list) -> int:
@@ -109,12 +142,14 @@ def main(argv: list) -> int:
     args = parser.parse_args(argv)
     root = Path(args.root)
     try:
-        listed = ci_yaml_xcode.packages(args.root, ci_yaml.load(args.root)["xcode"])
-        tests = write(root, Path(args.workspace), listed, chosen(listed, args.packages))
+        settings = ci_yaml.load(args.root)["xcode"]
+        listed = ci_yaml_xcode.packages(args.root, settings)
+        tests = write(root, Path(args.workspace), listed, chosen(listed, args.packages),
+                      settings.get("package_plugins") == "trusted")
     except CiYamlError as error:
         print(error, file=sys.stderr)
         return 2
-    print("\n".join(tests))
+    print("".join(f"{package}\t{name}\n" for package, name in tests), end="")
     return 0
 
 

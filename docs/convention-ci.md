@@ -244,9 +244,9 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   `build.sh`, `test.sh`, `ui-test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
   `*.xcodeproj` (several: the step fails and names them). Tests run on `options.destination`, else macOS for the macOS
   target, else the first iPhone (Apple TV for tvos) of the newest installed simulator runtime.
-- **An xcode project needs no `.ci/release.sh`:** `ExportOptions.plist` lies in the folder of the project (the rule of
-  "Xcode projects in ci.yaml" below, for example `App/`); the scheme is `options.scheme`, else the only shared scheme
-  there; `APPLE_TEAM_ID`, when given, is the `DEVELOPMENT_TEAM`.
+- **An xcode project needs no `.ci/release.sh`:** the release runs in `xcode.folder` of ci.yaml, else where
+  `ExportOptions.plist` is: the root, else the one folder that has it (`App/`); the scheme is `options.scheme`, else the
+  only shared scheme there; `APPLE_TEAM_ID`, when given, is the `DEVELOPMENT_TEAM`.
 - **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
   build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
   exists other than the tag the release is built from. For the stores see "A repeated release" below. For OCI releases, the registry refuses an existing image or chart version.
@@ -380,16 +380,20 @@ lint:
 
 - **Folder.** `xcode.folder`; else the root when it has a `*.xcodeproj`, `*.xcworkspace` or `Package.swift`; else the
   only folder with a tracked `*.xcodeproj` (several: the step fails and names them), else the root. `build.sh`,
-  `test.sh`, `ui-test.sh` and `release.sh` use the same rule.
+  `test.sh` and `ui-test.sh` use this rule; `release.sh` uses `xcode.folder`, else the folder of `ExportOptions.plist`.
 - **Builds.** Without `build` the one build of the request's target. With it, a request with a `build_configuration` takes
   the lines of that configuration and a request for `ios`, `macos` or `tvos` those whose destination is of that platform
   (none left: the step fails). One derived data folder and compilation cache; each build has its own result bundle and
   report; the first failed build ends the stage.
 - **Package tests.** With `packages` the test stage builds one generated workspace (under `CI_OUT`, not in the checkout)
   once and runs all test targets on `platform=macOS`, one after another: no simulator is started. A `*` matches within one
-  path part. Each package declares `.macOS(` and a `.testTarget` with a literal name. The workspace pins the versions of
-  the `Package.resolved` files tracked below the packages. Test selectors are package paths. A Debug build of the build
-  stage compiles these tests too. `ui-test` is not changed by `packages`.
+  path part. Targets and platforms are what `swift package dump-package` reads: each package declares macOS and a test
+  target, and one that cannot be read fails by name. The workspace pins the versions of the `Package.resolved` files
+  tracked below the packages; two that pin one dependency differently fail. Test selectors are package paths; the run
+  must execute a test, with selectors each named package. A Debug build of the build stage compiles these tests too.
+  `ui-test` is not changed by `packages`.
+- **Plugins.** `package_plugins: trusted` needs a tracked `Package.resolved`, and with `packages` every remote dependency
+  of a tested package pinned in one below the packages.
 - **Limits.** A call that reaches `build_minutes` is stopped with everything it started, exit 124; the log and the report
   name the last test that started and the last output line. Without the keys there is no limit.
 - **Scripts.** `build.before` and `lint.also` run from the repository root (executable, else with `bash`) with

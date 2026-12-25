@@ -14,6 +14,10 @@ xcode_setup() {
   xcode_plugins="$(xcode_yaml get xcode.package_plugins)"
   xcode_minutes="$(xcode_yaml get xcode.build_minutes)"
   xcode_test_seconds="$(xcode_yaml get xcode.test_seconds)"
+  if test "${xcode_plugins}" = trusted && test -z "$(git ls-files -- '*Package.resolved')"; then
+    echo "ci.yaml: xcode.package_plugins: trusted needs a tracked Package.resolved: only pinned packages run their plugins" >&2
+    return 2
+  fi
 }
 
 # Enter the folder of the project (ci.yaml xcode.folder, else found: ci_yaml_xcode.py).
@@ -21,6 +25,15 @@ xcode_enter() {
   local folder
   folder="$(xcode_yaml folder)" || return
   cd "${folder:-.}" || return
+}
+
+# The release's folder: xcode.folder, else as before ci.yaml: the root when it has ExportOptions.plist, else the folder of
+# the one tracked ExportOptions.plist.
+xcode_enter_release() {
+  local given
+  given="$(xcode_yaml get xcode.folder)" || return
+  if test -n "${given}"; then xcode_enter; return; fi
+  test -f ExportOptions.plist || cd "$(dirname "$(git ls-files '*/ExportOptions.plist')")"
 }
 
 # The tracked script a key of ci.yaml names, run in the project's root; nothing without the key. It may write report
@@ -65,6 +78,15 @@ xcode_packages_prepare() {
   xcode_workspace="${CI_OUT}/package-tests.xcworkspace"
   xcode_tests="$(python3 "${xcode_ci_dir}/xcode/package_workspace.py" --root "${xcode_root}" \
     --workspace "${xcode_workspace}" "$@")" || return
+}
+
+# xcode_packages_ran <result> [--each]: fails the stage when the run executed no test (--each: none of a named package).
+xcode_packages_ran() {
+  local said
+  said="$(python3 "${xcode_ci_dir}/xcode/tests_ran.py" "$@" <<< "${xcode_tests}")" && return
+  echo "${said}" >&2
+  report line error --rule no-test "${said}"
+  tool_code=1
 }
 
 # xcode_packages_run <action> <result bundle> <arguments...>
