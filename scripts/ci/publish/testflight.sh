@@ -31,6 +31,7 @@ done
 keys="$(mktemp -d)"; trap 'rm -rf "${keys}"' EXIT
 key="${keys}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
 (umask 077 && printf '%s' "${APP_STORE_CONNECT_API_KEY_P8_BASE64}" | tr -d ' \r\n' | openssl base64 -d -A > "${key}")
+python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register < "${key}"  # the decoded key (NS-37.12)
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now="$(date +%s)"
 claims="$(printf '{"iss":"%s","iat":%s,"exp":%s,"aud":"appstoreconnect-v1"}' "${APP_STORE_CONNECT_ISSUER_ID}" "${now}" "$((now + 600))")"

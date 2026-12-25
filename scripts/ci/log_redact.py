@@ -36,6 +36,8 @@ WORD_BELOW = 4  # a shorter value or line is replaced only where it stands as a 
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b\n]*(?:\x07|\x1b\\)")
 CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # tab and the line ends stay
 CHUNK = 1 << 20
+# Where report_lines.py cut a field (its end quote follows) or a line: before the redactor saw it, perhaps within a value.
+CUT = re.compile(rb' \[cut\](?="|\r?\n?$)')
 # The Basic headers the setup makes from what it is given: (user variables or a fixed user, token variables).
 BASIC = (((), "x-access-token", ("SOURCE_TOKEN",)),
          (("REGISTRY_USERNAME", "REGISTRY_WRITE_USERNAME"), "", ("REGISTRY_TOKEN", "REGISTRY_READ_TOKEN")),
@@ -81,8 +83,9 @@ def forms(value: str) -> list[tuple[bytes, bool]]:
 
     for whole in {value, value.replace("\r\n", "\n"), value.strip()}:
         raw = whole.encode("utf-8", "replace")
-        add(whole, escaped(whole) + [urllib.parse.quote(raw, safe=""), urllib.parse.quote(raw, safe="!*'()"),
-                                     base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()])
+        padded = [base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()]
+        add(whole, escaped(whole) + [urllib.parse.quote(raw, safe=""), urllib.parse.quote(raw, safe="!*'()")]
+            + padded + [text.rstrip("=") for text in padded])
     lines = value.splitlines()
     if len(lines) > 1:
         for line in (line.strip() for line in lines):
@@ -92,10 +95,24 @@ def forms(value: str) -> list[tuple[bytes, bool]]:
     return list(found.items())
 
 
+def cut_value(data: bytes, end: int, needle: bytes) -> int:
+    """Where the start of ``needle``, at least WORD_BELOW of it, is what stands before ``end``; -1 when it is not."""
+    head = needle[:WORD_BELOW]
+    at = data.find(head, max(0, end - len(needle) + 1), end)
+    while at != -1:
+        if needle.startswith(data[at:end]):
+            return at
+        at = data.find(head, at + 1, end)
+    return -1
+
+
 def replace(data: bytes, needles: Iterable[tuple[bytes, bool]]) -> tuple[bytes, int]:
     """``data`` with every place a needle stands replaced; places that touch or overlap are one replacement."""
     spans = []
+    cuts = [mark.start() for mark in CUT.finditer(data)]
     for needle, word in needles:
+        if not word:  # a value cut short by the report: its first part stands before the mark
+            spans += [(at, end) for end in cuts if (at := cut_value(data, end, needle)) != -1]
         start = data.find(needle)
         while start != -1:
             end = start + len(needle)

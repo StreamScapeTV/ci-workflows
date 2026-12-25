@@ -48,6 +48,38 @@ class FormTests(unittest.TestCase):
             self.assertEqual(hidden([VALUE], f"a {form} b\n"), "a [REDACTED] b\n", form)
         self.assertEqual(log_redact.Redactor([VALUE])(report.encode()), b'level=error msg="got [REDACTED] here"')
 
+    def test_base64_without_its_padding_is_replaced(self):
+        value = "made-up-value-1"  # its base64 ends in padding
+        for padded in (base64.b64encode(value.encode()).decode(), base64.urlsafe_b64encode(value.encode()).decode()):
+            self.assertTrue(padded.endswith("="))
+            self.assertEqual(hidden([value], f"a {padded.rstrip('=')} b\n"), "a [REDACTED] b\n")
+
+    def test_a_report_field_cut_inside_a_value_keeps_no_start_of_it(self):
+        value = "made up secret of several words"
+        for message in ("x" * 480 + " then " + value, "got " + value):
+            line = report_lines.line_of(report_lines.finding("error", message)) if message.startswith("x") else \
+                'level=error test="t" msg="got made up sec [cut]"'
+            clean = log_redact.Redactor([value])(line.encode() + b"\n")
+            self.assertNotIn(b"made up", clean)
+            self.assertIn(b"[REDACTED] [cut]", clean)
+        self.assertEqual(hidden([value], "got made up sec [cut]\n"), "got [REDACTED] [cut]\n")
+        # long text that is the start of no value stays, spaces or not
+        for text in ('level=error msg="' + "y" * 490 + ' [cut]"\n', "got made up sec and more\n", "mad [cut]\n"):
+            self.assertEqual(hidden([value], text), text)
+
+    def test_a_decoded_private_key_is_hidden_line_by_line_once_registered(self):
+        pem = "-----BEGIN PRIVATE KEY-----\nTWFkZVVwS2V5TGluZU9uZQ\nTWFkZVVwS2V5TGluZVR3bw\n-----END PRIVATE KEY-----\n"
+        with tempfile.TemporaryDirectory() as folder:
+            register = Path(folder) / "register"
+            register.write_bytes(b"")
+            # as the shared scripts do right after they decode one
+            subprocess.run([sys.executable, str(SCRIPTS / "log_redact.py"), "register"], input=pem.encode(),
+                           env={**os.environ, "CI_LOG_SECRETS_FILE": str(register)}, check=True)
+            redactor = log_redact.Redactor([], str(register))
+            redactor.refresh()
+        for line in pem.splitlines():
+            self.assertEqual(redactor(f"  {line}\n".encode()), b"  [REDACTED]\n", line)
+
     def test_several_lines_each_line_and_the_escaped_whole(self):
         for line in ("first-made-up-line", "  second made-up line"):
             self.assertEqual(hidden([LINES], f"> {line}\n"), "> [REDACTED]\n" if line[0] != " " else ">   [REDACTED]\n")

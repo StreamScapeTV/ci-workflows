@@ -118,6 +118,7 @@ def _credentials() -> tuple[str, bytes, str, bytes, str, str]:
         p8 = base64.b64decode(api_encoded, validate=True)
     except (ValueError, binascii.Error):
         p8 = b""
+    log_redact.register(p8.decode("utf-8", "replace"))  # the decoded key (NS-37.12)
     return team, p12, password, p8, key_id, issuer
 
 

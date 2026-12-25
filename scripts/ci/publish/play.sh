@@ -16,8 +16,11 @@ fi
 test -n "${CI_PACKAGE_NAME}" || { echo "the Play package name is unknown (options.package_name)" >&2; exit 2; }
 test -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64:-}" || { echo "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 is required" >&2; exit 2; }
 GOOGLE_PLAY_SERVICE_ACCOUNT_JSON="$(printf '%s' "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64}" | tr -d ' \r\n' | openssl base64 -d -A)"
+# the decoded account and its key, each line hidden from here on (NS-37.12)
+printf '%s' "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON}" | python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register
 work="$(mktemp -d)"; trap 'rm -rf "${work}"' EXIT
 (umask 077 && jq -r .private_key <<<"${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON}" > "${work}/key.pem")
+python3 "$(dirname "${BASH_SOURCE[0]}")/../log_redact.py" register < "${work}/key.pem"
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now="$(date +%s)"
 claims="$(jq -nc --arg iss "$(jq -r .client_email <<<"${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON}")" --argjson now "${now}" \

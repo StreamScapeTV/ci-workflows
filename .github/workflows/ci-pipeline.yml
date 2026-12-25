@@ -792,6 +792,7 @@ jobs:
           if test -n "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}"; then
             google_services_path="${root}/google-services.json"
             (umask 077 && printf '%s' "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}" | base64 --decode > "${google_services_path}")
+            python3 central-ci/scripts/ci/log_redact.py register < "${google_services_path}"  # the decoded file (NS-37.12)
             test -s "${google_services_path}"
           fi
           {
