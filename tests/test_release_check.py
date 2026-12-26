@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -32,7 +31,8 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("checked, nothing uploaded: a release would upload app-release.aab (android 2.5.0, build 77)", result.stdout)
         self.assertIn("flutter build appbundle --release --build-name 2.5.0 --build-number 77", log)
         self.assertEqual([line for line in log if line.startswith("hook")],
-                         [f"hook {name} android 2.5.0 77 check=1 seen=[]" for name in ("before_build", "before_upload")])
+                         [f"hook {name} android 2.5.0 77 check=1 seen=[ CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH]"
+                          for name in ("before_build", "before_upload")])
         self.assertFalse([line for line in log if line.startswith("publish/")])
 
     def test_the_option_alone_makes_the_release_script_a_check(self):
@@ -207,11 +207,11 @@ class PipelineTests(unittest.TestCase):
         job = workflow["jobs"]["pipeline"]
         self.assertIn("inputs.operation == 'release-check'", job["env"]["RELEASE_CHECK"])
         steps = {step["name"]: step for step in job["steps"]}
-        env = steps["Release: build the signed release file once"]["env"]
+        env = steps["Release: publish the built file"]["env"]
         stores = [n for n in env if n in ci_yaml.STORE_CREDENTIALS]
         self.assertEqual(sorted(stores), sorted(ci_yaml.STORE_CREDENTIALS))
         for name in stores:
-            self.assertRegex(env[name], re.escape("env.RELEASE_CHECK != 'true' && secrets["), name)
+            self.assertIn("env.RELEASE_CHECK != 'true' && secrets[", env[name], name)
         for name in ("Release: refuse an already published version",
                      "Release: prepare the ephemeral Apple Distribution signing identity"):
             self.assertIn("env.RELEASE_CHECK != 'true'", steps[name]["if"])

@@ -10,6 +10,7 @@ import unittest
 
 from tests.release_fixture import CI_YAML, HOOKS, Project, STORE, machine, path_without_gem, services
 
+KEY = " CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH"  # a GitHub runner's upload key, for a signer check
 VERSION = "--release --build-name 1.4.0 --build-number 42"
 SERVICES = "android/app/google-services.json"
 
@@ -27,8 +28,8 @@ class HookTests(unittest.TestCase):
         result, log = Project().release("android", **STORE)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([line.split(" |")[0] for line in lines(log)], [
-            "publish/play.sh --check", "hook before_build android 1.4.0 42 check= seen=[]", f"flutter build appbundle {VERSION}",
-            "hook before_upload android 1.4.0 42 check= seen=[]", "file=app-release.aab archive=none evidence=0",
+            "publish/play.sh --check", f"hook before_build android 1.4.0 42 check= seen=[{KEY}]", f"flutter build appbundle {VERSION}",
+            f"hook before_upload android 1.4.0 42 check= seen=[{KEY}]", "file=app-release.aab archive=none evidence=0",
             "publish/play.sh "])
 
     def test_a_machine_ios_release_pins_the_tools_and_hands_the_hook_an_exported_ipa(self):

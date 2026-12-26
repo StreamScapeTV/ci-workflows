@@ -36,6 +36,8 @@ case "${tool} $*" in
   "flutter build appbundle"*) mkdir -p build/app/outputs/bundle/release && touch build/app/outputs/bundle/release/app-release.aab ;;
   "flutter build linux"*) mkdir -p build/linux/x64/release/bundle && touch build/linux/x64/release/bundle/app && chmod +x build/linux/x64/release/bundle/app ;;
   "flutter build web"*) mkdir -p build/web && touch build/web/index.html ;;
+  "xcodebuild archive"*)
+    while test $# -gt 0; do test "$1" != -archivePath || { mkdir -p "$2/Products"; echo app > "$2/Products/app"; }; shift; done ;;
   "dart run msix:create"*)
     while test $# -gt 0; do case "$1" in --output-path) out="$2" ;; --output-name) name="$2" ;; esac; shift; done
     touch "${out}/${name}.msix" ;;
@@ -54,6 +56,9 @@ done
 printf 'publish/%s %s |%s| altool=%s dist=%s\n' "$(basename "$0")" "$*" "${names}" "${CI_ALTOOL_TYPE:-}" "$(ls "${CI_OUT}/dist" | tr '\n' ' ')" >> "${STUB_LOG}"
 exit "${PUBLISH_EXIT:-0}"
 """
+UPLOAD_NAMES = [f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
+# the upload key a GitHub runner's release step holds; a machine's job has one only when ci.yaml maps it
+RUNNER_KEY = dict(zip(UPLOAD_NAMES, [base64.b64encode(b"test-keystore").decode(), "store-pw", "the-alias", "key-pw"]))
 
 # Stands in for scripts/ci/apple_manual_signing.py (tested in test_apple_manual_signing.py): logs and "exports".
 SIGNING_STUB = """import os, sys
@@ -91,6 +96,7 @@ class Sandbox:
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
         for name in ("apple_signing_keychain.py", "log_redact.py", "report-common.sh", "report_lines.py", "report_readers.py",
                      "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py",
+                     "release_artifact.py",
                      "test-also.sh"):
             shutil.copy(ROOT / "scripts/ci" / name, self.scripts)
         (self.scripts / "apple_manual_signing.py").write_text(SIGNING_STUB)
@@ -99,7 +105,8 @@ class Sandbox:
                 (self.scripts / "publish" / name).write_text(PUBLISH_STUB)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for tool in ("flutter", "dart", "xcodebuild", "xcrun", "chromedriver", "xvfb-run", "dpkg-deb", "security"):
+        for tool in ("flutter", "dart", "xcodebuild", "xcrun", "chromedriver", "xvfb-run", "dpkg-deb", "security",
+                     "keytool"):
             (self.bin / tool).write_text(STUB)
             (self.bin / tool).chmod(0o755)
         self.log = self.root / "log"
@@ -110,6 +117,8 @@ class Sandbox:
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "DISPLAY"))}
         environment.update(PATH=f"{self.bin}:{os.environ['PATH']}", STUB_LOG=str(self.log), CI_OUT=str(self.out),
                            CI_PRODUCT_TARGET=target, CI_VERSION="1.4.0", CI_BUILD_NUMBER="42")
+        if env.get("GITHUB_ACTIONS", "true"):
+            environment.update(RUNNER_KEY)
         environment.update({"GITHUB_ACTIONS": "true", "APPLE_TEAM_ID": "", **env})  # a GitHub runner unless a test says otherwise
         result = subprocess.run(["bash", str(self.scripts / "flutter" / f"{stage}.sh")], cwd=self.project,
                                 env=environment, capture_output=True, text=True, timeout=60)
@@ -328,8 +337,7 @@ path="${CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH:-}"
 [[ "${STUB_BUILD:-}" != wait ]] || sleep 30
 mkdir -p build/app/outputs/bundle/release; touch build/app/outputs/bundle/release/app-release.aab
 """
-UPLOAD_NAMES = [f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
-UPLOAD_KEY = dict(zip(UPLOAD_NAMES, [base64.b64encode(b"test-keystore").decode(), "store-pw", "the-alias", "key-pw"]))
+UPLOAD_KEY = RUNNER_KEY
 MAPPED_KEY = {**UPLOAD_KEY, "CI_YAML_MAPPED": " ".join(UPLOAD_NAMES)}
 
 
@@ -620,9 +628,9 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         job = load(WORKFLOWS / "ci-pipeline.yml")["jobs"]["pipeline"]
         steps = job["steps"]
         names = [s.get("name") for s in steps]
-        publish = steps[names.index("Release: publish the built file (no rebuild)")]
+        publish = steps[names.index("Release: publish the file of the project's own release script")]
         self.assertIn("inputs.kind == 'xcode' || inputs.kind == 'gradle'", publish["if"])  # flutter's release.sh publishes itself
-        env = steps[names.index("Release: build the signed release file once")]["env"]
+        env = steps[names.index("Release: publish the built file")]["env"]
         owners = {"GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64": {"android"},
                   "APP_STORE_CONNECT_KEY_ID": {"ios", "macos"}, "APP_STORE_CONNECT_ISSUER_ID": {"ios", "macos"},
                   "APP_STORE_CONNECT_API_KEY_P8_BASE64": {"ios", "macos"}, "APPLE_TEAM_ID": {"ios", "macos"},
@@ -631,7 +639,7 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
                   "CLOUDFLARE_API_TOKEN": {"web"}, "CLOUDFLARE_ACCOUNT_ID": {"web"}}
         for name, targets in owners.items():
             with self.subTest(secret=name):
-                gate = env[name].split("&&")[0]
+                gate = env[name].split("secrets[")[0].split("fromJSON(inputs.options)")[0]
                 self.assertEqual({t for t in TARGETS if f"'{t}'" in gate}, targets)
         self.assertIn("'FORGEJO_REGISTRY_TOKEN'", env["REGISTRY_WRITE_TOKEN"])
         self.assertIn("vars.PACKAGE_REGISTRY", env["PACKAGE_REGISTRY"])

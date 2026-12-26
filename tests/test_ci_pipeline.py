@@ -106,18 +106,22 @@ class WorkflowStructure(unittest.TestCase):
         for op in ("build", "test"):
             self.assertIn(f"ci_pipeline_stage.sh run {op}", by_name[f"Run {op}"]["run"])
         self.assertIn("ci_pipeline_stage.sh wait lint", by_name["Wait for lint"]["run"])
-        release = [i for i, n in enumerate(order) if n.startswith("Release")]
-        self.assertTrue(release and min(release) > test, "the release steps come after build and test")
+        published = order.index("Release: publish the built file")
+        self.assertLess(wait, published, "the release publishes after build, test and lint")
+        for before in ("Release: refuse an already published version", "Release: check the secrets ci.yaml names"):
+            self.assertLess(order.index(before), start, "checked before anything is built")
 
     def test_the_gates_of_the_order(self):
         by_name = {step["name"]: step["if"] for step in steps() if "if" in step}
-        self.assertNotIn("steps.", by_name["Run build"])  # nothing holds the build back
+        for gated in ("Run build", "Run test", "Release: publish the built file"):  # a used version or a missing secret
+            self.assertIn("steps.release_guard.outcome != 'failure'", by_name[gated], gated)
+            self.assertIn("steps.release_secrets.outcome != 'failure'", by_name[gated], gated)
         self.assertIn("steps.build.outputs.result != 'failed'", by_name["Run test"])
         for upstream in ("build", "test"):
             self.assertIn(f"steps.{upstream}.outputs.result != 'failed'", by_name["Release: result"])
         # a failed lint stops neither build, test nor release
         for gated in ("Run build", "Run test", "Release: result", "Release: refuse an already published version",
-                      "Release: build the signed release file once", "Release: build images and charts (no registry credential)"):
+                      "Release: publish the built file", "Release: build images and charts (no registry credential)"):
             self.assertNotIn("steps.lint", by_name[gated], gated)
         decide = [s for s in steps() if s["name"].startswith("Decide the job result")][0]
         self.assertIn("steps.outcome.outputs.ok == 'false'", decide["if"])
@@ -136,13 +140,38 @@ class WorkflowStructure(unittest.TestCase):
                 release_only |= used
         self.assertTrue({"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FORGEJO_REGISTRY_TOKEN", "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64",
                          "APP_STORE_CONNECT_API_KEY_P8_BASE64"} <= release_only)
-        first_release = min(i for i, n in enumerate(names()) if n.startswith("Release"))
         for step in steps():
-            if step["name"] in STAGE_STEPS:
+            if step["name"] in STAGE_STEPS and step["name"] != "Run build":
                 self.assertFalse(secrets_in(step) - TEST_SECRETS, step["name"])
-                self.assertLess(names().index(step["name"]), first_release if step["name"] != "Wait for lint" else len(names()))
-        for n in ("Start lint in the background", "Run build", "Run test"):
-            self.assertLess(names().index(n), first_release)
+
+    def test_the_build_step_holds_the_release_credentials_only_when_it_makes_the_release_file(self):
+        by_name = {step["name"]: step for step in steps()}
+        env = by_name["Run build"]["env"]
+        self.assertEqual(env, by_name["Release: publish the built file"]["env"])  # one list
+        for name, value in env.items():
+            if "secrets[" in value:
+                self.assertTrue(value.startswith("${{ env.RELEASE_KEYS == 'true' && "), name)
+        # store credentials of xcode and gradle are for the upload, after the tests
+        for name in ("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64", "APP_STORE_CONNECT_API_KEY_P8_BASE64"):
+            self.assertIn("env.RELEASE_UPLOAD == 'true' && ", env[name])
+        plan = by_name["Release: tell where the release file is made"]["run"]
+        self.assertIn('if grep -qx 'at=build' <<< "${plan}"; then echo "RELEASE_KEYS=true"', plan)
+        given = [n for n in names() if "RELEASE_KEYS=true" in by_name.get(n, {}).get("run", "")]
+        self.assertEqual(given, ["Release: tell where the release file is made", "Release: give the release step its credentials"])
+        self.assertLess(names().index("Run test"), names().index(given[1]))
+
+    def test_the_build_steps_signing_identity_is_gone_before_the_tests(self):
+        order = names()
+        setup, build, remove, test = (order.index(n) for n in (
+            "Release: prepare the Apple Distribution signing identity for the build step", "Run build",
+            "Release: remove the signing identity of the build step", "Run test"))
+        self.assertEqual([setup, build, remove], sorted([setup, build, remove]))
+        self.assertLess(remove, test)
+        run = steps()[remove]["run"]
+        self.assertIn("distribution-cleanup", run)
+        self.assertIn("CI_SIGNING_KEYCHAIN=\\nCI_SIGNING_KEYCHAIN_PASSWORD=", run)
+        self.assertEqual(steps()[setup]["run"], steps()[order.index(
+            "Release: prepare the ephemeral Apple Distribution signing identity")]["run"])
 
     def test_every_log_stream_gets_every_secret_a_step_of_the_job_gets(self):
         streams = [step for step in steps() if step["name"].startswith("Start live log stream")]
@@ -156,14 +185,15 @@ class WorkflowStructure(unittest.TestCase):
         self.assertEqual(given - secrets_in(streams[0]["env"]), set())
 
     def test_only_the_web_target_gets_the_cloudflare_credentials(self):
-        env = [s for s in steps() if s["name"] == "Release: build the signed release file once"][0]["env"]
+        env = [s for s in steps() if s["name"] == "Release: publish the built file"][0]["env"]
         self.assertIn("env.FLUTTER_TARGET == 'web'", env["CLOUDFLARE_API_TOKEN"])
         declared = set(((load().get("on") or load()[True])["workflow_call"]["secrets"]))
         self.assertTrue({"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} <= declared)
 
     def test_publishing_never_builds_again(self):
         by_name = {step["name"]: step for step in steps()}
-        publish = by_name["Release: publish the built file (no rebuild)"]
+        publish = by_name["Release: publish the file of the project's own release script"]
+        self.assertIn("steps.release_plan.outputs.old == 'true'", publish["if"])
         self.assertNotIn("ci_pipeline_stage.sh", publish["run"])
         self.assertIn("release_build.outputs.result == 'passed'", publish["if"])
         self.assertFalse([s for s in steps() if "upload-artifact" in s.get("uses", "") or "download-artifact" in s.get("uses", "")])
@@ -358,11 +388,14 @@ class ReleaseAfterAllTheOtherSteps(unittest.TestCase):
         order = names()
         token = "Release: prepare a fresh read-only token for the published-version check"
         guard = by_name["Release: refuse an already published version"]
-        publish = by_name["Release: publish the built file (no rebuild)"]
-        self.assertLess(order.index("Run test"), order.index(token))
+        publish = by_name["Release: publish the file of the project's own release script"]
         self.assertLess(order.index(token), order.index(guard["name"]))
-        for step in (guard, publish):
-            self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.release_token.outputs.token }}")
+        self.assertEqual(guard["env"]["GH_TOKEN"], "${{ steps.release_token.outputs.token }}")
+        # the build and the tests take long: a new token for the look right before the upload
+        again = order.index("Release: prepare a fresh token for the check right before an xcode or gradle upload")
+        self.assertLess(order.index("Run test"), again)
+        self.assertLess(again, order.index("Release: publish the built file"))
+        self.assertEqual(publish["env"]["GH_TOKEN"], "${{ steps.upload_token.outputs.token }}")
         self.assertLess(publish["run"].index("check-unpublished.sh"), publish["run"].index("publish/${TARGET}.sh"))
 
     def test_the_image_is_built_from_the_tree_as_checked_out(self):
@@ -408,7 +441,7 @@ class StageRunner(unittest.TestCase):
         self.output.touch()
         self.script_dir = self.tmp / "central-ci/scripts/ci/node"
         self.script_dir.mkdir(parents=True)
-        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py"):
+        for name in ("report_lines.py", "report_readers.py", "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py", "release_artifact.py"):
             shutil.copy(ROOT / "scripts/ci" / name, self.script_dir.parent / name)
 
     def stage_script(self, stage: str, body: str, directory: Path | None = None) -> None:

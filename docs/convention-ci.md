@@ -345,9 +345,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 - Each stage builds only what it needs. xcode-test runs `build-for-testing` and then `test-without-building`
   in the same job. flutter-test is `flutter test` (Dart VM, no app build). gradle-test runs the test tasks only. swiftpm
   and dotnet tests let the tool build what the tests need.
-- **A release builds the signed artifact once.** For xcode and gradle the pipeline's publish step uploads that file from
-  `CI_OUT/dist` (`scripts/ci/publish/testflight.sh`, `play.sh`). It never builds again. A flutter target's `release.sh`
-  builds the target once and uploads that file (see "Flutter targets"), so the same script does the same on a machine.
+- **A release builds once** and publishes that build: see "A release builds once" below.
 - A project's `.ci/release.sh` does not re-run lint or tests the pipeline already ran.
 - **On a machine** (not a GitHub runner, `GITHUB_ACTIONS` not `true`) Apple releases use only the account Xcode is signed
   in to, never an `APP_STORE_CONNECT_*` key, even when the job is given one: the archive is signed with
@@ -361,8 +359,32 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   `ExportOptions.plist` is: the root, else the one folder that has it (`App/`); the scheme is `options.scheme`, else the
   only shared scheme there; `APPLE_TEAM_ID`, when given, is the `DEVELOPMENT_TEAM`.
 - **Never publish twice.** The version is `options.version`. `scripts/ci/publish/check-unpublished.sh` runs before the
-  build and again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
+  build and, for xcode and gradle, again before the upload. It refuses the version when its GitHub release exists, or when a tag of that name
   exists other than the tag the release is built from. For the stores see "A repeated release" below. For OCI releases, the registry refuses an existing image or chart version.
+
+## A release builds once (Agent State NS-51.8, owner 26 Dec 2026, CW#1326)
+
+For flutter, xcode and gradle a release runs lint, build, test, release. The **build step** makes the file that is published
+(signed, archived and exported as its store needs it) and the **release step** publishes exactly that file; no debug or
+simulator build beside it (xcode's tests still compile their own `build-for-testing`). A missing secret, a used version, a
+wrong signature or a compile error of the release build fails before the tests.
+
+- **Signal:** the build step is a release's when `CI_OPTIONS_JSON.stages` has `release` (a machine's job carries it; the
+  workflow adds `inputs.stages`). `build.sh` then runs `release.sh build`; `release.sh` is the release step.
+- **Record:** `scripts/ci/release_artifact.py` writes `CI_OUT/release-artifact.json` last: commit, kind, target, version, build
+  number, path and SHA-256 (a folder: over its sorted tree; a Mac's archive: of its `Products`). The release step refuses
+  and uploads nothing when a fact or the file differs, also after `release.before_upload`.
+- **Without a record** (the build step is off, the project has its own `.ci/build.sh`) the release step builds in the same way,
+  then publishes. **On the same machine** a repeat finds the record and uploads without a build; on GitHub the workspace is
+  gone, so a new run builds again. `release-check` writes a record of its own that no release takes.
+- **Already released** is asked of Google Play before the build (nothing is built, the job passes) and again at the upload;
+  App Store Connect is asked at the upload.
+- **Gradle:** the release builds `bundleRelease` and tests `testReleaseUnitTest`, or `testDebugUnitTest` where the project has no
+  such task (Android Gradle Plugin 9 makes none by default). A gradle release on a machine uploads to Google Play too.
+- **A project's own `.ci/release.sh`** (`.py` on a machine) keeps what it had: its build step is the debug build, and on
+  GitHub the upload keystore is prepared after the tests and, for xcode and gradle, the workflow uploads `CI_OUT/dist`.
+- **Credentials on GitHub:** the build step of a release holds them (xcode and gradle: without the store's upload
+  credential), the tests hold none; the Apple signing identity is set up right before the build and removed right after it.
 
 ## What a job's log hides (Agent State NS-37.12)
 
@@ -424,8 +446,8 @@ project of another kind, an unknown key, a path outside the repository or a file
 
 ```yaml
 release:
-  before_build: PATH    # before the release build
-  before_upload: PATH   # after the build, before any upload
+  before_build: PATH    # in the build step, before the release build
+  before_upload: PATH   # in the release step, after the tests, before any upload
   cocoapods: 1.16.2     # optional exact override only for a documented compatibility exception
   apple_sdk: 27         # ios, macos: lowest major version of Xcode and of the platform SDK, checked before the build
 test:
@@ -460,7 +482,7 @@ test:
 ## release-check: a release without publishing (Agent State NS-50.16)
 
 The release of one flutter target (`android`, `ios`, `macos`) up to the upload: `scripts/ci/flutter/release-check.sh`,
-the same steps as `release.sh`, with the version and build of `pubspec.yaml`. No tag, no version input, no store
+the build and release steps of `release.sh` without the tests, with the version and build of `pubspec.yaml`. No tag, no version input, no store
 credential, no upload script; it ends with `checked, nothing uploaded`. A project with its own `.ci/release.sh` is
 refused.
 
@@ -539,9 +561,9 @@ may start Docker containers (Compose) on the same machine; the app in the emulat
 `10.0.2.2`. A self-hosted runner and a machine run the script on their own devices. An `options.ci_scripts_ref` older
 than this script fails the android ui-test on GitHub.
 
-| target | OS / default runner | build (`build.sh`) | ui-test (`ui-test.sh`) | release (`release.sh`): build once, then publish | publishing secrets and settings |
+| target | OS / default runner | build (`build.sh`), no release | ui-test (`ui-test.sh`) | release: what the build step makes → what the release step publishes | publishing secrets and settings |
 | --- | --- | --- | --- | --- | --- |
-| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own, except a project whose `ci.yaml` maps these names (below) |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` (signed aab) → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the same script as on a machine writes it for the build and the upload hook and the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine keeps its own, except a project whose `ci.yaml` maps these names (below) |
 | ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | simulator `CI_DEVICE` (else iPhone 16) | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with manual signing (`apple_manual_signing.py`, [apple-signing-keychain.md](apple-signing-keychain.md); export options from `ios/ExportOptions.plist`) → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`); the bundle id registered in the Apple account |
 | macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
 | windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
@@ -549,10 +571,10 @@ than this script fails the android ui-test on GitHub.
 | web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
 
 - **A mapped upload key on a machine:** when `ci.yaml` maps a name of the upload key (above), `publish/android-upload-key.sh`,
-  sourced by `release.sh` for the appbundle build only, takes all four from their standard variables: it writes the keystore
+  sourced by `release.sh` for the appbundle build and the upload hook, takes all four from their standard variables: it writes the keystore
   with mode 600 into a new temporary folder, sets the `CI_ANDROID_PLAY_UPLOAD_*` variables for that build and removes the
   folder when the build ends, also when it fails or the job is stopped (not on a `SIGKILL`). With only some of the four the
-  release fails; with no mapping, or when `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set (GitHub), nothing changes and
+  release fails; with no mapping, or when `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set, nothing changes and
   the machine's own key signs.
 - **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
   `<package>_<version>_amd64.deb`. With a build number (`options.build_number`) the version there is `<version>.<build>` for
@@ -664,12 +686,12 @@ step alone is a pipeline with that one stage.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
-  `Release`, which come after build and test; lint, build and test never see them (the log shippers hold them, to replace them). A flutter release gets only its target's
-  (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
-  artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
-  image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
-  the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
-  the upload, with a token made then (the job's first token lasts one hour).
+  `Release` and in the build step of an app's release; lint and test never see them (the log shippers hold them, to replace
+  them). A flutter release gets only its target's (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode,
+  gradle and flutter build the file once and publish it in the same job (no artifact hand-over, "A release builds once");
+  node, python and dotnet build and publish the image and chart from the source tree as checked out (`git clean` before the
+  image build, so nothing the earlier stages left is in the build context). The version is refused if already published,
+  before anything is built and, for xcode and gradle, again before the upload, with a token made then (a token lasts one hour).
 - **`DIRECTUS_LICENSE_KEY` (owner, 24 Dec 2026):** the `test` stage of every kind and repository gets this repository secret
   as the environment variable of the same name, redacted from its log; without the secret it is empty.
 - **Python version:** a python job on a GitHub-hosted runner sets up the source's `.python-version` when it has one, so
