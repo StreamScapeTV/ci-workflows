@@ -4,7 +4,8 @@
 The project has only ``tools/screenshots/app.dart``. The engine beside this file is copied to ``.dart_tool/screenshots/``
 with one entry file for each device, ``flutter test`` draws them (no device or simulator), and the folder goes again.
 ``--supports`` prints the options of a screenshots job it can do. It reads SCREENSHOT_STEPS, SCREENSHOT_DEVICES and
-SCREENSHOT_APPEARANCES; FLUTTER (default: flutter), SHOT_PARALLEL (devices drawn at once, default 2) and
+SCREENSHOT_APPEARANCES, and SCREENSHOT_FROM_INVENTORY (set: a route or step no screen has is a line ``not drawn:``, not
+a failure); FLUTTER (default: flutter), SHOT_PARALLEL (devices drawn at once, default 2) and
 SHOT_ACTION_SECONDS (the time of one action beside its own waiting, default 60). Every screen
 that fails is a line ``FAIL <device>/<name>: <why>`` and the exit code is then not 0; the other pictures stay.
 """
@@ -85,23 +86,24 @@ def run_printing(command: list, environ: dict) -> tuple[int, bool]:
     return process.returncode, failed
 
 
-def unmet(marks: Path, devices: list, routes: list, appearances: list) -> tuple[list, list]:
-    """(what was asked for and did not happen, what a device left out), from the marks the engine left."""
+def unmet(marks: Path, devices: list, routes: list, appearances: list) -> tuple[list, list, list]:
+    """(broken runs, routes and steps no device of the run has, what a device left out), from the marks the engine
+    left."""
     failed = [f"{device}: the run ended before every screen was drawn" for device in devices
               if not (marks / device).exists()]
-    left = []
+    absent, left = [], []
     asked = [(f"step {name}", f"drew-{name}", "no screen of this run has its route, or its device is not in the run")
              for name in sorted(file.name.removeprefix("asked-") for file in marks.glob("asked-*"))]
     asked += [(route, f"route-{number}", "no screen has this route") for number, route in enumerate(routes)]
     for what, mark, why in asked:
         without = [device for device in devices if not (marks / f"{mark}@{device}").exists()]
         if len(without) == len(devices):
-            failed.append(f"{what}: {why}")
+            absent.append(f"{what}: {why}")
         else:
             left += [f"{what} on {device}" for device in without]
     failed += [f"{route}: dark is not among the appearances of this run" for route in routes
                if route.endswith(("@dark", "-dark")) and appearances and "dark" not in appearances]
-    return failed, left
+    return failed, absent, left
 
 
 def written_by(config: Path, flutter: str) -> bool:
@@ -214,7 +216,16 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
             code, failed = run_flutter(write_engine(devices), environment, environ.get("SHOT_PARALLEL") or "2")
         finally:
             shutil.rmtree(FOLDER, ignore_errors=True)
-        missed, left = unmet(Path(marks), devices, [] if steps else routes, appearances)
+        missed, absent, left = unmet(Path(marks), devices, [] if steps else routes, appearances)
+    if environ.get("SCREENSHOT_FROM_INVENTORY"):
+        # Asked for by the inventory, which also holds the screens of code that is not merged yet.
+        for line in absent:
+            print(f"not drawn: {line}", flush=True)
+    else:
+        missed += absent
+    if not steps and not routes:
+        # Every picture of these devices was removed before the run: none now means no screen was drawn.
+        missed += [f"{device}: no screen was drawn" for device in devices if not any((out / device).rglob("*.png"))]
     for line in left:
         print(f"left out: {line}", flush=True)
     for line in missed:

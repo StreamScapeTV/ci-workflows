@@ -34,6 +34,8 @@ if sys.argv[1] == "test":
         picture = pathlib.Path(os.environ["SHOT_OUT"], device, "settings.png")
         picture.parent.mkdir(parents=True, exist_ok=True)
         picture.write_bytes(b"picture")
+        if device == os.environ.get("EMPTY"):
+            picture.unlink()
     if os.environ.get("ASKS"):
         (marks / ("asked-" + os.environ["ASKS"])).touch()
     print(os.environ.get("SAYS", "ok"))
@@ -59,7 +61,7 @@ class DrawTests(unittest.TestCase):
 
     def draw(self, *arguments: str, **env):
         environment = {**os.environ, "SCREENSHOT_STEPS": "", "SCREENSHOT_DEVICES": "", "SCREENSHOT_APPEARANCES": "",
-                       "SHOT_PARALLEL": "", **self.env, **env}
+                       "SCREENSHOT_FROM_INVENTORY": "", "SHOT_PARALLEL": "", **self.env, **env}
         return subprocess.run([sys.executable, str(DRAW), *arguments], cwd=self.project, env=environment,
                               capture_output=True, text=True, timeout=60)
 
@@ -168,6 +170,27 @@ class DrawTests(unittest.TestCase):
         self.assertIn("FAIL /nowhere: no screen has this route", done.stdout)
         self.assertNotIn("FAIL /settings", done.stdout)
         self.assertIn("FAIL step 7: no screen of this run has its route", done.stdout)
+
+    def test_what_only_the_inventory_names_is_not_drawn_and_no_failure(self):
+        done = self.draw("ios", "out", "/settings", "/nowhere", ASKS="7", SCREENSHOT_FROM_INVENTORY="1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("not drawn: /nowhere: no screen has this route", done.stdout)
+        self.assertIn("not drawn: step 7: no screen of this run has its route", done.stdout)
+        self.assertNotIn("FAIL", done.stdout)
+        for env, line in (({"BREAKS": "ipad"}, "FAIL ipad: the run ended"),
+                          ({"SAYS": "FAIL ipad/plants.png: broken"}, "FAIL ipad/plants.png")):
+            done = self.draw("ios", "out", "/settings", SCREENSHOT_FROM_INVENTORY="1", **env)
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            self.assertIn(line, done.stdout)
+
+    def test_a_run_of_every_screen_that_draws_none_on_a_device_fails_and_names_it(self):
+        done = self.draw("ios", "out", EMPTY="ipad", SCREENSHOT_FROM_INVENTORY="1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("FAIL ipad: no screen was drawn", done.stdout)
+        self.assertNotIn("FAIL iphone", done.stdout)
+        # A call whose routes no screen has draws nothing either, and is no failure.
+        done = self.draw("macos", "out", "/settings", "/nowhere", EMPTY="macos", SCREENSHOT_FROM_INVENTORY="1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_dark_route_without_dark_among_the_appearances_fails(self):
         done = self.draw("macos", "out", "/settings@dark", SCREENSHOT_APPEARANCES="light")
