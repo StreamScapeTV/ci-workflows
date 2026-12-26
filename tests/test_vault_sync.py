@@ -34,7 +34,7 @@ RELEASE_NAMES = [
 SOURCES = {**{n: n for n in RELEASE_NAMES}, "REGISTRY_USERNAME": "FORGEJO_REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN": "FORGEJO_REGISTRY_TOKEN"}
 BACKUP_NAMES = ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_REGION", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY"]
 SOURCES.update({n: n for n in BACKUP_NAMES})
-# The FINANCE_ Android upload key (owner, 24 Dec 2026); no other upload keystore goes into the vault.
+# The FINANCE_ Android upload key (owner, 24 Dec 2026).
 FINANCE_KEY_NAMES = [f"FINANCE_ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
 SOURCES.update({n: n for n in FINANCE_KEY_NAMES})
 ALLOWED = [*RELEASE_NAMES, "REGISTRY_USERNAME", "REGISTRY_WRITE_TOKEN", *BACKUP_NAMES, *FINANCE_KEY_NAMES]
@@ -50,6 +50,12 @@ ALLOWED.append("DIRECTUS_LICENSE_KEY")
 TRANSPORT_NAMES = ["S3_ENDPOINT", "S3_BUCKET", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY"]
 SOURCES.update({n: n for n in TRANSPORT_NAMES})
 ALLOWED += TRANSPORT_NAMES
+# The general and DIRECTUS_ upload keys and the DIRECTUS_ Firebase file (owner, 26 Dec 2026, CW#1327); never replaced once set.
+UPLOAD_NAMES = [f"{p}ANDROID_PLAY_UPLOAD_{n}" for p in ("", "DIRECTUS_")
+                for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
+UPLOAD_NAMES.append("DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64")
+SOURCES.update({n: n for n in UPLOAD_NAMES})
+ALLOWED += UPLOAD_NAMES
 SECRET_REF = re.compile(r"secrets(?:\.([A-Za-z0-9_]+)|\[)")
 
 
@@ -98,7 +104,7 @@ class VaultSyncWorkflowTests(unittest.TestCase):
             self.assertEqual(step["env"]["VAULT_VALUE"], "${{ secrets.%s }}" % SOURCES[name])
             self.assertEqual(step["if"], "${{ contains(steps.names.outputs.names, ',%s,') }}" % name)
             self.assertEqual(step["run"], f"python3 central-ci/scripts/ci/vault_sync.py set {name}")
-            self.assertEqual(step["env"].get("VAULT_KEEP_EXISTING"), "1" if name in TRANSPORT_NAMES else None)
+            self.assertEqual(step["env"].get("VAULT_KEEP_EXISTING"), "1" if name in TRANSPORT_NAMES + UPLOAD_NAMES else None)
             self.assertEqual(sorted(SECRET_REF.findall(yaml.safe_dump(step))), sorted([SOURCES[name], "AGENT_STATE_KEY"]))
         # Only the copy steps see a release secret or the client key; the check step sees neither.
         for step in steps:
