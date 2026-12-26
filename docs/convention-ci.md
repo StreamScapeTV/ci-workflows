@@ -9,16 +9,16 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 
 - **One pipeline workflow for every kind:** `.github/workflows/ci-pipeline.yml` runs `lint`, `build`, `test` and `release`,
   one stage or several (see "One pipeline job"). `quality` and `screenshots` are the single operations outside it,
-  each a workflow per kind, `.github/workflows/<kind>-quality.yml`, and `<kind>-screenshots.yml`,
+  each a workflow per kind, `.github/workflows/<kind>-quality.yml` and `<kind>-screenshots.yml`,
   dispatchable and reusable:
 
-  | kind | lint | build | test | ui-test | quality | screenshots |
+  | kind | lint | build | test | release | quality | screenshots |
   | --- | --- | --- | --- | --- | --- | --- |
-  | flutter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-  | xcode | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-  | swiftpm | ✓ | ✓ | ✓ | – | ✓ | – |
-  | gradle | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-  | node, python, dotnet | ✓ | ✓ | ✓ | – | ✓ | – |
+  | flutter | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare | ✓ | ✓ |
+  | xcode | ✓ | ✓ | ✓ | ✓ archive + TestFlight | ✓ | ✓ |
+  | swiftpm | ✓ | ✓ | ✓ | – (no release stage) | ✓ | – |
+  | gradle | ✓ | ✓ | ✓ | ✓ bundle + Play | ✓ | ✓ |
+  | node, python, dotnet | ✓ | ✓ | ✓ | ✓ image + Helm chart (`actions/ci-release`) | ✓ | – |
 
   Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
   `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
