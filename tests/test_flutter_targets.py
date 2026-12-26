@@ -200,7 +200,7 @@ class FlutterTargetScriptTests(unittest.TestCase):
                       f"flutter build linux {version}",
                       f"publish/registry.sh debian {dist}/example-app_1.4.0_amd64.deb || altool=linux dist=example-app_1.4.0_amd64.deb "],
             "web": ["publish/cloudflare.sh --check || altool=web dist=", "flutter build web --release",
-                    "publish/cloudflare.sh  || altool=web dist="],
+                    "publish/cloudflare.sh  || altool=web dist=web "],
         }
         for target in TARGETS:
             with self.subTest(target=target):

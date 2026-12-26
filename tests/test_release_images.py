@@ -123,7 +123,7 @@ class Job:
                 code = self.action(step)
             else:
                 env = {name: self.expand(value) for name, value in step.get("env", {}).items()
-                       if not re.search(r"steps\.setup|(?<!_)secrets\b|env\.RELEASE_", value)}
+                       if not re.search(r"steps\.setup|(?<!_)secrets[\[.]|env\.RELEASE_", value)}
                 code = self.shell(step["run"], dict(env, GITHUB_OUTPUT=str(output)))
             self.outcomes[key] = "success" if code == 0 else "failure"
             self.outputs[key] = dict(line.split("=", 1) for line in output.read_text().splitlines())
