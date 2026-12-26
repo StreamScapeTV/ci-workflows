@@ -46,7 +46,7 @@ Future<void> open(WidgetTester tester, String screen) async {
 }
 
 Future<void> close(WidgetTester tester, {required bool failed}) async {
-  if (_screen == '/overflow' && !failed) {
+  if (_screen == '/overflow') {
     debugPrint('close saw ${tester.takeException() != null}');
   }
   // Wrong the first time only: the second try draws it.

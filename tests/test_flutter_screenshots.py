@@ -118,7 +118,7 @@ class DrawTests(unittest.TestCase):
         self.assertIn("FAIL ipad: the run ended before every screen was drawn", done.stdout)
         self.assertIn("FAIL /nowhere: no screen has this route", done.stdout)
         self.assertNotIn("FAIL /settings", done.stdout)
-        self.assertIn("FAIL step 7: no screen of this target has its route", done.stdout)
+        self.assertIn("FAIL step 7: no screen of this run has its route", done.stdout)
 
     def test_a_dark_route_without_dark_among_the_appearances_fails(self):
         done = self.draw("macos", "out", "/settings@dark", SCREENSHOT_APPEARANCES="light")
