@@ -15,11 +15,17 @@
 # shows only status lines. A stage is the project's own tracked executable .ci/<stage>.sh, else scripts/ci/<kind>/<stage>.sh,
 # run by scripts/ci/ci_pipeline_stage.sh. Options reach the scripts as environment variables (docs/convention-ci.md).
 #
-# Credentials. Setting up the source and the private registries uses the read credentials of ci-kind-stage.yml. The release
-# credentials (store, registry write, Cloudflare, signing) are named only in steps whose name starts with "Release" and, for
-# a release of an app, in the build step, which then makes the published file (NS-51.8): lint and test never see them, nor a
-# build that is no release (the pipeline has no job-level or workflow-level env of a secret). The test stage also gets
-# DIRECTUS_LICENSE_KEY (owner, 24 Dec 2026).
+# Credentials, and when they are there (NS-51.8). The pipeline has no job-level or workflow-level env of a secret.
+# - Setting up the source and the private registries: the read credentials of ci-kind-stage.yml; the log shippers hold every
+#   value of the job, to hide it.
+# - A release, before anything is built: a read-only token for the published-version check.
+# - The build step of a release of an app: the release's credentials (store, registry write, Cloudflare, signing), as it makes
+#   the published file; the signing identity is removed again right after it.
+# - The image build of a release (node, python, dotnet): the Docker Hub read login, removed again before the tests; the
+#   registry credentials only as values its log hides.
+# - lint and test: no release credential (test also gets DIRECTUS_LICENSE_KEY, owner, 24 Dec 2026); a build that is no
+#   release neither.
+# - After the tests, in "Release" steps: what publishes (store, registry write, Cloudflare).
 name: Central CI pipeline
 
 run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
@@ -655,6 +661,87 @@ jobs:
           printf '%s\n' "${plan}" | tee -a "${GITHUB_OUTPUT}"
           if grep -qx 'at=build' <<< "${plan}"; then echo "RELEASE_KEYS=true" >> "${GITHUB_ENV}"; fi
 
+      # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (actions/ci-release). They are
+      # made in the build step in every project (NS-51.8), after its own .ci/build.sh where it has one, tested after and pushed
+      # by the release step. A release without the build step makes them in the release step.
+      - name: "Release: run the project's own build script before the image build"
+        id: own_build
+        if: ${{ contains(fromJSON(inputs.stages), 'release') && contains(fromJSON(inputs.stages), 'build') && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' }}
+        env:
+          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
+          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+        shell: bash
+        run: bash central-ci/scripts/ci/ci_pipeline_stage.sh own build
+
+      - name: "Release: tell whether Docker Hub reads are authenticated"
+        id: release_dockerhub
+        if: ${{ contains(fromJSON(inputs.stages), 'release') && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
+          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
+        shell: bash
+        run: if test -n "${DOCKERHUB_USERNAME}" && test -n "${DOCKERHUB_READ_TOKEN}"; then echo "has=true" >> "${GITHUB_OUTPUT}"; fi
+
+      - name: "Release: authenticate default Docker Hub image reads"
+        id: release_login
+        if: ${{ steps.release_dockerhub.outputs.has == 'true' && (steps.own_build.outputs.result == 'passed' || steps.own_build.outputs.result == 'skipped') }}
+        continue-on-error: true
+        uses: ./central-ci/actions/dockerhub-read
+        env: &dockerhub_read
+          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
+          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
+
+      # Whatever the project's own script changed or left stays for the tests and never reaches the image: it is built from a
+      # copy of the checkout that is clean again.
+      - name: "Release: a clean checkout for the image build"
+        id: release_checkout
+        if: ${{ !cancelled() && (steps.own_build.outputs.result == 'passed' || steps.own_build.outputs.result == 'skipped') }}
+        continue-on-error: true
+        env:
+          CHECKOUT: ${{ runner.temp }}/ci-work/image-source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cp -a source "${CHECKOUT}"
+          git -C "${CHECKOUT}" clean -ffdxq
+          git -C "${CHECKOUT}" checkout -q -- .
+
+      - name: "Release: build images and charts (no registry credential)"
+        id: release_images
+        if: ${{ !cancelled() && steps.release_checkout.outcome == 'success' && steps.release_login.outcome != 'failure' }}
+        continue-on-error: true
+        uses: ./central-ci/actions/ci-release
+        env: &image_env
+          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          CI_SECRET_REGISTRY_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] }}
+          CI_SECRET_REGISTRY_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] }}
+          CI_SECRET_DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
+          CI_SECRET_DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
+          CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
+          CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
+          CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
+        with:
+          phase: build
+          source_subdir: ${{ fromJSON(inputs.options).source_subdir || '' }}
+          tag_prefix: ${{ fromJSON(inputs.options).tag_prefix || '' }}
+          artifact: ${{ fromJSON(inputs.options).artifact || '' }}
+          version: ${{ fromJSON(inputs.options).version || '' }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          work_dir: ${{ runner.temp }}/ci-work
+          log_path: ${{ runner.temp }}/ci-work/stage-build.log
+          checkout: ${{ runner.temp }}/ci-work/image-source
+
+      - name: "Release: remove Docker Hub read credentials before the tests"
+        if: ${{ always() && steps.release_login.outcome != 'skipped' }}
+        uses: ./central-ci/actions/dockerhub-read
+        with:
+          phase: cleanup
+
       # lint does not need the build: it runs beside it. Its result is read by "Wait for lint" below.
       - name: Start lint in the background
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
@@ -689,7 +776,7 @@ jobs:
       # In a release this step makes the file that is published (NS-51.8) and gets the release's credentials; else it gets none.
       - name: Run build
         id: build
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'build') && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'build') && (!(steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || contains(fromJSON('["node","python","dotnet"]'), inputs.kind)) && steps.release_apple_build.outcome != 'failure' }}
         env: &release_env
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
@@ -710,6 +797,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] || '' }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] || '' }}
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64' || '-'] || '' }}
+          CI_IMAGE_BUILD: ${{ (contains(fromJSON('["node","python","dotnet"]'), inputs.kind) && contains(fromJSON(inputs.stages), 'release') && (steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || steps.own_build.outputs.result == 'failed' || steps.release_checkout.outcome == 'failure' || steps.release_login.outcome == 'failure') && 'failure' || steps.release_images.outcome }}
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh run build
 
@@ -814,22 +902,6 @@ jobs:
         shell: bash
         run: echo "lint skipped"
 
-      - name: "Release: tell whether Docker Hub reads are authenticated"
-        id: release_dockerhub
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
-          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
-        shell: bash
-        run: if test -n "${DOCKERHUB_USERNAME}" && test -n "${DOCKERHUB_READ_TOKEN}"; then echo "has=true" >> "${GITHUB_OUTPUT}"; fi
-
-      - name: "Release: authenticate default Docker Hub image reads"
-        if: ${{ steps.release_dockerhub.outputs.has == 'true' }}
-        uses: ./central-ci/actions/dockerhub-read
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
-          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
-
       # Only for a release the old way (the project's own .ci/release.sh); the shared release takes the key itself.
       # The upload keystore: written under RUNNER_TEMP, read by the project's Gradle build through
       # CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH and the like (set for the release step that follows). A DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the DIRECTUS_ upload key.
@@ -880,9 +952,9 @@ jobs:
         shell: bash
         run: *apple_setup
 
-      - name: "Release: prepare a fresh token for the check right before an xcode or gradle upload"
+      - name: "Release: prepare a fresh token for the check right before the upload"
         id: upload_token
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'xcode' || inputs.kind == 'gradle') && env.RELEASE_CHECK != 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && inputs.kind != 'flutter' && env.RELEASE_CHECK != 'true' }}
         continue-on-error: true
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
@@ -953,12 +1025,11 @@ jobs:
           echo "publish ${TARGET}: exit ${code}"
           if test "${code}" = 0; then echo "result=passed" >> "${GITHUB_OUTPUT}"; else echo "result=failed" >> "${GITHUB_OUTPUT}"; fi
 
-      # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (actions/ci-release), a container
-      # build that is not the npm, venv or dotnet build, so it is the one image build of the job. Its build context is the checkout
-      # as it was checked out: node_modules, .venv, bin and obj of the earlier stages are not copied into the image.
+      # The images the build step did not build. Their build context is the checkout as it was checked out: node_modules,
+      # .venv, bin and obj of the earlier stages are not copied into the image.
       - name: "Release: clean the source tree for the image build"
         id: release_clean
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_images.outcome == 'skipped' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
         continue-on-error: true
         shell: bash
         run: |
@@ -966,24 +1037,18 @@ jobs:
           git -C source clean -ffdxq
           git -C source checkout -q -- .
 
-      - name: "Release: build images and charts (no registry credential)"
-        id: release_images
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_clean.outcome != 'failure' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+      - name: "Release: authenticate Docker Hub reads for a build in the release step"
+        id: release_login_late
+        if: ${{ !cancelled() && steps.release_dockerhub.outputs.has == 'true' && steps.release_images.outcome == 'skipped' && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' }}
+        uses: ./central-ci/actions/dockerhub-read
+        env: *dockerhub_read
+
+      - name: "Release: build images and charts in the release step"
+        id: release_images_late
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_clean.outcome != 'failure' && steps.release_images.outcome == 'skipped' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
         continue-on-error: true
         uses: ./central-ci/actions/ci-release
-        env:
-          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
-          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-          CI_SECRET_REGISTRY_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] }}
-          CI_SECRET_REGISTRY_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] }}
-          CI_SECRET_DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
-          CI_SECRET_DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
-          CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
+        env: *image_env
         with:
           phase: build
           source_subdir: ${{ fromJSON(inputs.options).source_subdir || '' }}
@@ -995,9 +1060,21 @@ jobs:
           work_dir: ${{ runner.temp }}/ci-work
           log_path: ${{ runner.temp }}/ci-work/stage-release.log
 
+      - name: "Release: refuse an already published version again before the image push"
+        id: release_guard_push
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && contains(fromJSON('["node","python","dotnet"]'), inputs.kind) }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.upload_token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+        shell: bash
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
+
       - name: "Release: publish immutable images and charts"
         id: release_publish_images
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') && steps.release_images.outcome == 'success' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_guard_push.outcome != 'failure' && (steps.release_images.outcome == 'success' || steps.release_images_late.outcome == 'success') }}
         continue-on-error: true
         uses: ./central-ci/actions/ci-release
         env:
@@ -1017,6 +1094,10 @@ jobs:
           CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
         with:
           phase: publish
+          source_subdir: ${{ fromJSON(inputs.options).source_subdir || '' }}
+          tag_prefix: ${{ fromJSON(inputs.options).tag_prefix || '' }}
+          artifact: ${{ fromJSON(inputs.options).artifact || '' }}
+          version: ${{ fromJSON(inputs.options).version || '' }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work
@@ -1030,7 +1111,7 @@ jobs:
         run: python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-cleanup
 
       - name: "Release: remove Docker Hub read credentials"
-        if: ${{ always() && steps.release_dockerhub.outputs.has == 'true' }}
+        if: ${{ always() && steps.release_login_late.outcome != 'skipped' }}
         uses: ./central-ci/actions/dockerhub-read
         with:
           phase: cleanup
@@ -1051,10 +1132,11 @@ jobs:
           BUILD: ${{ steps.release_build.outputs.result }}
           PUBLISH: ${{ steps.release_publish.outputs.result }}
           OLD: ${{ steps.release_plan.outputs.old }}
-          IMAGES: ${{ steps.release_images.outcome }}
+          IMAGES: ${{ steps.release_images.outcome == 'skipped' && steps.release_images_late.outcome || steps.release_images.outcome }}
           PUBLISH_IMAGES: ${{ steps.release_publish_images.outcome }}
           GUARD: ${{ steps.release_guard.outcome }}
           SECRETS: ${{ steps.release_secrets.outcome }}
+          GUARD_PUSH: ${{ steps.release_guard_push.outcome }}
           KEYSTORE: ${{ steps.release_keystore.outcome }}
           APPLE: ${{ steps.release_apple.outcome }}
           APPLE_BUILD: ${{ steps.release_apple_build.outcome }}
@@ -1070,7 +1152,7 @@ jobs:
               esac ;;
             *) if test "${IMAGES}" = success && test "${PUBLISH_IMAGES}" = success; then result=passed; else result=failed; fi ;;
           esac
-          for outcome in "${GUARD}" "${SECRETS}" "${KEYSTORE}" "${APPLE}" "${APPLE_BUILD}"; do test "${outcome}" = failure && result=failed; done
+          for outcome in "${GUARD}" "${GUARD_PUSH}" "${SECRETS}" "${KEYSTORE}" "${APPLE}" "${APPLE_BUILD}"; do test "${outcome}" = failure && result=failed; done
           echo "release: ${result}"
           echo "result=${result}" >> "${GITHUB_OUTPUT}"
 

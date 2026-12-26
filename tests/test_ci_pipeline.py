@@ -110,6 +110,9 @@ class WorkflowStructure(unittest.TestCase):
         self.assertLess(wait, published, "the release publishes after build, test and lint")
         for before in ("Release: refuse an already published version", "Release: check the secrets ci.yaml names"):
             self.assertLess(order.index(before), start, "checked before anything is built")
+        # an image release builds before the tests (NS-51.8); what publishes comes after them
+        publish = [i for i, n in enumerate(order) if n.startswith("Release: publish")]
+        self.assertTrue(publish and min(publish) > test, "publishing comes after build and test")
 
     def test_the_gates_of_the_order(self):
         by_name = {step["name"]: step["if"] for step in steps() if "if" in step}
@@ -117,6 +120,8 @@ class WorkflowStructure(unittest.TestCase):
             self.assertIn("steps.release_guard.outcome != 'failure'", by_name[gated], gated)
             self.assertIn("steps.release_secrets.outcome != 'failure'", by_name[gated], gated)
         self.assertIn("steps.build.outputs.result != 'failed'", by_name["Run test"])
+        # the image push waits for the second look for a published version
+        self.assertIn("steps.release_guard_push.outcome != 'failure'", by_name["Release: publish immutable images and charts"])
         for upstream in ("build", "test"):
             self.assertIn(f"steps.{upstream}.outputs.result != 'failed'", by_name["Release: result"])
         # a failed lint stops neither build, test nor release
@@ -218,6 +223,7 @@ def evaluate(condition: str, stages: list, results: dict) -> bool:
     text = re.sub(r"contains\(fromJSON\(inputs\.stages\), '([a-z-]+)'\)", lambda m: repr(m.group(1) in stages), text)
     text = re.sub(r"steps\.(\w+)\.outputs\.result", lambda m: repr(results.get(m.group(1), "")), text)
     text = re.sub(r"steps\.\w+\.outcome", "''", text)  # no step before the release failed
+    text = re.sub(r"contains\(fromJSON\('(\[[^']*\])'\), inputs\.kind\)", lambda m: repr('flutter' in m.group(1)), text)
     text = text.replace("!cancelled()", "True").replace("always()", "True").replace("&&", " and ").replace("||", " or ")
     text = re.sub(r"!(?!=)", " not ", text)
     return bool(eval(text, {"__builtins__": {}}))  # the subset the stage steps use: contains(), steps.X.outputs.result, ==, !=, &&
@@ -403,7 +409,7 @@ class ReleaseAfterAllTheOtherSteps(unittest.TestCase):
     def test_the_image_is_built_from_the_tree_as_checked_out(self):
         by_name = {step["name"]: step for step in steps()}
         clean = by_name["Release: clean the source tree for the image build"]
-        images = by_name["Release: build images and charts (no registry credential)"]
+        images = by_name["Release: build images and charts in the release step"]
         self.assertLess(names().index("Wait for lint"), names().index(clean["name"]))  # nothing else still reads the tree
         self.assertLess(names().index(clean["name"]), names().index(images["name"]))
         self.assertIn("steps.release_clean.outcome != 'failure'", images["if"])

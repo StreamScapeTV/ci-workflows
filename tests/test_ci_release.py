@@ -39,8 +39,11 @@ if args[0] == "login":
     sys.stdin.read(); print("Login Succeeded")
 elif args[0] == "push":
     print("{DIGEST[:7]}: digest: {DIGEST} size: 1")
+elif args[0] == "build" and os.environ.get("FAKE_BUILD_FAILS") == "1":
+    sys.exit(1)
 elif args[:2] == ["image", "inspect"]:
-    print('["x@{DIGEST}"]' if "RepoDigests" in " ".join(args) else "sha256:image")
+    replaced = os.path.exists(state + "/image-replaced")
+    print('["x@{DIGEST}"]' if "RepoDigests" in " ".join(args) else "sha256:other" if replaced else "sha256:image")
 else:
     print("ok")
 '''
@@ -88,7 +91,13 @@ def source_repo(version="1.2.3", declaration=DECLARATION, extra=None) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
     subprocess.run(["git", "add", "."], cwd=directory, check=True)
+    commit(directory)
     return directory
+
+
+def commit(directory: Path) -> None:
+    subprocess.run(["git", "-C", str(directory), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "c",
+                    "--allow-empty"], check=True)
 
 
 def tools() -> tuple:
@@ -179,9 +188,7 @@ class PipelineTests(unittest.TestCase):
                "CI_SECRET_REGISTRY_TOKEN": "tok-secret-value", "CI_REGISTRY_USERNAME": "robot",
                "CI_REGISTRY_TOKEN": "tok-secret-value", **(extra_env or {})}
         argv = [sys.executable, str(ROOT / "scripts/ci/ci_release.py"), command, "--work-dir", str(work),
-                "--log-path", str(work / "stage.log")]
-        if command != "publish":
-            argv += ["--source", str(source), "--ref", ref, "--is-tag", is_tag]
+                "--log-path", str(work / "stage.log"), "--source", str(source), "--ref", ref, "--is-tag", is_tag]
         return subprocess.run(argv, env=env, capture_output=True, text=True)
 
     def setup(self):
@@ -227,6 +234,38 @@ class PipelineTests(unittest.TestCase):
         result = self.run_release("publish", source, work, bin_dir, state, {"FAKE_EXISTS": "1"})
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("docker push", (state / "calls").read_text())
+
+    def test_a_difference_from_what_was_built_stops_the_release_before_any_push(self):
+        def chart(source, work, state):
+            Path(json.loads((work / "release-plan.json").read_text())[1]["package"]).write_text("another chart")
+
+        def gone(source, work, state):
+            Path(json.loads((work / "release-plan.json").read_text())[0]["package"]).unlink()
+
+        def version(source, work, state):
+            (source / "VERSION").write_text("1.2.4\n")
+
+        cases = [("image_id", lambda source, work, state: (state / "image-replaced").touch()), ("chart_package_sha256", chart),
+                 ("chart_package_sha256", gone), ("commit", lambda source, work, state: commit(source)), ("version", version)]
+        for fact, change in cases:
+            with self.subTest(fact=fact, change=change):
+                bin_dir, state, work = self.setup()
+                source = source_repo()
+                self.assertEqual(self.run_release("build", source, work, bin_dir, state, ref="main", is_tag="false").returncode, 0)
+                change(source, work, state)
+                result = self.run_release("publish", source, work, bin_dir, state, ref="main", is_tag="false")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{fact}", (work / "stage.log").read_text().split("error: release publish failed:")[1])
+                calls = (state / "calls").read_text()
+                for never in ("push", "login"):
+                    self.assertNotIn(never, calls)
+
+    def test_nothing_is_published_without_a_record_of_a_build(self):
+        bin_dir, state, work = self.setup()
+        result = self.run_release("publish", source_repo(), work, bin_dir, state)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no record of a build", result.stderr)
+        self.assertFalse((state / "calls").exists())
 
     def test_registry_error_other_than_not_found_stops_before_publish(self):
         bin_dir, state, work = self.setup()

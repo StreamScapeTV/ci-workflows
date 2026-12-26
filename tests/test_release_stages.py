@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from tests.release_fixture import Project, STORE, git, machine
@@ -269,6 +270,15 @@ class Xcode(XcodeCase):
         self.calls_file.write_text("")
         return subprocess.run(["bash", str(ROOT / "scripts/ci" / script)], cwd=self.project, env=base,
                               capture_output=True, text=True, timeout=120)
+
+
+class PlayPackageName(unittest.TestCase):
+    def test_an_unknown_package_name_says_what_to_set(self):
+        with tempfile.TemporaryDirectory() as folder:  # a plain Gradle project: app/, no android/
+            done = subprocess.run(["bash", str(ROOT / "scripts/ci/publish/play.sh"), "--check"], cwd=folder,
+                                  env={"PATH": os.environ["PATH"], "CI_OPTIONS_JSON": "{}"}, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("set options.package_name", done.stderr)
 
 
 class Plan(unittest.TestCase):

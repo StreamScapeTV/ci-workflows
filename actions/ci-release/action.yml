@@ -2,7 +2,7 @@ name: Central CI release (images and charts)
 description: >-
   Build or publish the container images and Helm charts declared in .ci/release.json of the source
   checked out at ./source (scripts/ci/ci_release.py). Central must be checked out at ./central-ci.
-  phase build uses no registry credential. phase publish needs CI_REGISTRY_USERNAME and
+  phase build uses no registry credential; phase publish pushes only what that build made, else it refuses. phase publish needs CI_REGISTRY_USERNAME and
   CI_REGISTRY_TOKEN (and CI_SECRET_* scrub values) in the env of the step that uses this action; the
   product code never sees them. Versions come from the root VERSION file; names, tags and registry
   paths are fixed (git.faruqi.dev/mimranfaruqi/<image>:<VERSION>, charts under helm-charts).
@@ -18,6 +18,10 @@ inputs:
     required: true
   log_path:
     required: true
+  checkout:
+    description: Directory of the source checkout that is built or published
+    required: false
+    default: source
   source_subdir:
     description: Directory of the source that holds VERSION and .ci/release.json; empty is the repository root
     required: false
@@ -45,23 +49,16 @@ runs:
         RELEASE_IS_TAG: ${{ inputs.is_tag }}
         RELEASE_WORK_DIR: ${{ inputs.work_dir }}
         RELEASE_LOG_PATH: ${{ inputs.log_path }}
+        RELEASE_CHECKOUT: ${{ inputs.checkout }}
         RELEASE_SOURCE_SUBDIR: ${{ inputs.source_subdir }}
         RELEASE_TAG_PREFIX: ${{ inputs.tag_prefix }}
         RELEASE_ARTIFACT: ${{ inputs.artifact }}
         RELEASE_VERSION: ${{ inputs.version }}
       run: |
         set -Eeuo pipefail
-        case "${RELEASE_PHASE}" in
-          build)
-            python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/ci_release.py" build \
-              --source "source${RELEASE_SOURCE_SUBDIR:+/${RELEASE_SOURCE_SUBDIR}}" \
-              --ref "${RELEASE_REF}" --is-tag "${RELEASE_IS_TAG}" \
-              --tag-prefix "${RELEASE_TAG_PREFIX}" --artifact "${RELEASE_ARTIFACT}" --version "${RELEASE_VERSION}" \
-              --work-dir "${RELEASE_WORK_DIR}" --log-path "${RELEASE_LOG_PATH}"
-            ;;
-          publish)
-            python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/ci_release.py" publish \
-              --work-dir "${RELEASE_WORK_DIR}" --log-path "${RELEASE_LOG_PATH}"
-            ;;
-          *) echo "phase must be build or publish" >&2; exit 2 ;;
-        esac
+        case "${RELEASE_PHASE}" in build|publish) ;; *) echo "phase must be build or publish" >&2; exit 2 ;; esac
+        python3 "${GITHUB_ACTION_PATH}/../../scripts/ci/ci_release.py" "${RELEASE_PHASE}" \
+          --source "${RELEASE_CHECKOUT}${RELEASE_SOURCE_SUBDIR:+/${RELEASE_SOURCE_SUBDIR}}" \
+          --ref "${RELEASE_REF}" --is-tag "${RELEASE_IS_TAG}" \
+          --tag-prefix "${RELEASE_TAG_PREFIX}" --artifact "${RELEASE_ARTIFACT}" --version "${RELEASE_VERSION}" \
+          --work-dir "${RELEASE_WORK_DIR}" --log-path "${RELEASE_LOG_PATH}"
