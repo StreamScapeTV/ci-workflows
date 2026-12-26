@@ -4,10 +4,10 @@
 # kind, no per-kind workflow. Called with workflow_call or dispatched by ci-broker (workflow_dispatch) with the same inputs; the
 # run name carries the request id as the single-operation workflows do.
 #
-# Order (owner decision, 23 Dec 2026, ASS#837: no ui-test stage in a pipeline; a failed lint stops nothing). lint runs in the
-# background beside the build (it does not need it); test starts after the build has passed; release after build and test have
-# passed. A failed build leaves test and release skipped while lint finishes; a failed lint stops neither build, test nor
-# release: they all run, and the job is failed at its end with a summary naming lint. Exit 78 of a stage script is a skipped stage and counts as passed for the later ones.
+# Order (owner decision, 23 Dec 2026, ASS#837: no ui-test stage in a pipeline). lint is a job of its own (NS-51.12, owner,
+# 24 Dec 2026): its list is ["lint"] alone, and a list with lint and another stage is refused. test starts after the build has
+# passed; release after build and test have passed. A failed build leaves test and release skipped. Exit 78 of a stage script
+# is a skipped stage and counts as passed for the later ones.
 #
 # Stages are static steps ci-broker reads (stages_from_steps): "stage <op> requested" first, then exactly one of
 # "stage <op> passed|failed|skipped" once the stage is decided. Each stage has its own Loki log stream (stage label), and a second
@@ -54,7 +54,7 @@ run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
         type: string
         required: true
       stages:
-        description: 'JSON array of the stages this job carries, in order: lint, build, test, release (for example ["lint","build","test"]); there is no ui-test stage in a pipeline'
+        description: 'JSON array of the stages this job carries: ["lint"] alone, or build, test, release in that order (for example ["build","test"]); there is no ui-test stage in a pipeline'
         type: string
         required: true
       operation:
@@ -95,7 +95,7 @@ run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
         type: string
         required: true
       stages:
-        description: 'JSON array of the stages this job carries, in order: lint, build, test, release (for example ["lint","build","test"]); there is no ui-test stage in a pipeline'
+        description: 'JSON array of the stages this job carries: ["lint"] alone, or build, test, release in that order (for example ["build","test"]); there is no ui-test stage in a pipeline'
         type: string
         required: true
       operation:
@@ -743,15 +743,6 @@ jobs:
         with:
           phase: cleanup
 
-      # lint does not need the build: it runs beside it. Its result is read by "Wait for lint" below.
-      - name: Start lint in the background
-        if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
-        env:
-          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
-          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
-        shell: bash
-        run: bash central-ci/scripts/ci/ci_pipeline_stage.sh start lint
-
       # The Apple Distribution identity as the retired apple.yml had it (docs/apple-signing-keychain.md), on GitHub's macOS
       # runners only: set up right before the step that builds the release and removed right after it, so the tests never see it.
       - name: "Release: prepare the Apple Distribution signing identity for the build step"
@@ -873,14 +864,18 @@ jobs:
         shell: bash
         run: echo "test skipped"
 
-      - name: Wait for lint
+      - name: Run lint
         id: lint
         if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') }}
         env:
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+          JOB_STATUS: ${{ job.status }}
         shell: bash
-        run: bash central-ci/scripts/ci/ci_pipeline_stage.sh wait lint
+        # After a failed setup no lint script runs, and the stage is failed, not skipped.
+        run: |
+          if test "${JOB_STATUS}" != success; then echo "lint: failed"; echo "result=failed" >> "${GITHUB_OUTPUT}"; exit 0; fi
+          bash central-ci/scripts/ci/ci_pipeline_stage.sh run lint
 
       - name: Stop live log stream and flush the rest (lint)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
@@ -1222,7 +1217,7 @@ jobs:
           token: ${{ steps.setup.outputs.token }}
           save_partial: "false"
 
-      - name: Decide the job result (a failed stage, lint included, fails the job)
+      - name: Decide the job result (a failed stage fails the job)
         if: ${{ always() && steps.outcome.outputs.ok == 'false' }}
         env:
           FAILED: ${{ steps.outcome.outputs.failed }}

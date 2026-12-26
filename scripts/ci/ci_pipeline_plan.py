@@ -3,7 +3,7 @@
 
 ``ci_pipeline_plan.py check <kind> <stages-json> [<options-json>]`` exits 0 when the job is well formed, else 2 with the reason on
 stderr. The stages are a JSON array in the order of the kind (lint, build, test, release), without a repeat, each one the
-kind has; a pipeline of one target (NS-51.5) may leave lint out and a shared lint job carries lint alone. A release needs
+kind has; lint is a job of its own (NS-51.12), so it comes alone. A release needs
 options.version (the version is never the caller's guess). A release check (RELEASE_CHECK=true, NS-50.16) is the release
 stage of a flutter target android, ios or macos; it takes the version from pubspec.yaml and needs none here.
 """
@@ -43,6 +43,8 @@ def check(kind: str, stages_json: str, options_json: str = "{}", release_check: 
             errors.append(f"{kind} has no {stage} stage")
     if not errors and stages != [stage for stage in ORDER if stage in stages]:
         errors.append("stages must be in the order lint, build, test, release, each once")
+    if not errors and "lint" in stages and len(stages) > 1:
+        errors.append('lint is a job of its own: give stages ["lint"] alone, and the other stages without lint')
     if release_check and (kind != "flutter" or "release" not in stages
                           or options.get("product_target") not in ("android", "ios", "macos")):
         errors.append("release-check is the release stage of a flutter target android, ios or macos")

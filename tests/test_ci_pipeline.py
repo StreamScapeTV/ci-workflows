@@ -1,7 +1,7 @@
 """ci-pipeline.yml: the generic pipeline job of one kind (Agent State NS-51.1, NS-51.2, NS-51.4, NS-51.8).
 
-Owner decision, 23 Dec 2026 (ASS#837): a pipeline has the stages lint, build, test and release only (no ui-test), and a failed
-lint stops nothing: build, test and release run, and the job is failed at its end naming lint.
+Owner decision, 23 Dec 2026 (ASS#837): a pipeline has the stages lint, build, test and release only (no ui-test). Owner decision,
+24 Dec 2026 (ASS#864, NS-51.12): lint is a job of its own, so a list with lint and another stage is refused.
 """
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 import yaml
@@ -26,7 +25,7 @@ SETUP_SECRETS = {"SOURCE_APP_ID", "SOURCE_APP_PRIVATE_KEY", "TS_OAUTH_CLIENT_ID"
                  "FORGEJO_REGISTRY_USERNAME", "CIW_MAVEN_PACKAGE_READ_TOKEN"}
 # The test stage and its log shipper read this one too (owner, 24 Dec 2026).
 TEST_SECRETS = {"DIRECTUS_LICENSE_KEY"}
-STAGE_STEPS = ("Start lint in the background", "Run build", "Run test", "Wait for lint")
+STAGE_STEPS = ("Run lint", "Run build", "Run test")
 
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import ci_pipeline_plan  # noqa: E402
@@ -93,26 +92,31 @@ class WorkflowStructure(unittest.TestCase):
             self.assertEqual(stop["with"]["stage"], op)
             self.assertIn(f"stage-{op}.log", start["with"]["log_path"])
             self.assertIn("always()", stop["if"])
-            self.assertLess(names().index(start["name"]), names().index("Start lint in the background"))
+            self.assertLess(names().index(start["name"]), names().index("Run build"))
 
-    def test_lint_runs_beside_the_build_and_the_rest_in_order(self):
+    def test_the_stages_run_one_after_another(self):
         order = names()
-        start, build, test, wait = (order.index(n) for n in ("Start lint in the background", "Run build", "Run test", "Wait for lint"))
-        self.assertLess(start, build)  # lint is started before the build and does not block it
+        build, test = order.index("Run build"), order.index("Run test")
         self.assertLess(build, test)
-        self.assertLess(test, wait)  # lint is waited for after the stages that run beside it
         by_name = {step["name"]: step for step in steps()}
-        self.assertIn("ci_pipeline_stage.sh start lint", by_name["Start lint in the background"]["run"])
-        for op in ("build", "test"):
+        for op in ("lint", "build", "test"):
             self.assertIn(f"ci_pipeline_stage.sh run {op}", by_name[f"Run {op}"]["run"])
-        self.assertIn("ci_pipeline_stage.sh wait lint", by_name["Wait for lint"]["run"])
         published = order.index("Release: publish the built file")
-        self.assertLess(wait, published, "the release publishes after build, test and lint")
         for before in ("Release: refuse an already published version", "Release: check the secrets ci.yaml names"):
-            self.assertLess(order.index(before), start, "checked before anything is built")
+            self.assertLess(order.index(before), build, "checked before anything is built")
         # an image release builds before the tests (NS-51.8); what publishes comes after them
         publish = [i for i, n in enumerate(order) if n.startswith("Release: publish")]
-        self.assertTrue(publish and min(publish) > test, "publishing comes after build and test")
+        self.assertTrue(publish and min(publish) > test and published > test, "publishing comes after build and test")
+
+    def test_lint_after_a_failed_setup_is_failed_and_runs_no_script(self):
+        step = [s for s in steps() if s["name"] == "Run lint"][0]
+        self.assertEqual(step["env"]["JOB_STATUS"], "${{ job.status }}")
+        output = Path(tempfile.mkdtemp()) / "out"
+        output.touch()
+        self.addCleanup(shutil.rmtree, output.parent, True)
+        env = dict(os.environ, JOB_STATUS="failure", GITHUB_OUTPUT=str(output))
+        done = subprocess.run(["bash", "-c", step["run"]], cwd=output.parent, env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, output.read_text().split()), (0, ["result=failed"]), done.stderr)
 
     def test_the_gates_of_the_order(self):
         by_name = {step["name"]: step["if"] for step in steps() if "if" in step}
@@ -129,10 +133,6 @@ class WorkflowStructure(unittest.TestCase):
         self.assertIn("steps.release_guard_push.outcome != 'failure'", by_name["Release: publish immutable images and charts"])
         for upstream in ("build", "test"):
             self.assertIn(f"steps.{upstream}.outputs.result != 'failed'", by_name["Release: result"])
-        # a failed lint stops neither build, test nor release
-        for gated in ("Run build", "Run test", "Release: result", "Release: refuse an already published version",
-                      "Release: publish the built file", "Release: build images and charts (no registry credential)"):
-            self.assertNotIn("steps.lint", by_name[gated], gated)
         decide = [s for s in steps() if s["name"].startswith("Decide the job result")][0]
         self.assertIn("steps.outcome.outputs.ok == 'false'", decide["if"])
         self.assertEqual(names()[-1], "Remove credentials, source, the build and the stage logs")
@@ -236,7 +236,7 @@ def evaluate(condition: str, stages: list, results: dict) -> bool:
 
 def simulate(stages: list, outcome: dict) -> tuple:
     """Run the stage steps in order with the exit result of each stage; return (verdicts, job failed, stages that ran)."""
-    ids = {"Run build": ("build", "build"), "Run test": ("test", "test"), "Wait for lint": ("lint", "lint"),
+    ids = {"Run build": ("build", "build"), "Run test": ("test", "test"), "Run lint": ("lint", "lint"),
            "Release: result": ("release_result", "release")}
     results: dict = {}
     ran: list = []
@@ -253,45 +253,30 @@ def simulate(stages: list, outcome: dict) -> tuple:
 
 
 class OrderOfTheStages(unittest.TestCase):
-    ALL = list(OPS)
+    REST = ["build", "test", "release"]
     PASS = {op: "passed" for op in OPS}
 
     def test_everything_passes(self):
-        verdicts, failed, ran = simulate(self.ALL, self.PASS)
-        self.assertEqual(verdicts, {op: "passed" for op in OPS})
-        self.assertFalse(failed)
-        self.assertEqual(ran, ["build", "test", "lint", "release"])
+        verdicts, failed, ran = simulate(self.REST, self.PASS)
+        self.assertEqual((verdicts, failed, ran), ({op: "passed" for op in self.REST}, False, self.REST))
 
-    def test_a_failed_build_skips_test_and_release_while_lint_finishes(self):
-        verdicts, failed, ran = simulate(self.ALL, dict(self.PASS, build="failed"))
-        self.assertEqual(verdicts, {"lint": "passed", "build": "failed", "test": "skipped", "release": "skipped"})
-        self.assertTrue(failed)
-        self.assertEqual(ran, ["build", "lint"])
+    def test_a_failed_build_skips_test_and_release(self):
+        verdicts, failed, ran = simulate(self.REST, dict(self.PASS, build="failed"))
+        self.assertEqual(verdicts, {"build": "failed", "test": "skipped", "release": "skipped"})
+        self.assertEqual((failed, ran), (True, ["build"]))
 
-    def test_a_failed_lint_stops_nothing_and_fails_the_job_at_its_end(self):
-        verdicts, failed, ran = simulate(self.ALL, dict(self.PASS, lint="failed"))
-        self.assertEqual(verdicts, {"lint": "failed", "build": "passed", "test": "passed", "release": "passed"})
-        self.assertTrue(failed)  # "Collect the pipeline result" names lint and the last step fails the job
-        self.assertEqual(ran, ["build", "test", "lint", "release"])
-
-    def test_a_failed_test_skips_the_release_and_lint_ends(self):
-        verdicts, failed, _ = simulate(self.ALL, dict(self.PASS, test="failed"))
-        self.assertEqual(verdicts, {"lint": "passed", "build": "passed", "test": "failed", "release": "skipped"})
+    def test_a_failed_test_skips_the_release(self):
+        verdicts, failed, _ = simulate(self.REST, dict(self.PASS, test="failed"))
+        self.assertEqual(verdicts, {"build": "passed", "test": "failed", "release": "skipped"})
         self.assertTrue(failed)
 
     def test_exit_78_is_skipped_and_counts_as_passed(self):
-        verdicts, failed, ran = simulate(self.ALL, dict(self.PASS, build="skipped", lint="skipped"))
-        self.assertEqual((verdicts["build"], verdicts["lint"]), ("skipped", "skipped"))
-        self.assertEqual(ran, ["build", "test", "lint", "release"])
-        self.assertFalse(failed)
+        verdicts, failed, ran = simulate(self.REST, dict(self.PASS, build="skipped"))
+        self.assertEqual((verdicts["build"], ran, failed), ("skipped", self.REST, False))
 
-    def test_a_test_request_and_a_target_pipeline_and_a_shared_lint_job(self):
-        verdicts, failed, ran = simulate(["lint", "build", "test"], self.PASS)
-        self.assertEqual((verdicts, failed, ran), ({"lint": "passed", "build": "passed", "test": "passed"}, False, ["build", "test", "lint"]))
-        verdicts, failed, ran = simulate(["build", "test", "release"], self.PASS)  # one target's job: no lint
-        self.assertEqual((verdicts, failed, ran), ({"build": "passed", "test": "passed", "release": "passed"}, False, ["build", "test", "release"]))
-        verdicts, failed, ran = simulate(["lint"], dict(self.PASS, lint="failed"))
-        self.assertEqual((verdicts, failed, ran), ({"lint": "failed"}, True, ["lint"]))
+    def test_the_lint_job(self):
+        for result, failed in (("passed", False), ("failed", True), ("skipped", False)):
+            self.assertEqual(simulate(["lint"], dict(self.PASS, lint=result)), ({"lint": result}, failed, ["lint"]))
 
     def test_the_result_step_names_every_failed_stage(self):
         step = [s for s in steps() if s["name"] == "Collect the pipeline result"][0]
@@ -310,7 +295,7 @@ class PinnedPython(unittest.TestCase):
         self.assertEqual(setup["with"], {"python-version-file": "source/.python-version"})
         self.assertIn("inputs.kind == 'python'", setup["if"])
         self.assertIn("hashFiles('source/.python-version') != ''", setup["if"])
-        self.assertLess(found.index(setup["name"]), found.index("Start lint in the background"))
+        self.assertLess(found.index(setup["name"]), found.index("Run build"))
 
 
 class PlanChecks(unittest.TestCase):
@@ -318,11 +303,15 @@ class PlanChecks(unittest.TestCase):
 
     def test_valid_and_invalid_pipelines(self):
         bad = lambda kind, stages, options=self.OPTIONS: ci_pipeline_plan.check(kind, json.dumps(stages), options)  # noqa: E731
-        self.assertEqual(bad("node", ["lint", "build", "test"]), [])
-        self.assertEqual(bad("flutter", ["build", "test", "release"]), [])  # one target's job, no lint
-        self.assertEqual(bad("xcode", list(OPS)), [])
-        self.assertTrue(bad("xcode", ["lint", "build", "test", "ui-test"]))  # no ui-test in a pipeline
-        self.assertTrue(bad("swiftpm", ["lint", "build", "test", "release"]))  # swiftpm has no release here
+        self.assertEqual(bad("node", ["build", "test"]), [])
+        self.assertEqual(bad("node", ["lint"]), [])
+        for mixed in (["lint", "build"], ["lint", "test"], ["lint", "build", "test", "release"]):
+            self.assertEqual(len(bad("flutter", mixed)), 1, mixed)
+            self.assertIn("lint is a job of its own", bad("flutter", mixed)[0])
+        self.assertEqual(bad("flutter", ["build", "test", "release"]), [])
+        self.assertEqual(bad("xcode", ["build", "test", "release"]), [])
+        self.assertTrue(bad("xcode", ["build", "test", "ui-test"]))  # no ui-test in a pipeline
+        self.assertTrue(bad("swiftpm", ["build", "test", "release"]))  # swiftpm has no release here
         self.assertTrue(bad("node", ["test", "build"]))  # order
         self.assertTrue(bad("node", ["build", "build"]))
         self.assertTrue(bad("node", []))
@@ -333,7 +322,10 @@ class PlanChecks(unittest.TestCase):
 
     def test_the_command_line(self):
         run = lambda *a: subprocess.run([sys.executable, str(ROOT / "scripts/ci/ci_pipeline_plan.py"), *a], capture_output=True, text=True)  # noqa: E731
-        self.assertEqual(run("check", "node", '["lint","build"]', self.OPTIONS).returncode, 0)
+        self.assertEqual(run("check", "node", '["build","test"]', self.OPTIONS).returncode, 0)
+        mixed = run("check", "node", '["lint","build"]', self.OPTIONS)
+        self.assertEqual(mixed.returncode, 2)
+        self.assertIn('give stages ["lint"] alone', mixed.stderr)
         refused = run("check", "node", '["release","build"]', self.OPTIONS)
         self.assertEqual(refused.returncode, 2)
         self.assertIn("order", refused.stderr)
@@ -343,27 +335,24 @@ class PlanChecks(unittest.TestCase):
 
 
 def pipelines(kind: str) -> set:
-    """The step lists of one kind: the four fixed pipelines, each with any steps before its own last one switched off; the
-    same without lint (one target's job); and the shared lint job. A request with arguments is one of the single steps."""
+    """The step lists of one kind: the lint job, and the pipelines without lint, each with any steps before its own last one
+    switched off. A request with arguments is one of the single steps."""
     has = ci_pipeline_plan.STAGES_OF_KIND[kind]
-    found = set()
-    for last in has:
-        before = [stage for stage in has[:has.index(last)] if not (kind == "flutter" and last == "test" and stage == "build")]
+    found = {("lint",)}
+    for last in has[1:]:
+        before = [stage for stage in has[1:has.index(last)] if not (kind == "flutter" and last == "test" and stage == "build")]
         for off in range(2 ** len(before)):
-            stages = tuple(stage for i, stage in enumerate(before) if not off >> i & 1) + (last,)
-            found.add(stages)
-            found.add(tuple(stage for stage in stages if stage != "lint") or stages)
+            found.add(tuple(stage for i, stage in enumerate(before) if not off >> i & 1) + (last,))
     return found
 
 
 class EveryStepList(unittest.TestCase):
     def test_the_lists_cover_the_cases_named_by_the_specification(self):
         flutter, node = pipelines("flutter"), pipelines("node")
-        for stages in (("lint",), ("build",), ("test",), ("lint", "test"), ("build", "release"), ("lint", "build", "release"),
-                       ("build", "test", "release"), ("release",)):
+        for stages in (("lint",), ("build",), ("test",), ("build", "release"), ("build", "test", "release"), ("release",)):
             self.assertIn(stages, flutter)
-        self.assertLessEqual({("lint", "build", "test"), ("build", "test"), ("lint", "test")}, node)
-        self.assertEqual({len(pipelines(kind)) for kind in ci_pipeline_plan.STAGES_OF_KIND}, {7, 13, 15})
+        self.assertIn(("build", "test"), node)
+        self.assertEqual({len(pipelines(kind)) for kind in ci_pipeline_plan.STAGES_OF_KIND}, {4, 7, 8})
 
     def test_every_list_of_every_kind_is_accepted_and_runs_exactly_its_steps(self):
         options = json.dumps({"runner_label": "ubuntu-latest", "version": "1.2.3"})
@@ -391,7 +380,7 @@ class EveryStepList(unittest.TestCase):
         condition = [s for s in steps() if s["name"] == "Restore the Xcode compilation cache"][0]["if"]
         condition = condition.replace("inputs.kind", "'xcode'")
         self.assertFalse(evaluate(condition, ["lint"], {}))
-        for stages in (["build"], ["lint", "test"], ["release"]):
+        for stages in (["build"], ["test"], ["release"]):
             self.assertTrue(evaluate(condition, stages, {}), stages)
 
 
@@ -420,7 +409,6 @@ class ReleaseAfterAllTheOtherSteps(unittest.TestCase):
         by_name = {step["name"]: step for step in steps()}
         clean = by_name["Release: clean the source tree for the image build"]
         images = by_name["Release: build images and charts in the release step"]
-        self.assertLess(names().index("Wait for lint"), names().index(clean["name"]))  # nothing else still reads the tree
         self.assertLess(names().index(clean["name"]), names().index(images["name"]))
         self.assertIn("steps.release_clean.outcome != 'failure'", images["if"])
         tmp = Path(tempfile.mkdtemp())
@@ -502,31 +490,6 @@ class StageRunner(unittest.TestCase):
             self.runner("run", stage)
         self.assertEqual((self.tmp / "tmp/ci-work/stage-lint.log").read_text().strip(), "from lint")
         self.assertEqual((self.tmp / "tmp/ci-work/stage-build.log").read_text().strip(), "from build")
-
-    def test_lint_in_the_background_overlaps_the_build_and_is_waited_for(self):
-        self.stage_script("lint", 'echo lint-start >> "${EVENTS}"; sleep 1.5; echo lint-end >> "${EVENTS}"\n')
-        self.stage_script("build", 'echo build >> "${EVENTS}"\n')
-        started = time.monotonic()
-        self.assertEqual(self.runner("start", "lint").returncode, 0)
-        self.assertLess(time.monotonic() - started, 1.0)  # returns at once
-        time.sleep(0.4)
-        self.runner("run", "build")
-        self.assertEqual(self.result(), "result=passed")
-        self.assertEqual(self.events.read_text().split(), ["lint-start", "build"])  # the build ran while lint was still running
-        self.runner("wait", "lint")
-        self.assertEqual(self.events.read_text().split(), ["lint-start", "build", "lint-end"])
-        self.assertEqual(self.result(), "result=passed")
-
-    def test_a_background_stage_that_failed_or_died_is_a_failed_stage(self):
-        self.stage_script("lint", "exit 1\n")
-        self.runner("start", "lint")
-        self.runner("wait", "lint")
-        self.assertEqual(self.result(), "result=failed")
-        work = self.tmp / "tmp/ci-work"
-        (work / "result-lint").unlink()
-        (work / "pid-lint").write_text("999999")  # a process that is gone, with no result
-        self.runner("wait", "lint")
-        self.assertEqual(self.result(), "result=failed")
 
     def test_the_projects_own_tracked_executable_overrides_the_shared_script(self):
         self.stage_script("test", 'echo shared >> "${EVENTS}"\n')
@@ -709,7 +672,7 @@ for tool in pip python ruff; do printf '#!/usr/bin/env bash\\necho "%s $*" >> "$
         self.assertEqual(self.run_script("python", "test").returncode, 0)
         self.assertEqual(self.recorded()[:2], ["python3 -m venv .venv", "pip install --quiet pytest"])
 
-    def test_lint_beside_the_build_creates_one_venv(self):
+    def test_two_jobs_at_once_in_one_folder_create_one_venv(self):
         lint, build = self.start_script("python", "lint"), self.start_script("python", "build")
         self.assertEqual((lint.wait(timeout=60), build.wait(timeout=60)), (0, 0))
         recorded = self.recorded()

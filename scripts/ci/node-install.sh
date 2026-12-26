@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced helper: `npm ci` once per job (docs/convention-ci.md, "One pipeline job"). The stages of a pipeline job (lint, build,
+# Sourced helper: `npm ci` once per job (docs/convention-ci.md, "One pipeline job"). The stages of a pipeline job (build,
 # test) share node_modules: the first one installs, the others find node_modules current and skip the install. Current means
 # a stamp written after a successful install matches the lockfile, package.json and the Node version; a node_modules a
 # person installed (no stamp) or an older lockfile is installed again. A stage run alone installs as before.
