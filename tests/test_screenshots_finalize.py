@@ -161,6 +161,46 @@ class FinalizeTests(unittest.TestCase):
             self.assertTrue(run(store)["failed"])
         self.assertIn(f"{ISSUE}/{ONE}", store.objects)
 
+    def test_a_drawing_job_that_died_before_its_entries_loses_no_picture_of_the_candidate(self):
+        # Gone after the picture was written: a claim alone (3rd write), and a claim over an older entry (4th).
+        for older, after in ((False, 3), (True, 4)):
+            store = FakeStore()
+            if older:
+                draw(store, ISSUE, {ONE: b"first try"}, OLDER, T0)
+            job = publish.Folder(Breaks(store, after), ISSUE, f"{ISSUE}/previous", {}, HEAD, T1)
+            with self.assertRaises(Dead):
+                job.publish({ONE: publish.Picture(b"candidate", facts(ONE))}, lambda _i: [])
+            self.assertEqual(store.objects[f"{ISSUE}/{ONE}"], b"candidate")
+            self.assertEqual(run(store)["failed"], [], older)
+            self.assertEqual(store.objects.get(f"{MAIN}/{ONE}"), b"candidate", older)
+            entry = index(store, MAIN)[ONE]
+            self.assertEqual((entry["route"], entry["action"], entry["appearance"]), ("/reports", "page", "light"))
+            self.assertEqual(left(store), [], older)
+
+    def test_a_claimed_picture_whose_facts_its_name_does_not_give_stays_and_the_job_says_so(self):
+        store, name = FakeStore(), "reports/other.png"
+        claim = {"commit": HEAD, "committed_at": T1, "by": "gone"}
+        publish.Folder(Job(store), ISSUE, f"{ISSUE}/previous", {}, HEAD, T1).change(lambda i: i["claims"].update({name: claim}))
+        store.objects[f"{ISSUE}/{name}"] = b"candidate"
+        self.assertEqual(len(run(store)["failed"]), 1)
+        self.assertIn(f"{ISSUE}/{name}", store.objects)
+        self.assertIn(f"{ISSUE}/index.json", store.objects)
+
+    def test_an_old_entry_without_a_commit_time_is_later_when_it_was_drawn_after_the_merge(self):
+        for at, kept in ((T3, b"newer"), (T0, b"candidate")):
+            store = FakeStore()
+            draw(store, MAIN, {ONE: b"newer"}, LATER, T3)
+
+            def old(index_, at=at):
+                index_["pictures"][ONE].pop("committed_at")
+                index_["pictures"][ONE]["at"] = at
+
+            publish.Folder(Job(store), MAIN, BEFORE, {}, LATER, T3).change(old)
+            draw(store, ISSUE, {ONE: b"candidate"}, HEAD, T1)
+            self.assertEqual(run(store, at=T2)["failed"], [], at)
+            self.assertEqual(store.objects[f"{MAIN}/{ONE}"], kept, at)
+            self.assertEqual(left(store), [], at)
+
     def test_no_key_outside_the_folder_of_the_issue_is_ever_deleted(self):
         store = FakeStore()
         draw(store, MAIN, {ONE: b"keep"}, OLDER, T0)
