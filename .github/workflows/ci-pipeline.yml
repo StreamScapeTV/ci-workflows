@@ -710,11 +710,6 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] || '' }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] || '' }}
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64' || '-'] || '' }}
-          # for the second look for a published version, right before an xcode or gradle upload (empty in the build step)
-          GH_TOKEN: ${{ steps.release_plan.outputs.old != 'true' && env.UPLOAD_GUARD_TOKEN || '' }}
-          REPOSITORY: ${{ inputs.repository }}
-          VERSION: ${{ fromJSON(inputs.options).version || '' }}
-          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh run build
 
@@ -902,11 +897,14 @@ jobs:
         continue-on-error: true
         env:
           TOKEN: ${{ steps.upload_token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
         shell: bash
         run: |
           set -Eeuo pipefail
           printf '%s' "${TOKEN}" | python3 central-ci/scripts/ci/log_redact.py register --basic x-access-token
-          echo "UPLOAD_GUARD_TOKEN=${TOKEN}" >> "${GITHUB_ENV}"
+          # read by guard_unpublished (publish/release-part.sh), right before the upload
+          printf 'UPLOAD_GUARD_TOKEN=%s\nUPLOAD_GUARD_REPOSITORY=%s\nUPLOAD_GUARD_ALLOW_TAG=%s\n' "${TOKEN}" "${REPOSITORY}" "${ALLOW_TAG}" >> "${GITHUB_ENV}"
 
       # The tests are over: from here the "Release" steps hold the release's credentials.
       - name: "Release: give the release step its credentials"

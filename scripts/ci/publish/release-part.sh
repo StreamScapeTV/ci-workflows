@@ -11,7 +11,11 @@ artifact() { python3 "${ci_scripts}/release_artifact.py" "$@" --kind "${kind}" $
 still_the_file() { artifact verify > /dev/null || { echo "nothing is uploaded" >&2; exit 1; }; }
 
 # The pipeline's second look for an already published version, with a token made for it (GitHub only).
-guard_unpublished() { test -z "${GH_TOKEN:-}" || bash "${ci_scripts}/publish/check-unpublished.sh"; }
+guard_unpublished() {
+  test -n "${UPLOAD_GUARD_TOKEN:-}" || return 0
+  GH_TOKEN="${UPLOAD_GUARD_TOKEN}" REPOSITORY="${UPLOAD_GUARD_REPOSITORY}" ALLOW_TAG="${UPLOAD_GUARD_ALLOW_TAG}" \
+    VERSION="${CI_VERSION}" bash "${ci_scripts}/publish/check-unpublished.sh"
+}
 
 # release_parts <"build" or ""> <build function> <publish function>: the publish function finds the file in ${file}.
 release_parts() {
