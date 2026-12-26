@@ -58,7 +58,7 @@ printf 'publish/%s %s |%s| altool=%s dist=%s\n' "$(basename "$0")" "$*" "${names
 exit "${PUBLISH_EXIT:-0}"
 """
 UPLOAD_NAMES = [f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")]
-# the upload key a GitHub runner's release step holds; a machine's job has one only when ci.yaml maps it
+# the upload key a GitHub runner's release step holds; a machine's job holds the vault's, when the vault has one
 RUNNER_KEY = dict(zip(UPLOAD_NAMES, [base64.b64encode(b"test-keystore").decode(), "store-pw", "the-alias", "key-pw"]))
 
 # Stands in for scripts/ci/apple_manual_signing.py (tested in test_apple_manual_signing.py): logs and "exports".
@@ -115,7 +115,7 @@ class Sandbox:
 
     def run(self, stage: str, target: str, **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:
         self.log.write_text("")
-        environment = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "DISPLAY"))}
+        environment = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "DISPLAY", "ANDROID_PLAY_UPLOAD_"))}
         environment.update(PATH=f"{self.bin}:{os.environ['PATH']}", STUB_LOG=str(self.log), CI_OUT=str(self.out),
                            CI_PRODUCT_TARGET=target, CI_VERSION="1.4.0", CI_BUILD_NUMBER="42")
         if env.get("GITHUB_ACTIONS", "true"):
@@ -384,7 +384,7 @@ class MappedUploadKeyOnAMachineTests(unittest.TestCase):
 
     def test_a_stopped_job_removes_the_key(self):
         box = self.box()
-        environment = {k: v for k, v in os.environ.items() if not k.startswith("CI_")}
+        environment = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "ANDROID_PLAY_UPLOAD_"))}
         environment.update(MAPPED_KEY, PATH=f"{box.bin}:{os.environ['PATH']}", STUB_LOG=str(box.log), STUB_BUILD="wait",
                            TMPDIR=str(box.root / "tmp"), CI_OUT=str(box.out), CI_VERSION="1.4.0", CI_BUILD_NUMBER="42")
         process = subprocess.Popen(["bash", str(box.scripts / "flutter/release.sh")], cwd=box.project, env=environment,
@@ -413,18 +413,40 @@ class MappedUploadKeyOnAMachineTests(unittest.TestCase):
                 self.assertIn(f"Android upload signing secret is unavailable: {missing}", result.stderr)
                 self.assertEqual(seen, {})
 
-    def test_without_a_mapping_the_machines_own_key_signs(self):
+    def test_without_a_mapping_all_four_of_the_vault_sign(self):
         box = self.box()
         result, seen = self.release(box, **UPLOAD_KEY, CI_YAML_MAPPED="")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((seen["content"], seen["rest"]), ("test-keystore", "store-pw,the-alias,key-pw"))
+        self.assertEqual(list((box.root / "tmp").iterdir()), [])
+
+    def test_without_a_mapping_and_without_the_four_the_machines_own_key_signs(self):
+        box = self.box()
+        result, seen = self.release(box)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(seen, {"path": "", "rest": ",,"})
         self.assertEqual(list((box.root / "tmp").iterdir()), [])
+
+    def test_without_a_mapping_only_some_fail_and_name_the_missing_ones(self):
+        for given in [*([name] for name in UPLOAD_NAMES), UPLOAD_NAMES[:3]]:
+            with self.subTest(given=given):
+                box = self.box()
+                result, seen = self.release(box, **{name: UPLOAD_KEY[name] for name in given})
+                self.assertEqual(result.returncode, 2)
+                missing = ", ".join(name for name in UPLOAD_NAMES if name not in given)
+                self.assertIn(f"Android upload signing secret is unavailable: {missing}\n", result.stderr)
+                self.assertNotIn(UPLOAD_KEY[given[0]], result.stdout + result.stderr)
+                self.assertEqual(seen, {})
 
     def test_a_key_already_set_is_kept(self):
         result, seen = self.release(self.box(), CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH="/elsewhere/key.jks", **MAPPED_KEY)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(seen["path"], "/elsewhere/key.jks")
         self.assertEqual(seen["rest"], ",,")
+        # nor do only some of the four then matter
+        result, _ = self.release(self.box(), CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH="/elsewhere/key.jks",
+                                 ANDROID_PLAY_UPLOAD_KEY_ALIAS="the-alias")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")

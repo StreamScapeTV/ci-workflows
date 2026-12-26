@@ -178,7 +178,7 @@ class GoogleServicesTests(unittest.TestCase):
 
     def test_a_stopped_job_removes_the_file(self):
         box = Project(None)
-        environment = {k: v for k, v in os.environ.items() if not k.startswith("CI_")}
+        environment = {k: v for k, v in os.environ.items() if not k.startswith(("CI_", "ANDROID_PLAY_UPLOAD_"))}
         environment.update(PATH=f"{box.bin}:{os.environ['PATH']}", STUB_LOG=str(box.log), STUB_BUILD="wait",
                            CI_OUT=str(box.out), CI_VERSION="1.4.0", CI_BUILD_NUMBER="42", GITHUB_ACTIONS="",
                            CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH=self.source(box))
