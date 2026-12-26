@@ -190,7 +190,7 @@ def run(drawing: list, target: str, environ) -> int:
     pictures = []
     if calls and not scan_only:
         # A whole run that drew everything also moves away the pictures of screens that are gone.
-        whole = job.scope == "full" and not job.kind and passed
+        whole = job.scope == "full" and passed
         uploaded, pictures = upload_pictures(job, out, project, commit, issue, whole, environ)
         passed = passed and uploaded
     if state:

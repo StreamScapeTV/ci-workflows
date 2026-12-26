@@ -66,7 +66,7 @@ class Job:
         if self.scope not in SCOPES:
             raise Refused(f"unknown scope: {self.scope}")
         self.routes = [r for r in self.routes if "/" + r.split("@")[0].lstrip("/") not in gone]
-        self.kind, self.discover = o.get("kind"), o.get("discover") is True
+        self.discover = o.get("discover") is True
         source = self.inventory if self.inventory is not None else o
         self.appearances = list(source.get("appearances") or []) or None
         asked, own = list(source.get("devices") or []), TARGET_DEVICES.get(self.target)
@@ -75,8 +75,8 @@ class Job:
         self.narrowed = bool(asked and own and self.devices and set(own) - set(self.devices))
         if self.scope != "steps":
             self.drop_steps_of_other_devices()
-        if self.inventory is None and (self.scope == "missing" or self.kind or self.discover):
-            raise Refused("missing, kind and discover need a job of Agent State: CI_SCREENSHOT_JOB, AGENT_STATE_URL and "
+        if self.inventory is None and (self.scope == "missing" or self.discover):
+            raise Refused("missing and discover need a job of Agent State: CI_SCREENSHOT_JOB, AGENT_STATE_URL and "
                           "AGENT_STATE_KEY (update the client)")
 
     def drop_steps_of_other_devices(self):
@@ -93,7 +93,7 @@ class Job:
     def needs(self) -> set:
         """The options the project's script has to support."""
         needed = {"missing": self.scope == "missing", "routes": self.scope == "routes",
-                  "steps": self.scope == "steps" or bool(self.kind), "devices": self.narrowed,
+                  "steps": self.scope == "steps", "devices": self.narrowed,
                   "appearances": self.appearances not in (None, ["light"]), "discover": self.discover}
         return {name for name, wanted in needed.items() if wanted}
 
@@ -117,7 +117,7 @@ def naming_steps(job: Job) -> list:
     if job.scope != "steps":
         return steps
     numbers = {s["step"] for s in steps}
-    return [s for s in listed if s.get("step") in numbers]  # the job's own list, which `kind` has narrowed
+    return [s for s in listed if s.get("step") in numbers]
 
 
 def route_devices(job: Job) -> dict:
@@ -134,9 +134,6 @@ def calls_of(job: Job) -> list[Call]:
     every = {"devices": job.devices, "appearances": job.appearances}
     if job.scope == "steps":
         return [Call(steps=naming_steps(job), **every)]
-    if job.kind:  # a kind is a property of steps: the pictures of its steps alone
-        steps = naming_steps(job) if job.scope == "full" else [step_entry(s) for s in job.inventory.get("steps") or []]
-        return [Call(steps=steps, **every)] if steps else []
     if job.scope == "routes" and not job.routes:
         return []  # every route asked for is of another target: never every screen instead
     calls = [Call(routes=job.routes if job.scope == "routes" else [], **every)]
@@ -189,7 +186,7 @@ def has_step(present: list, step: dict, appearance: str) -> bool:
 def missing_of(job: Job, device: str, appearance: str, present: list) -> tuple:
     """(routes, steps) of one device and appearance that have no picture."""
     routes = route_devices(job)
-    pages = [] if job.kind else [r for r, devices in routes.items() if device in devices and not any(
+    pages = [r for r, devices in routes.items() if device in devices and not any(
         p["route"] == r and p["state"] is None and p["action"] == "page" and p["appearance"] == appearance
         for p in present)]
     steps = [s for s in naming_steps(job)

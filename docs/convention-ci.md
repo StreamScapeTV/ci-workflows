@@ -75,10 +75,10 @@ uploads and reports once (`report_capture`: the pictures that were uploaded, wit
 found). The report, and that of files uploaded from a machine, also carries `stock`: the pictures in the bucket by device
 and appearance, counted from the index of each device folder after the upload (NS-55.13); it is left out when an index
 cannot be read. A refused read or report fails the job with its reason. Without them (an older client) it draws and uploads as
-before, and the scope `missing`, `kind` and `discover` are refused. The client hands the key to a script that names
+before, and the scope `missing` and `discover` are refused. The client hands the key to a script that names
 `AGENT_STATE_KEY`, which each `<kind>/screenshots.sh` does.
 
-**What is drawn** (`scripts/ci/screenshots_scope.py`) follows `options.scope`, `devices`, `appearances`, `kind` and
+**What is drawn** (`scripts/ci/screenshots_scope.py`) follows `options.scope`, `devices`, `appearances` and
 `discover`. A target draws its own devices alone (`ios`: `iphone`, `ipad`; `android`: `android-phone`,
 `android-tablet`; `macos`, `windows`, `linux`, `web`: itself); pictures of another device or appearance are not uploaded.
 
@@ -92,9 +92,8 @@ before, and the scope `missing`, `kind` and `discover` are refused. The client h
 A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
 steps are all of other targets (a run of every screen still draws what the project's script draws).
 
-With `kind` only the pictures of the steps of that kind are drawn, in every scope. A run of every screen moves pictures
-that are gone to `screenshots-previous/`; it keeps those of walkers and of an appearance it did not draw, and a run with
-`kind` moves nothing.
+A run of every screen moves pictures that are gone to `screenshots-previous/`; it keeps those of walkers and of an
+appearance it did not draw.
 
 **The drawing script** is `TARGET OUT_DIR [ROUTE...]`: the shared one for a Flutter project with
 `tools/screenshots/app.dart` (below), else the project's tracked executable `tools/screenshots.sh`. It draws with made-up
@@ -127,7 +126,10 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
 
 ```dart
 /// Routes as Agent State writes them: /things/[id], a state after @.
-/// The screens of this device; a run of every screen draws them all.
+/// The screens of this device; a run of every screen draws them all. An app
+/// that asks what the device is declares it so, and needs no list of its own:
+/// screens(String device, {Size? size, TargetPlatform? platform}), where size
+/// is the window in logical pixels.
 List<String> screens(String device);
 
 /// Pumps a fresh app with made-up data and brings it to [screen], loaded.
