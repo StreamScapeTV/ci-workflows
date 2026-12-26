@@ -95,8 +95,6 @@ class EngineTests(unittest.TestCase):
                                 "List<String> screens(String device, {Size? size, TargetPlatform? platform}) => [")
         asking = asking.replace("if (device == 'ipad') '/tablet',",
                                 "if (size!.shortestSide >= 600 && platform == TargetPlatform.iOS) '/tablet',")
-        asking = asking.replace("import 'package:flutter/widgets.dart';",
-                                "import 'package:flutter/foundation.dart';\nimport 'package:flutter/widgets.dart';")
         file.write_text(asking)
         done, pictures = self.draw("ios", "/tablet")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
