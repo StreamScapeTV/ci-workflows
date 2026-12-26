@@ -177,6 +177,24 @@ class FinalizeTests(unittest.TestCase):
             self.assertEqual((entry["route"], entry["action"], entry["appearance"]), ("/reports", "page", "light"))
             self.assertEqual(left(store), [], older)
 
+    def test_an_earlier_candidates_picture_a_dead_job_never_wrote_over_is_not_placed(self):
+        store = FakeStore()
+        draw(store, ISSUE, {ONE: b"first try"}, OLDER, T0)
+        job = publish.Folder(Breaks(store, 3), ISSUE, f"{ISSUE}/previous", {}, HEAD, T1)  # gone before its write of the picture
+        with self.assertRaises(Dead):
+            job.publish({ONE: publish.Picture(b"candidate", facts(ONE))}, lambda _i: [])
+        self.assertEqual(store.objects[f"{ISSUE}/{ONE}"], b"first try")
+        self.assertEqual(run(store)["failed"], [])
+        self.assertNotIn(f"{MAIN}/{ONE}", store.objects)
+        self.assertEqual(left(store), [])
+
+    def test_a_picture_of_an_unknown_build_is_the_earliest(self):
+        store = FakeStore()
+        draw(store, MAIN, {ONE: b"walker"}, "unknown", "")
+        draw(store, ISSUE, {ONE: b"candidate"}, HEAD, T1)
+        self.assertEqual(run(store)["failed"], [])
+        self.assertEqual(store.objects[f"{MAIN}/{ONE}"], b"candidate")
+
     def test_a_claimed_picture_whose_facts_its_name_does_not_give_stays_and_the_job_says_so(self):
         store, name = FakeStore(), "reports/other.png"
         claim = {"commit": HEAD, "committed_at": T1, "by": "gone"}
