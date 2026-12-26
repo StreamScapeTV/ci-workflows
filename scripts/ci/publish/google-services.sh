@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Sourced by release-steps.sh in the subshell of the Android build, so the file and the EXIT trap end with it (NS-50.15).
 # The Firebase client configuration goes to android/app/google-services.json (mode 600) and is removed however the build
-# ends: the file CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH names (GitHub), else on a machine the secret ci.yaml maps to
-# ANDROID_GOOGLE_SERVICES_JSON_BASE64. A checkout that already has the file is refused. With neither, nothing happens.
+# ends: the file CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH names, else the secret ANDROID_GOOGLE_SERVICES_JSON_BASE64 (a GitHub
+# runner's release step holds it; on a machine only when ci.yaml maps it). A checkout that already has the file is refused. With neither, nothing happens.
 services_from="${CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH:-}"
 services_base64=""
-if [[ -z "${services_from}" && " ${CI_YAML_MAPPED:-} " == *" ANDROID_GOOGLE_SERVICES_JSON_BASE64 "* ]]; then
+if [[ -z "${services_from}" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  services_base64="${ANDROID_GOOGLE_SERVICES_JSON_BASE64:-}"
+elif [[ -z "${services_from}" && " ${CI_YAML_MAPPED:-} " == *" ANDROID_GOOGLE_SERVICES_JSON_BASE64 "* ]]; then
   services_base64="${ANDROID_GOOGLE_SERVICES_JSON_BASE64:-}"
   test -n "${services_base64}" || { echo "ci.yaml: the secret mapped to ANDROID_GOOGLE_SERVICES_JSON_BASE64 is missing or empty" >&2; exit 2; }
 fi

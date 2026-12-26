@@ -15,6 +15,7 @@ from tests.test_flutter_targets import PUBLISH_STUB, Sandbox
 # Every tool logs "<tool> <args>"; some make what the next step reads. STUB_* variables change one answer.
 TOOL = r"""#!/usr/bin/env bash
 tool="$(basename "$0")"
+test "${tool}" != keytool || exit 0
 printf '%s %s\n' "${tool}" "$*" >> "${STUB_LOG}"
 case "${tool} $*" in
   "flutter build appbundle"*)
@@ -24,6 +25,8 @@ case "${tool} $*" in
     mkdir -p build/app/outputs/bundle/release && touch build/app/outputs/bundle/release/app-release.aab ;;
   "xcodebuild -version") echo "Xcode ${STUB_XCODE:-27.0}" ;;
   "xcrun --sdk"*) echo "${STUB_SDK:-27.0}" ;;
+  "xcodebuild archive"*)
+    while test $# -gt 0; do test "$1" != -archivePath || { mkdir -p "$2/Products"; echo app > "$2/Products/app"; }; shift; done ;;
   "xcodebuild -exportArchive"*)
     while test $# -gt 0; do test "$1" != -exportPath || out="$2"; shift; done
     mkdir -p "${out}" && touch "${out}/Runner.ipa" ;;
@@ -91,7 +94,7 @@ def path_without_gem() -> str:
 class Project(Sandbox):
     def __init__(self, ci_yaml: str | None = CI_YAML, stub_publish: bool = True, files: dict | None = None):
         super().__init__(stub_publish)
-        for tool in ("flutter", "dart", "xcodebuild", "xcrun", "gem", "pod", "plutil"):
+        for tool in ("flutter", "dart", "xcodebuild", "xcrun", "gem", "pod", "plutil", "keytool"):
             (self.bin / tool).write_text(TOOL)
             (self.bin / tool).chmod(0o755)
         pin = re.search(r"cocoapods: (\S+)", ci_yaml or "")

@@ -48,7 +48,7 @@ class WithoutTheFile(XcodeCase):
                  "-derivedDataPath", "OUT/dd"]], script)
 
     def test_release(self) -> None:
-        self.passed(self.run_script("xcode/release.sh", **CACHE))
+        self.passed(self.run_script("xcode/release.sh build", **CACHE))
         self.assertEqual(self.calls(), [
             ["archive", "-scheme", "One", "-configuration", "Release", "-destination", "generic/platform=iOS",
              "-archivePath", "OUT/App.xcarchive", "MARKETING_VERSION=1.0"],
@@ -67,7 +67,7 @@ class WithoutTheFile(XcodeCase):
 class Folder(XcodeCase):
     def test_the_one_folder_with_a_project_is_found_by_every_stage(self) -> None:
         self.files(self.xcode_project("App"))
-        for script in ("xcode/build.sh", "xcode/test.sh", "xcode/ui-test.sh", "xcode/release.sh"):
+        for script in ("xcode/build.sh", "xcode/test.sh", "xcode/ui-test.sh", "xcode/release.sh build"):
             self.passed(self.run_script(script))
             self.assertEqual(set(self.folders()), {"App"}, script)
 
@@ -94,7 +94,7 @@ class ReleaseFolder(XcodeCase):
 
     def released_in(self, files: dict) -> set:
         self.files(files)
-        self.passed(self.run_script("xcode/release.sh"))
+        self.passed(self.run_script("xcode/release.sh build"))
         return set(self.folders())
 
     def test_a_package_at_the_root_beside_the_app_folder(self) -> None:

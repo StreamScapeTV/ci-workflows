@@ -15,10 +15,17 @@
 # shows only status lines. A stage is the project's own tracked executable .ci/<stage>.sh, else scripts/ci/<kind>/<stage>.sh,
 # run by scripts/ci/ci_pipeline_stage.sh. Options reach the scripts as environment variables (docs/convention-ci.md).
 #
-# Credentials. Setting up the source and the private registries uses the read credentials of ci-kind-stage.yml. The release
-# credentials (store, registry write, Cloudflare, signing) are named only in steps whose name starts with "Release", which come
-# after the build and test stages: lint, build and test never see them (the pipeline has no job-level or
-# workflow-level env of a secret). The test stage also gets DIRECTUS_LICENSE_KEY (owner, 24 Dec 2026).
+# Credentials, and when they are there (NS-51.8). The pipeline has no job-level or workflow-level env of a secret.
+# - Setting up the source and the private registries: the read credentials of ci-kind-stage.yml; the log shippers hold every
+#   value of the job, to hide it.
+# - A release, before anything is built: a read-only token for the published-version check.
+# - The build step of a release of an app: the release's credentials (store, registry write, Cloudflare, signing), as it makes
+#   the published file; the signing identity is removed again right after it.
+# - The image build of a release (node, python, dotnet): the Docker Hub read login, removed again before the tests; the
+#   registry credentials only as values its log hides.
+# - lint and test: no release credential (test also gets DIRECTUS_LICENSE_KEY, owner, 24 Dec 2026); a build that is no
+#   release neither.
+# - After the tests, in "Release" steps: what publishes (store, registry write, Cloudflare).
 name: Central CI pipeline
 
 run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
@@ -428,6 +435,7 @@ jobs:
       - name: Export the options as the environment of the stage scripts
         env:
           CI_OPTIONS_JSON: ${{ inputs.options }}
+          STAGES: ${{ inputs.stages }}
           CI_PRODUCT_TARGET: ${{ fromJSON(inputs.options).product_target || '' }}
           CI_BUILD_CONFIGURATION: ${{ fromJSON(inputs.options).build_configuration || '' }}
           CI_SCHEME: ${{ fromJSON(inputs.options).scheme || '' }}
@@ -446,7 +454,9 @@ jobs:
             case "${value}" in *$'\n'*|*$'\r'*) echo "${name} has a line break" >&2; exit 2 ;; esac
             printf '%s=%s\n' "${name}" "${value}" >> "${GITHUB_ENV}"
           done
-          printf 'CI_OPTIONS_JSON=%s\n' "$(printf '%s' "${CI_OPTIONS_JSON}" | tr -d '\r\n')" >> "${GITHUB_ENV}"
+          # with the stages of the job, as a machine's job carries them: a release tells its build step so (NS-51.8)
+          options="$(printf '%s' "${CI_OPTIONS_JSON}" | jq -c --argjson stages "${STAGES}" '. + {stages: $stages}' | tr -d '\r\n')"
+          printf 'CI_OPTIONS_JSON=%s\n' "${options}" >> "${GITHUB_ENV}"
 
       - name: Prepare one log file per stage
         env:
@@ -556,6 +566,183 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
+      # Release steps: the release credentials are named in "Release" steps and in the build step of a release, never for the
+      # tests. A used version or a missing secret fails the release before anything is built (NS-51.8). A failing one makes
+      # the release stage failed ("Release: result"), it does not end the job at once.
+      # The token of "ci-setup" is an installation token: it lasts one hour.
+      - name: "Release: prepare a fresh read-only token for the published-version check"
+        id: release_token
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && env.RELEASE_CHECK != 'true' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          permission-contents: read
+          permission-metadata: read
+
+      # Made after the log streams started: the shipper learns it from the register.
+      - name: "Release: hide the fresh token in the job log"
+        if: ${{ !cancelled() && steps.release_token.outputs.token != '' }}
+        continue-on-error: true
+        env:
+          TOKEN: ${{ steps.release_token.outputs.token }}
+        shell: bash
+        run: printf '%s' "${TOKEN}" | python3 central-ci/scripts/ci/log_redact.py register --basic x-access-token
+
+      - name: "Release: refuse an already published version"
+        id: release_guard
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && env.RELEASE_CHECK != 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.release_token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+          PRODUCT_TARGET: ${{ env.FLUTTER_TARGET }}
+        shell: bash
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
+
+      # Before anything of the release: every secret ci.yaml names that this kind and target need is there. The step learns only
+      # whether each one is set ("set"), never its value.
+      - name: "Release: check the secrets ci.yaml names"
+        id: release_secrets
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') }}
+        continue-on-error: true
+        env:
+          TARGET: ${{ env.FLUTTER_TARGET }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] != '' && 'set' || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] != '' && 'set' || '' }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] != '' && 'set' || '' }}
+          APPLE_TEAM_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] != '' && 'set' || '' }}
+          APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_BASE64 || 'APPLE_DISTRIBUTION_P12_BASE64'] != '' && 'set' || '' }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_PASSWORD || 'APPLE_DISTRIBUTION_P12_PASSWORD'] != '' && 'set' || '' }}
+          APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_BASE64 || 'APPLE_DEVELOPMENT_P12_BASE64'] != '' && 'set' || '' }}
+          APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_PASSWORD || 'APPLE_DEVELOPMENT_P12_PASSWORD'] != '' && 'set' || '' }}
+          APPLE_INSTALLER_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_BASE64 || 'APPLE_INSTALLER_P12_BASE64'] != '' && 'set' || '' }}
+          APPLE_INSTALLER_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_PASSWORD || 'APPLE_INSTALLER_P12_PASSWORD'] != '' && 'set' || '' }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64'] != '' && 'set' || '' }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] != '' && 'set' || '' }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] != '' && 'set' || '' }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] != '' && 'set' || '' }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] != '' && 'set' || '' }}
+          REVENUECAT_IOS_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_IOS_KEY || 'REVENUECAT_IOS_KEY'] != '' && 'set' || '' }}
+          REVENUECAT_ANDROID_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_ANDROID_KEY || 'REVENUECAT_ANDROID_KEY'] != '' && 'set' || '' }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || 'ANDROID_GOOGLE_SERVICES_JSON_BASE64'] != '' && 'set' || '' }}
+          REGISTRY_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] != '' && 'set' || '' }}
+          REGISTRY_WRITE_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] != '' && 'set' || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_API_TOKEN || 'CLOUDFLARE_API_TOKEN'] != '' && 'set' || '' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_ACCOUNT_ID || 'CLOUDFLARE_ACCOUNT_ID'] != '' && 'set' || '' }}
+          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] != '' && 'set' || '' }}
+          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] != '' && 'set' || '' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          resolver="${GITHUB_WORKSPACE}/central-ci/scripts/ci/ci_yaml.py"
+          if test ! -f "${resolver}"; then
+            test ! -e source/ci.yaml || { echo "ci.yaml: options.ci_scripts_ref is older than ci.yaml support" >&2; exit 2; }
+            exit 0
+          fi
+          stage=release
+          test "${RELEASE_CHECK}" != true || stage=release-check
+          python3 "${resolver}" require --github --kind "${KIND}" --stage "${stage}" --target "${TARGET}" --dir source 2>&1 \
+            | tee -a "${RUNNER_TEMP}/ci-work/stage-release.log"
+
+      # Where the release file is made: the build step, else the release step (the build is off, or the project has its own
+      # script). old: the project's own release script, or scripts older than the record: the release runs as before them.
+      - name: "Release: tell where the release file is made"
+        id: release_plan
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && contains(fromJSON('["flutter","xcode","gradle"]'), inputs.kind) }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          record="${GITHUB_WORKSPACE}/central-ci/scripts/ci/release_artifact.py"
+          if test -f "${record}"; then plan="$(cd source && python3 "${record}" plan)"; else plan=$'old=true\nat=release'; fi
+          printf '%s\n' "${plan}" | tee -a "${GITHUB_OUTPUT}"
+          if grep -qx 'at=build' <<< "${plan}"; then echo "RELEASE_KEYS=true" >> "${GITHUB_ENV}"; fi
+
+      # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (actions/ci-release). They are
+      # made in the build step in every project (NS-51.8), after its own .ci/build.sh where it has one, tested after and pushed
+      # by the release step. A release without the build step makes them in the release step.
+      - name: "Release: run the project's own build script before the image build"
+        id: own_build
+        if: ${{ contains(fromJSON(inputs.stages), 'release') && contains(fromJSON(inputs.stages), 'build') && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' }}
+        env:
+          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
+          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+        shell: bash
+        run: bash central-ci/scripts/ci/ci_pipeline_stage.sh own build
+
+      - name: "Release: tell whether Docker Hub reads are authenticated"
+        id: release_dockerhub
+        if: ${{ contains(fromJSON(inputs.stages), 'release') && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
+          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
+        shell: bash
+        run: if test -n "${DOCKERHUB_USERNAME}" && test -n "${DOCKERHUB_READ_TOKEN}"; then echo "has=true" >> "${GITHUB_OUTPUT}"; fi
+
+      - name: "Release: authenticate default Docker Hub image reads"
+        id: release_login
+        if: ${{ steps.release_dockerhub.outputs.has == 'true' && (steps.own_build.outputs.result == 'passed' || steps.own_build.outputs.result == 'skipped') }}
+        continue-on-error: true
+        uses: ./central-ci/actions/dockerhub-read
+        env: &dockerhub_read
+          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
+          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
+
+      # Whatever the project's own script changed or left stays for the tests and never reaches the image: it is built from a
+      # copy of the checkout that is clean again.
+      - name: "Release: a clean checkout for the image build"
+        id: release_checkout
+        if: ${{ !cancelled() && (steps.own_build.outputs.result == 'passed' || steps.own_build.outputs.result == 'skipped') }}
+        continue-on-error: true
+        env:
+          CHECKOUT: ${{ runner.temp }}/ci-work/image-source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cp -a source "${CHECKOUT}"
+          git -C "${CHECKOUT}" clean -ffdxq
+          git -C "${CHECKOUT}" checkout -q -- .
+
+      - name: "Release: build images and charts (no registry credential)"
+        id: release_images
+        if: ${{ !cancelled() && steps.release_checkout.outcome == 'success' && steps.release_login.outcome != 'failure' }}
+        continue-on-error: true
+        uses: ./central-ci/actions/ci-release
+        env: &image_env
+          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
+          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+          CI_SECRET_REGISTRY_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] }}
+          CI_SECRET_REGISTRY_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] }}
+          CI_SECRET_DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
+          CI_SECRET_DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
+          CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
+          CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
+          CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
+          CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
+        with:
+          phase: build
+          source_subdir: ${{ fromJSON(inputs.options).source_subdir || '' }}
+          tag_prefix: ${{ fromJSON(inputs.options).tag_prefix || '' }}
+          artifact: ${{ fromJSON(inputs.options).artifact || '' }}
+          version: ${{ fromJSON(inputs.options).version || '' }}
+          ref: ${{ inputs.ref }}
+          is_tag: ${{ inputs.is_tag }}
+          work_dir: ${{ runner.temp }}/ci-work
+          log_path: ${{ runner.temp }}/ci-work/stage-build.log
+          checkout: ${{ runner.temp }}/ci-work/image-source
+
+      - name: "Release: remove Docker Hub read credentials before the tests"
+        if: ${{ always() && steps.release_login.outcome != 'skipped' }}
+        uses: ./central-ci/actions/dockerhub-read
+        with:
+          phase: cleanup
+
       # lint does not need the build: it runs beside it. Its result is read by "Wait for lint" below.
       - name: Start lint in the background
         if: ${{ contains(fromJSON(inputs.stages), 'lint') }}
@@ -565,14 +752,68 @@ jobs:
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh start lint
 
+      # The Apple Distribution identity as the retired apple.yml had it (docs/apple-signing-keychain.md), on GitHub's macOS
+      # runners only: set up right before the step that builds the release and removed right after it, so the tests never see it.
+      - name: "Release: prepare the Apple Distribution signing identity for the build step"
+        id: release_apple_build
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.release_plan.outputs.at == 'build' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' && env.RELEASE_CHECK != 'true' }}
+        continue-on-error: true
+        env: &apple_env
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(inputs.options).runner_label }}
+          CI_APPLE_TEAM_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] }}
+          CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_BASE64 || 'APPLE_DISTRIBUTION_P12_BASE64'] }}
+          CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_PASSWORD || 'APPLE_DISTRIBUTION_P12_PASSWORD'] }}
+          CI_APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_BASE64 || 'APPLE_DEVELOPMENT_P12_BASE64'] }}
+          CI_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_PASSWORD || 'APPLE_DEVELOPMENT_P12_PASSWORD'] }}
+          CI_APPLE_INSTALLER_P12_BASE64: ${{ env.FLUTTER_TARGET == 'macos' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_BASE64 || 'APPLE_INSTALLER_P12_BASE64'] || '' }}
+          CI_APPLE_INSTALLER_P12_PASSWORD: ${{ env.FLUTTER_TARGET == 'macos' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_PASSWORD || 'APPLE_INSTALLER_P12_PASSWORD'] || '' }}
+        shell: bash
+        run: &apple_setup |
+          set -Eeuo pipefail
+          python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup | tee "${RUNNER_TEMP}/apple-signing.txt"
+          grep -qx 'APPLE_DEVELOPMENT_SIGNING=PASS' "${RUNNER_TEMP}/apple-signing.txt" \
+            || { echo "the Apple development identity is unavailable; stopping, or Xcode would create a new certificate" >&2; exit 2; }
+
+      # In a release this step makes the file that is published (NS-51.8) and gets the release's credentials; else it gets none.
       - name: Run build
         id: build
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'build') }}
-        env:
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'build') && (!(steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || contains(fromJSON('["node","python","dotnet"]'), inputs.kind)) && steps.release_apple_build.outcome != 'failure' }}
+        env: &release_env
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+          REVENUECAT_IOS_KEY: ${{ env.RELEASE_KEYS == 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_IOS_KEY || 'REVENUECAT_IOS_KEY'] || '' }}
+          REVENUECAT_ANDROID_KEY: ${{ env.RELEASE_KEYS == 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_ANDROID_KEY || 'REVENUECAT_ANDROID_KEY'] || '' }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'android' || (inputs.kind == 'gradle' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64'] || '' }}
+          APP_STORE_CONNECT_KEY_ID: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] || '' }}
+          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] || '' }}
+          APPLE_TEAM_ID: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] || '' }}
+          PACKAGE_REGISTRY: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && (fromJSON(inputs.options).package_registry || vars.PACKAGE_REGISTRY) || '' }}
+          REGISTRY_USERNAME: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] || '' }}
+          REGISTRY_WRITE_TOKEN: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'web' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_API_TOKEN || 'CLOUDFLARE_API_TOKEN'] || '' }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'web' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_ACCOUNT_ID || 'CLOUDFLARE_ACCOUNT_ID'] || '' }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] || '' }}
+          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] || '' }}
+          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_ALIAS' || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] || '' }}
+          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] || '' }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64' || '-'] || '' }}
+          CI_IMAGE_BUILD: ${{ (contains(fromJSON('["node","python","dotnet"]'), inputs.kind) && contains(fromJSON(inputs.stages), 'release') && (steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || steps.own_build.outputs.result == 'failed' || steps.release_checkout.outcome == 'failure' || steps.release_login.outcome == 'failure') && 'failure' || steps.release_images.outcome }}
+          CI_IMAGE_REFUSED: ${{ steps.release_guard.outcome == 'failure' && 'the version is already published or could not be checked (step Release, refuse an already published version)' || steps.release_secrets.outcome == 'failure' && 'a secret ci.yaml names is missing (step Release, check the secrets ci.yaml names)' || '' }}
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh run build
+
+      # A failed clean-up leaves the identity on the runner: then neither the tests nor the publishing run.
+      - name: "Release: remove the signing identity of the build step"
+        id: release_apple_cleanup
+        if: ${{ always() && steps.release_apple_build.outcome != 'skipped' }}
+        env:
+          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(inputs.options).runner_label }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-cleanup
+          printf 'CI_SIGNING_KEYCHAIN=\nCI_SIGNING_KEYCHAIN_PASSWORD=\n' >> "${GITHUB_ENV}"
 
       - name: Stop live log stream and flush the rest (build)
         if: ${{ always() && contains(fromJSON(inputs.stages), 'build') }}
@@ -600,7 +841,7 @@ jobs:
 
       - name: Run test
         id: test
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'test') && steps.build.outputs.result != 'failed' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'test') && steps.build.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' && steps.release_apple_cleanup.outcome != 'failure' }}
         env:
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
@@ -665,110 +906,13 @@ jobs:
         shell: bash
         run: echo "lint skipped"
 
-      # Release steps: the release credentials are named in these steps only. A failing one makes the release stage failed
-      # ("Release: result"), it does not end the job at once.
-      # The token of "ci-setup" is an installation token: it lasts one hour, and build and test can take longer than that.
-      - name: "Release: prepare a fresh read-only token for the published-version check"
-        id: release_token
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && env.RELEASE_CHECK != 'true' }}
-        continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.SOURCE_APP_ID }}
-          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          owner: StreamScapeTV
-          permission-contents: read
-          permission-metadata: read
-
-      # Made after the log streams started: the shipper learns it from the register.
-      - name: "Release: hide the fresh token in the job log"
-        if: ${{ !cancelled() && steps.release_token.outputs.token != '' }}
-        continue-on-error: true
-        env:
-          TOKEN: ${{ steps.release_token.outputs.token }}
-        shell: bash
-        run: printf '%s' "${TOKEN}" | python3 central-ci/scripts/ci/log_redact.py register --basic x-access-token
-
-      - name: "Release: refuse an already published version"
-        id: release_guard
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && env.RELEASE_CHECK != 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.release_token.outputs.token }}
-          REPOSITORY: ${{ inputs.repository }}
-          VERSION: ${{ fromJSON(inputs.options).version || '' }}
-          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
-          PRODUCT_TARGET: ${{ env.FLUTTER_TARGET }}
-        shell: bash
-        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
-
-      # Before anything of the release: every secret ci.yaml names that this kind and target need is there. The step learns only
-      # whether each one is set ("set"), never its value.
-      - name: "Release: check the secrets ci.yaml names"
-        id: release_secrets
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' }}
-        continue-on-error: true
-        env:
-          TARGET: ${{ env.FLUTTER_TARGET }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] != '' && 'set' || '' }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] != '' && 'set' || '' }}
-          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] != '' && 'set' || '' }}
-          APPLE_TEAM_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] != '' && 'set' || '' }}
-          APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_BASE64 || 'APPLE_DISTRIBUTION_P12_BASE64'] != '' && 'set' || '' }}
-          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_PASSWORD || 'APPLE_DISTRIBUTION_P12_PASSWORD'] != '' && 'set' || '' }}
-          APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_BASE64 || 'APPLE_DEVELOPMENT_P12_BASE64'] != '' && 'set' || '' }}
-          APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_PASSWORD || 'APPLE_DEVELOPMENT_P12_PASSWORD'] != '' && 'set' || '' }}
-          APPLE_INSTALLER_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_BASE64 || 'APPLE_INSTALLER_P12_BASE64'] != '' && 'set' || '' }}
-          APPLE_INSTALLER_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_PASSWORD || 'APPLE_INSTALLER_P12_PASSWORD'] != '' && 'set' || '' }}
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64'] != '' && 'set' || '' }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] != '' && 'set' || '' }}
-          ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] != '' && 'set' || '' }}
-          ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] != '' && 'set' || '' }}
-          ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] != '' && 'set' || '' }}
-          REVENUECAT_IOS_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_IOS_KEY || 'REVENUECAT_IOS_KEY'] != '' && 'set' || '' }}
-          REVENUECAT_ANDROID_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_ANDROID_KEY || 'REVENUECAT_ANDROID_KEY'] != '' && 'set' || '' }}
-          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || 'ANDROID_GOOGLE_SERVICES_JSON_BASE64'] != '' && 'set' || '' }}
-          REGISTRY_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] != '' && 'set' || '' }}
-          REGISTRY_WRITE_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] != '' && 'set' || '' }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_API_TOKEN || 'CLOUDFLARE_API_TOKEN'] != '' && 'set' || '' }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_ACCOUNT_ID || 'CLOUDFLARE_ACCOUNT_ID'] != '' && 'set' || '' }}
-          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] != '' && 'set' || '' }}
-          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] != '' && 'set' || '' }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          resolver="${GITHUB_WORKSPACE}/central-ci/scripts/ci/ci_yaml.py"
-          if test ! -f "${resolver}"; then
-            test ! -e source/ci.yaml || { echo "ci.yaml: options.ci_scripts_ref is older than ci.yaml support" >&2; exit 2; }
-            exit 0
-          fi
-          stage=release
-          test "${RELEASE_CHECK}" != true || stage=release-check
-          python3 "${resolver}" require --github --kind "${KIND}" --stage "${stage}" --target "${TARGET}" --dir source 2>&1 \
-            | tee -a "${RUNNER_TEMP}/ci-work/stage-release.log"
-
-      - name: "Release: tell whether Docker Hub reads are authenticated"
-        id: release_dockerhub
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
-          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
-        shell: bash
-        run: if test -n "${DOCKERHUB_USERNAME}" && test -n "${DOCKERHUB_READ_TOKEN}"; then echo "has=true" >> "${GITHUB_OUTPUT}"; fi
-
-      - name: "Release: authenticate default Docker Hub image reads"
-        if: ${{ steps.release_dockerhub.outputs.has == 'true' }}
-        uses: ./central-ci/actions/dockerhub-read
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
-          DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
-
+      # Only for a release the old way (the project's own .ci/release.sh); the shared release takes the key itself.
       # The upload keystore: written under RUNNER_TEMP, read by the project's Gradle build through
       # CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH and the like (set for the release step that follows). A DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES repository signs with the DIRECTUS_ upload key.
       # A name ci.yaml maps wins over the list.
       - name: "Release: prepare the Android upload keystore"
         id: release_keystore
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && env.FLUTTER_TARGET == 'android' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old == 'true' && env.RELEASE_CHECK != 'true' }}
         continue-on-error: true
         env:
           ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64' || 'ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64'] }}
@@ -803,60 +947,66 @@ jobs:
             printf 'CI_ANDROID_PLAY_UPLOAD_KEY_PASSWORD=%s\n' "${ANDROID_PLAY_UPLOAD_KEY_PASSWORD}"
           } >> "${GITHUB_ENV}"
 
-      # The Apple Distribution identity as the retired apple.yml had it (docs/apple-signing-keychain.md), on GitHub's macOS runners only.
+      # The same identity for a release the release step builds (the build step is off, or the project has its own script).
       - name: "Release: prepare the ephemeral Apple Distribution signing identity"
         id: release_apple
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' && env.RELEASE_CHECK != 'true' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && runner.environment == 'github-hosted' && env.RELEASE_CHECK != 'true' && steps.release_plan.outputs.at != 'build' }}
+        continue-on-error: true
+        env: *apple_env
+        shell: bash
+        run: *apple_setup
+
+      - name: "Release: prepare a fresh token for the check right before the upload"
+        id: upload_token
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && inputs.kind != 'flutter' && env.RELEASE_CHECK != 'true' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
+          owner: StreamScapeTV
+          permission-contents: read
+          permission-metadata: read
+
+      - name: "Release: hide the upload check's token in the job log"
+        if: ${{ !cancelled() && steps.upload_token.outputs.token != '' }}
         continue-on-error: true
         env:
-          CI_APPLE_RUNNER_LABEL: ${{ fromJSON(inputs.options).runner_label }}
-          CI_APPLE_TEAM_ID: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] }}
-          CI_APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_BASE64 || 'APPLE_DISTRIBUTION_P12_BASE64'] }}
-          CI_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_PASSWORD || 'APPLE_DISTRIBUTION_P12_PASSWORD'] }}
-          CI_APPLE_DEVELOPMENT_P12_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_BASE64 || 'APPLE_DEVELOPMENT_P12_BASE64'] }}
-          CI_APPLE_DEVELOPMENT_P12_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DEVELOPMENT_P12_PASSWORD || 'APPLE_DEVELOPMENT_P12_PASSWORD'] }}
-          CI_APPLE_INSTALLER_P12_BASE64: ${{ env.FLUTTER_TARGET == 'macos' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_BASE64 || 'APPLE_INSTALLER_P12_BASE64'] || '' }}
-          CI_APPLE_INSTALLER_P12_PASSWORD: ${{ env.FLUTTER_TARGET == 'macos' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_INSTALLER_P12_PASSWORD || 'APPLE_INSTALLER_P12_PASSWORD'] || '' }}
+          TOKEN: ${{ steps.upload_token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
         shell: bash
         run: |
           set -Eeuo pipefail
-          python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-setup | tee "${RUNNER_TEMP}/apple-signing.txt"
-          grep -qx 'APPLE_DEVELOPMENT_SIGNING=PASS' "${RUNNER_TEMP}/apple-signing.txt" \
-            || { echo "the Apple development identity is unavailable; stopping, or Xcode would create a new certificate" >&2; exit 2; }
+          printf '%s' "${TOKEN}" | python3 central-ci/scripts/ci/log_redact.py register --basic x-access-token
+          # read by guard_unpublished (publish/release-part.sh), right before the upload
+          printf 'UPLOAD_GUARD_TOKEN=%s\nUPLOAD_GUARD_REPOSITORY=%s\nUPLOAD_GUARD_ALLOW_TAG=%s\n' "${TOKEN}" "${REPOSITORY}" "${ALLOW_TAG}" >> "${GITHUB_ENV}"
 
-      # xcode and gradle: the signed Release build into CI_OUT/dist, the one build of the release (a different configuration from
-      # the debug one of build and test). flutter: builds the target once and publishes that file itself (scripts/ci/flutter/release.sh),
-      # with only the credentials of its own target (Play, App Store Connect, the package registry or Cloudflare).
-      - name: "Release: build the signed release file once"
+      # The tests are over: from here the "Release" steps hold the release's credentials.
+      - name: "Release: give the release step its credentials"
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && contains(fromJSON('["flutter","xcode","gradle"]'), inputs.kind) && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' }}
+        shell: bash
+        run: printf 'RELEASE_KEYS=true\nRELEASE_UPLOAD=true\n' >> "${GITHUB_ENV}"
+
+      # xcode, gradle and flutter publish the file the build step recorded and build nothing; without a record (the build step is
+      # off, the project's own build script) they build it first, the same way. Only the credentials of the target (Play, App
+      # Store Connect, the package registry or Cloudflare).
+      - name: "Release: publish the built file"
         id: release_build
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && inputs.kind != 'node' && inputs.kind != 'python' && inputs.kind != 'dotnet' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' && inputs.kind != 'node' && inputs.kind != 'python' && inputs.kind != 'dotnet' && steps.release_apple_cleanup.outcome != 'failure' }}
         continue-on-error: true
-        env:
-          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
-          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
-          REVENUECAT_IOS_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_IOS_KEY || 'REVENUECAT_IOS_KEY'] }}
-          REVENUECAT_ANDROID_KEY: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_ANDROID_KEY || 'REVENUECAT_ANDROID_KEY'] }}
-          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64: ${{ env.FLUTTER_TARGET == 'android' && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 || 'GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64'] || '' }}
-          APP_STORE_CONNECT_KEY_ID: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] || '' }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] || '' }}
-          APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] || '' }}
-          APPLE_TEAM_ID: ${{ (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] || '' }}
-          PACKAGE_REGISTRY: ${{ (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && (fromJSON(inputs.options).package_registry || vars.PACKAGE_REGISTRY) || '' }}
-          REGISTRY_USERNAME: ${{ (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] || '' }}
-          REGISTRY_WRITE_TOKEN: ${{ (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] || '' }}
-          CLOUDFLARE_API_TOKEN: ${{ env.FLUTTER_TARGET == 'web' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_API_TOKEN || 'CLOUDFLARE_API_TOKEN'] || '' }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ env.FLUTTER_TARGET == 'web' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_ACCOUNT_ID || 'CLOUDFLARE_ACCOUNT_ID'] || '' }}
+        env: *release_env
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh run release
 
-      # xcode and gradle: uploads the file the release build above made, from the same CI_OUT/dist (TestFlight or Play). It never builds.
-      - name: "Release: publish the built file (no rebuild)"
+      # A project's own xcode or gradle .ci/release.sh only builds: this uploads its file from CI_OUT/dist (TestFlight or Play).
+      - name: "Release: publish the file of the project's own release script"
         id: release_publish
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'xcode' || inputs.kind == 'gradle') && steps.release_build.outputs.result == 'passed' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'xcode' || inputs.kind == 'gradle') && steps.release_plan.outputs.old == 'true' && steps.release_build.outputs.result == 'passed' && steps.release_apple_cleanup.outcome != 'failure' }}
         continue-on-error: true
         env:
           TARGET: ${{ inputs.kind == 'xcode' && 'testflight' || 'play' }}
-          GH_TOKEN: ${{ steps.release_token.outputs.token }}
+          GH_TOKEN: ${{ steps.upload_token.outputs.token }}
           REPOSITORY: ${{ inputs.repository }}
           VERSION: ${{ fromJSON(inputs.options).version || '' }}
           ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
@@ -879,12 +1029,11 @@ jobs:
           echo "publish ${TARGET}: exit ${code}"
           if test "${code}" = 0; then echo "result=passed" >> "${GITHUB_OUTPUT}"; else echo "result=failed" >> "${GITHUB_OUTPUT}"; fi
 
-      # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (actions/ci-release), a container
-      # build that is not the npm, venv or dotnet build, so it is the one image build of the job. Its build context is the checkout
-      # as it was checked out: node_modules, .venv, bin and obj of the earlier stages are not copied into the image.
+      # The images the build step did not build. Their build context is the checkout as it was checked out: node_modules,
+      # .venv, bin and obj of the earlier stages are not copied into the image.
       - name: "Release: clean the source tree for the image build"
         id: release_clean
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_images.outcome == 'skipped' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
         continue-on-error: true
         shell: bash
         run: |
@@ -892,24 +1041,18 @@ jobs:
           git -C source clean -ffdxq
           git -C source checkout -q -- .
 
-      - name: "Release: build images and charts (no registry credential)"
-        id: release_images
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_clean.outcome != 'failure' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+      - name: "Release: authenticate Docker Hub reads for a build in the release step"
+        id: release_login_late
+        if: ${{ !cancelled() && steps.release_dockerhub.outputs.has == 'true' && steps.release_images.outcome == 'skipped' && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' }}
+        uses: ./central-ci/actions/dockerhub-read
+        env: *dockerhub_read
+
+      - name: "Release: build images and charts in the release step"
+        id: release_images_late
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_clean.outcome != 'failure' && steps.release_images.outcome == 'skipped' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
         continue-on-error: true
         uses: ./central-ci/actions/ci-release
-        env:
-          CI_SECRET_SOURCE_TOKEN: ${{ steps.setup.outputs.token }}
-          CI_SECRET_SOURCE_PRIVATE_KEY: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
-          CI_SECRET_TAILSCALE_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          CI_SECRET_TAILSCALE_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-          CI_SECRET_REGISTRY_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] }}
-          CI_SECRET_REGISTRY_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_WRITE_TOKEN || 'FORGEJO_REGISTRY_TOKEN'] }}
-          CI_SECRET_DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
-          CI_SECRET_DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
-          CI_SECRET_S3_ACCESS_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_ACCESS_KEY }}
-          CI_SECRET_S3_SECRET_KEY: ${{ secrets.S3_GITHUB_TRANSPORT_SECRET_KEY }}
-          CI_SECRET_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
+        env: *image_env
         with:
           phase: build
           source_subdir: ${{ fromJSON(inputs.options).source_subdir || '' }}
@@ -921,9 +1064,21 @@ jobs:
           work_dir: ${{ runner.temp }}/ci-work
           log_path: ${{ runner.temp }}/ci-work/stage-release.log
 
+      - name: "Release: refuse an already published version again before the image push"
+        id: release_guard_push
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && contains(fromJSON('["node","python","dotnet"]'), inputs.kind) }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.upload_token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          VERSION: ${{ fromJSON(inputs.options).version || '' }}
+          ALLOW_TAG: ${{ inputs.is_tag == 'true' && inputs.ref || '' }}
+        shell: bash
+        run: bash central-ci/scripts/ci/publish/check-unpublished.sh
+
       - name: "Release: publish immutable images and charts"
         id: release_publish_images
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') && steps.release_images.outcome == 'success' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_guard_push.outcome != 'failure' && (steps.release_images.outcome == 'success' || steps.release_images_late.outcome == 'success') }}
         continue-on-error: true
         uses: ./central-ci/actions/ci-release
         env:
@@ -943,6 +1098,10 @@ jobs:
           CI_SECRET_S3_BUCKET: ${{ secrets.S3_BUCKET }}
         with:
           phase: publish
+          source_subdir: ${{ fromJSON(inputs.options).source_subdir || '' }}
+          tag_prefix: ${{ fromJSON(inputs.options).tag_prefix || '' }}
+          artifact: ${{ fromJSON(inputs.options).artifact || '' }}
+          version: ${{ fromJSON(inputs.options).version || '' }}
           ref: ${{ inputs.ref }}
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work
@@ -956,7 +1115,7 @@ jobs:
         run: python3 central-ci/scripts/ci/apple_credential_preflight.py distribution-cleanup
 
       - name: "Release: remove Docker Hub read credentials"
-        if: ${{ always() && steps.release_dockerhub.outputs.has == 'true' }}
+        if: ${{ always() && steps.release_login_late.outcome != 'skipped' }}
         uses: ./central-ci/actions/dockerhub-read
         with:
           phase: cleanup
@@ -976,21 +1135,29 @@ jobs:
         env:
           BUILD: ${{ steps.release_build.outputs.result }}
           PUBLISH: ${{ steps.release_publish.outputs.result }}
-          IMAGES: ${{ steps.release_images.outcome }}
+          OLD: ${{ steps.release_plan.outputs.old }}
+          IMAGES: ${{ steps.release_images.outcome == 'skipped' && steps.release_images_late.outcome || steps.release_images.outcome }}
           PUBLISH_IMAGES: ${{ steps.release_publish_images.outcome }}
           GUARD: ${{ steps.release_guard.outcome }}
           SECRETS: ${{ steps.release_secrets.outcome }}
+          GUARD_PUSH: ${{ steps.release_guard_push.outcome }}
           KEYSTORE: ${{ steps.release_keystore.outcome }}
           APPLE: ${{ steps.release_apple.outcome }}
+          APPLE_BUILD: ${{ steps.release_apple_build.outcome }}
+          APPLE_CLEANUP: ${{ steps.release_apple_cleanup.outcome }}
         shell: bash
         run: |
           set -uo pipefail
           case "${KIND}" in
             flutter) result="${BUILD:-failed}" ;;
-            xcode|gradle) case "${BUILD}" in skipped) result=skipped ;; passed) result="${PUBLISH:-failed}" ;; *) result=failed ;; esac ;;
+            xcode|gradle) case "${BUILD}" in
+                skipped) result=skipped ;;
+                passed) if test "${OLD}" = true; then result="${PUBLISH:-failed}"; else result=passed; fi ;;
+                *) result=failed ;;
+              esac ;;
             *) if test "${IMAGES}" = success && test "${PUBLISH_IMAGES}" = success; then result=passed; else result=failed; fi ;;
           esac
-          for outcome in "${GUARD}" "${SECRETS}" "${KEYSTORE}" "${APPLE}"; do test "${outcome}" = failure && result=failed; done
+          for outcome in "${GUARD}" "${GUARD_PUSH}" "${SECRETS}" "${KEYSTORE}" "${APPLE}" "${APPLE_BUILD}" "${APPLE_CLEANUP}"; do test "${outcome}" = failure && result=failed; done
           echo "release: ${result}"
           echo "result=${result}" >> "${GITHUB_OUTPUT}"
 

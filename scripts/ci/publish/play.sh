@@ -11,9 +11,10 @@ mode="${1:-}"
 opt() { printf '%s' "${CI_OPTIONS_JSON:-}" | jq -r --arg k "$1" '.[$k] // empty' 2>/dev/null || true; }
 CI_PACKAGE_NAME="${CI_PACKAGE_NAME:-$(opt package_name)}"; CI_PLAY_TRACK="${CI_PLAY_TRACK:-$(opt play_track)}"
 if test -z "${CI_PACKAGE_NAME}"; then
-  CI_PACKAGE_NAME="$(cat android/app/build.gradle* 2>/dev/null | sed -nE 's/^[[:space:]]*applicationId[[:space:]]*=?[[:space:]]*"([^"]+)".*/\1/p' | head -n 1)"
+  CI_PACKAGE_NAME="$(cat android/app/build.gradle* 2>/dev/null | sed -nE 's/^[[:space:]]*applicationId[[:space:]]*=?[[:space:]]*"([^"]+)".*/\1/p' | head -n 1 || true)"
 fi
-test -n "${CI_PACKAGE_NAME}" || { echo "the Play package name is unknown (options.package_name)" >&2; exit 2; }
+test -n "${CI_PACKAGE_NAME}" ||
+  { echo "the Play package name is unknown: set options.package_name (without it, applicationId of android/app/build.gradle is read)" >&2; exit 2; }
 test -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64:-}" || { echo "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 is required" >&2; exit 2; }
 GOOGLE_PLAY_SERVICE_ACCOUNT_JSON="$(printf '%s' "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64}" | tr -d ' \r\n' | openssl base64 -d -A)"
 # the decoded account and its key, each line hidden from here on (NS-37.12)

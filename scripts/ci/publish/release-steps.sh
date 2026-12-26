@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by release.sh: what ci.yaml's release: section adds (Agent State NS-50.15), the release check (NS-50.16) and the
-# targets whose release takes more than a line. Uses release.sh's here, p, t, d, n, b and v.
+# build and publish steps of each target. Uses release.sh's here, p, t, d, n, b and v, and release-part.sh.
 # shellcheck disable=SC2034,SC2154  # set by release.sh, which sources this; hook_* are read by name in run_hook
 
 fail() { echo "$*" >&2; exit 2; }
@@ -53,31 +53,40 @@ run_hook() {
   test "$(source_state)" = "${before}" || { echo "release.${key} (${path}) changed tracked files: nothing is uploaded" >&2; exit 1; }
 }
 
-# before_upload <built file> [archive]: the hook, then, for a release check, the end of the job.
+# before_upload <built file> [archive]: the hook, the file is still the built one, then, for a release check, the end.
 before_upload() {
   local evidence="${CI_OUT:?}/release-evidence"
   rm -rf -- "${evidence:?}"; mkdir -p "${evidence}"
   run_hook before_upload "CI_RELEASE_FILE=$1" "CI_RELEASE_ARCHIVE=${2:-}" "CI_RELEASE_EVIDENCE=${evidence}"
+  still_the_file
   test -n "${CI_RELEASE_CHECK:-}" || return 0
   test -e "$1" || fail "the release built no file to check"
   echo "checked, nothing uploaded: a release would upload $(basename "$1") (${t} ${CI_VERSION}, build ${CI_BUILD_NUMBER})"
   exit 0
 }
 
-release_android() {
+# Google Play is asked before the build; an already released build ends the job as passed, nothing built.
+build_android() {
   local code=0
   if test -z "${CI_RELEASE_CHECK:-}"; then
     bash "${p}/play.sh" --check || code=$?
     case "${code}" in 0) ;; 10) exit 0 ;; *) exit "${code}" ;; esac
   fi
-  run_hook before_build
-  # The upload key lasts for the build and the hook (the signer check), google-services.json for the build alone.
+  # The upload key lasts for the hook and the build, google-services.json for the build alone.
   (
     source "${p}/android-upload-key.sh"
+    run_hook before_build
     (source "${p}/google-services.sh"; flutter build appbundle "${v[@]}")
     cp build/app/outputs/bundle/release/*.aab "${d}/"
-    if test -n "${hook_before_upload}${CI_RELEASE_CHECK:-}"; then before_upload "$(ls "${d}"/*.aab | head -n 1)"; fi
   )
+  artifact record --path "$(find "${d}" -maxdepth 1 -name '*.aab' | sort | head -n 1)"
+}
+
+publish_android() {
+  # the hook checks the signer with the upload key
+  if test -n "${hook_before_upload}${CI_RELEASE_CHECK:-}"; then
+    (source "${p}/android-upload-key.sh"; before_upload "${file}")
+  fi
   # a release check ended inside the subshell
   test -n "${CI_RELEASE_CHECK:-}" || bash "${p}/play.sh"
 }
@@ -140,53 +149,78 @@ pinned_cocoapods() {
   git diff --quiet HEAD -- "${lock}" || fail "CocoaPods ${cocoapods} changed ${lock} during deployment"
 }
 
-release_apple() {
-  local destination=() file="" archive="${CI_OUT}/Runner.xcarchive"
+# The file a release uploads: on GitHub the exported ipa or pkg, on a Mac the archive itself.
+build_apple() {
+  local destination=() built="${CI_OUT}/Runner.xcarchive"
   require_apple_sdk
   run_hook before_build
   pinned_cocoapods
   flutter build "${t}" --config-only "${v[@]}"
   test "${t}" != ios || destination=(-destination generic/platform=iOS)
-  # an earlier job of the same commit on a machine leaves its file in CI_OUT
-  rm -f -- "${d:?}"/*.ipa "${d:?}"/*.pkg
+  rm -rf -- "${built:?}"
   bash "${here}/archive-apple.sh" "${t}" "${d}" ${destination[@]+"${destination[@]}"}
+  test "${GITHUB_ACTIONS:-}" != true || built="$(exported_file)"
+  artifact record --path "${built}"
+}
+
+exported_file() {
+  local found
+  found="$(find "${d}" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | sort | head -n 1)"
+  test -n "${found}" || fail "the export made no ipa or pkg"
+  printf '%s\n' "${found}"
+}
+
+publish_apple() {
+  local exported="${file}"
   if test -n "${hook_before_upload}${CI_RELEASE_CHECK:-}"; then
-    # A machine's archive-apple.sh only archives: the hook and the check get a file exported from it, never an upload.
-    test "${GITHUB_ACTIONS:-}" = true || bash "${p}/apple-export.sh" export "${d}"
-    file="$(find "${d}" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | sort | head -n 1)"
-    test -n "${file}" || fail "the export made no ipa or pkg"
-    before_upload "${file}" "${archive}"
+    # A machine's archive is only uploaded: the hook and the check get a file exported from it, never an upload.
+    if test "${GITHUB_ACTIONS:-}" != true; then
+      rm -f -- "${d:?}"/*.ipa "${d:?}"/*.pkg
+      bash "${p}/apple-export.sh" export "${d}"
+      exported="$(exported_file)"
+    fi
+    before_upload "${exported}" "${CI_OUT}/Runner.xcarchive"
   fi
   bash "${p}/testflight.sh"
 }
 
 # The registry holds one file per version, so a build number is part of the version there.
-release_windows() {
+build_windows() {
   local pv="${CI_VERSION}${b:+.${b}}" f
   f="${d}/${n}_${pv}_x64.msix"
   bash "${p}/registry.sh" generic "${f}" --check
   run_hook before_build
   flutter build windows "${v[@]}"
   dart run msix:create --build-windows false --version "${CI_VERSION}.${b:-0}" --output-path "${d}" --output-name "${n}_${pv}_x64"
-  before_upload "${f}"
-  bash "${p}/registry.sh" generic "${f}"
+  artifact record --path "${f}"
 }
 
-release_linux() {
+publish_windows() { before_upload "${file}"; bash "${p}/registry.sh" generic "${file}"; }
+
+build_linux() {
   local pv="${CI_VERSION}${b:+-${b}}" f
   f="${d}/${n}_${pv}_amd64.deb"
   bash "${p}/registry.sh" debian "${f}" --check
   run_hook before_build
   flutter build linux "${v[@]}"
   CI_VERSION="${pv}" bash "${here}/package-deb.sh" "${n}" "${f}"
-  before_upload "${f}"
-  bash "${p}/registry.sh" debian "${f}"
+  artifact record --path "${f}"
 }
 
-release_web() {
+publish_linux() { before_upload "${file}"; bash "${p}/registry.sh" debian "${file}"; }
+
+build_web() {
   bash "${p}/cloudflare.sh" --check
   run_hook before_build
   flutter build web --release
-  before_upload "$(pwd)/build/web"
+  # kept in CI_OUT: a repeat of the job has a new checkout
+  cp -R build/web "${d}/web"
+  artifact record --path "${d}/web"
+}
+
+publish_web() {
+  before_upload "${file}"
+  # cloudflare.sh (and a wrangler configuration) deploys build/web: the recorded folder is put there
+  rm -rf -- build/web; mkdir -p build; cp -R "${file}" build/web
   bash "${p}/cloudflare.sh"
 }

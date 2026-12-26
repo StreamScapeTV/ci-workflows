@@ -57,6 +57,10 @@ scripts:
   flutter_package_deb_sh: scripts/ci/flutter/package-deb.sh
   flutter_release_sh: scripts/ci/flutter/release.sh
   publish_release_steps_sh: scripts/ci/publish/release-steps.sh
+  publish_release_part_sh: scripts/ci/publish/release-part.sh
+  publish_release_xcode_sh: scripts/ci/publish/release-xcode.sh
+  publish_gradle_test_task_sh: scripts/ci/publish/gradle-test-task.sh
+  release_artifact: scripts/ci/release_artifact.py
   flutter_release_check_sh: scripts/ci/flutter/release-check.sh
   publish_google_services_sh: scripts/ci/publish/google-services.sh
   test_also_sh: scripts/ci/test-also.sh

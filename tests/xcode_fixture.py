@@ -34,6 +34,12 @@ if name == "xcodebuild" and args[:1] == ["test-without-building"]:  # the result
     nodes = [{{"nodeType": "Unit test bundle", "name": t, "children": [] if t in idle else [case]}} for t in targets]
     with open(args[args.index("-resultBundlePath") + 1], "w") as result:
         json.dump({{"testNodes": nodes}}, result)
+if name == "xcodebuild" and "-archivePath" in args and args[0] == "archive":
+    os.makedirs(os.path.join(args[args.index("-archivePath") + 1], "Products", "Applications"), exist_ok=True)
+if name == "xcodebuild" and "-exportPath" in args:
+    out = args[args.index("-exportPath") + 1]
+    os.makedirs(out, exist_ok=True)
+    open(os.path.join(out, "App.ipa"), "w").write("ipa")
 if name == "swift" and args[:1] == ["format"]:
     sys.stderr.write(os.environ.get("STUB_FORMAT", ""))
     sys.exit(1 if os.environ.get("STUB_FORMAT") else 0)
@@ -92,7 +98,7 @@ class XcodeCase(unittest.TestCase):
         base.update(PATH=f"{self.bin}{os.pathsep}{base['PATH']}", CALLS=str(self.calls_file), CI_OUT=str(self.out),
                     CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", GITHUB_ACTIONS="true", **env)
         self.calls_file.write_text("")
-        return subprocess.run([BASH, str(ROOT / "scripts/ci" / script)], cwd=self.project, env=base,
+        return subprocess.run([BASH, str(ROOT / "scripts/ci" / script.split()[0]), *script.split()[1:]], cwd=self.project, env=base,
                               capture_output=True, text=True, timeout=120)
 
     def calls(self, tool: str = "xcodebuild") -> list:
