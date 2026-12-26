@@ -25,6 +25,7 @@ SETUP_SECRETS = {"SOURCE_APP_ID", "SOURCE_APP_PRIVATE_KEY", "TS_OAUTH_CLIENT_ID"
                  "FORGEJO_REGISTRY_USERNAME", "CIW_MAVEN_PACKAGE_READ_TOKEN"}
 # The test stage and its log shipper read this one too (owner, 24 Dec 2026).
 TEST_SECRETS = {"DIRECTUS_LICENSE_KEY"}
+STAGE_STEPS = ("Run lint", "Run build", "Run test")
 
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import ci_pipeline_plan  # noqa: E402
