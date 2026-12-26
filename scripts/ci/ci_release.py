@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Build and publish the container images and Helm charts of one release (operation ``release``).
 
-Building blocks used by every ecosystem workflow that publishes (``actions/ci-oci-image``,
-``actions/ci-helm-chart`` and ``ci-pipeline.yml``):
+The building blocks of ``actions/ci-release`` (``ci-pipeline.yml``: node, python, dotnet). A release builds once, is tested
+and publishes exactly that build (Agent State NS-51.8):
 
 * ``plan``     validate the tracked declaration ``.ci/release.json``, the root ``VERSION`` and the
                release authority (tag equal to VERSION, or the main branch) and print the plan.
 * ``build``    build each ``linux/amd64`` image and lint, render and package each chart with
-               ``version`` and ``appVersion`` stamped from VERSION. No registry credential is used.
-* ``publish``  log in, require every image/chart version to be unused (immutable), push, read the
+               ``version`` and ``appVersion`` stamped from VERSION. No registry credential is used. ``release-plan.json``
+               keeps the commit, the version, each image id and each chart sha256.
+* ``publish``  refuse when one of these facts differs, log in, require every image/chart version to be unused (immutable), push, read the
                result back and write ``release-evidence.json``.
 
 Names, tags and registry paths equal the previous release path, so deployments need no change:
@@ -181,6 +182,22 @@ def chart_ref(artifact: dict) -> str:
     return f"oci://{REGISTRY}/{CHART_NAMESPACE}/{artifact['chart']}"
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def head_commit(source: Path) -> str:
+    result = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if result.returncode != 0:
+        fail("the source has no commit")
+    return result.stdout.strip()
+
+
+def image_id(runner: "Runner", reference: str) -> str:
+    _status, output = runner.run(["docker", "image", "inspect", reference, "--format", "{{.Id}}"])
+    return output.strip()
+
+
 class Runner:
     """Runs one command, streaming its scrubbed output into the stage log."""
 
@@ -251,7 +268,7 @@ def command_build(args) -> int:
             runner.run(["docker", "build", "--platform", "linux/amd64", "--pull", "-t", local,
                         "-f", str(bounded(source, artifact["dockerfile"], directory=False)),
                         str(bounded(source, artifact["context"], directory=True))], cwd=source)
-            runner.run(["docker", "image", "inspect", local, "--format", "{{.Id}}"], cwd=source)
+            built_image = image_id(runner, local)
             prepared = work / "charts" / artifact["chart"]
             if prepared.exists():
                 fail("prepared chart directory already exists")
@@ -267,13 +284,27 @@ def command_build(args) -> int:
             package = packages / f"{artifact['chart']}-{version}.tgz"
             if not package.is_file():
                 fail("Helm package was not produced")
-            evidence.append({**artifact, "version": version, "package": str(package),
-                             "chart_package_sha256": hashlib.sha256(package.read_bytes()).hexdigest()})
+            evidence.append({**artifact, "version": version, "commit": head_commit(source), "image_id": built_image,
+                             "package": str(package), "chart_package_sha256": sha256(package)})
             runner.say(f"built {artifact['image']} and chart {artifact['chart']} at {version}")
         (work / "release-plan.json").write_text(json.dumps(evidence, sort_keys=True), encoding="utf-8")
     finally:
         runner.close()
     return 0
+
+
+def check_built(runner: Runner, args, plan: list) -> None:
+    """The release publishes what its build made (NS-51.8): a difference stops it before anything is pushed."""
+    source = Path(args.source).resolve()
+    now = {"version": release_version(source, args), "commit": head_commit(source)}
+    for item in plan:
+        local, _remote = image_refs(item, item["version"])
+        package = Path(item["package"])
+        found = {**now, "image_id": image_id(runner, local),
+                 "chart_package_sha256": sha256(package) if package.is_file() else ""}
+        differs = [fact for fact, value in found.items() if item.get(fact) != value]
+        if differs:
+            fail(f"{item['image']}: {', '.join(differs)} differs from what was built; nothing is pushed")
 
 
 def inspect_unused(runner: Runner, argv: list, what: str) -> None:
@@ -288,7 +319,10 @@ def inspect_unused(runner: Runner, argv: list, what: str) -> None:
 
 def command_publish(args) -> int:
     work = Path(args.work_dir).resolve()
-    plan = json.loads((work / "release-plan.json").read_text(encoding="utf-8"))
+    record = work / "release-plan.json"
+    if not record.is_file():
+        fail("there is no record of a build: nothing to publish")
+    plan = json.loads(record.read_text(encoding="utf-8"))
     username, token = os.environ.get("CI_REGISTRY_USERNAME", ""), os.environ.get("CI_REGISTRY_TOKEN", "")
     if not username or not token:
         fail("registry credentials are missing")
@@ -298,6 +332,7 @@ def command_publish(args) -> int:
     runner.env["HELM_REPOSITORY_CACHE"] = str(work / "helm-cache")
     evidence = []
     try:
+        check_built(runner, args, plan)
         runner.run(["docker", "login", REGISTRY, "-u", username, "--password-stdin"], stdin=token)
         runner.run(["helm", "registry", "login", REGISTRY, "-u", username, "--password-stdin"], stdin=token)
         for item in plan:
@@ -321,7 +356,7 @@ def command_publish(args) -> int:
             readback.mkdir(parents=True, exist_ok=True, mode=0o700)
             runner.run(["helm", "pull", chart_ref(item), "--version", item["version"], "--destination", str(readback)])
             pulled = readback / f"{item['chart']}-{item['version']}.tgz"
-            if not pulled.is_file() or hashlib.sha256(pulled.read_bytes()).hexdigest() != item["chart_package_sha256"]:
+            if not pulled.is_file() or sha256(pulled) != item["chart_package_sha256"]:
                 fail("private chart read-back does not match the packaged chart")
             evidence.append({"image": remote, "image_digest": digest.group(1), "chart": f"{chart_ref(item)}:{item['version']}",
                              "chart_package_sha256": item["chart_package_sha256"], "version": item["version"]})
@@ -340,13 +375,12 @@ def main(argv=None) -> int:
         item = sub.add_parser(name)
         item.add_argument("--work-dir", required=name != "plan")
         item.add_argument("--log-path", required=name != "plan")
-        if name != "publish":
-            item.add_argument("--source", default="source")
-            item.add_argument("--ref", required=True)
-            item.add_argument("--is-tag", required=True, choices=("true", "false"))
-            item.add_argument("--tag-prefix", default="")
-            item.add_argument("--artifact", default="")
-            item.add_argument("--version", default="", help="options.version: the release version (else VERSION)")
+        item.add_argument("--source", default="source")
+        item.add_argument("--ref", required=True)
+        item.add_argument("--is-tag", required=True, choices=("true", "false"))
+        item.add_argument("--tag-prefix", default="")
+        item.add_argument("--artifact", default="")
+        item.add_argument("--version", default="", help="options.version: the release version (else VERSION)")
     args = parser.parse_args(argv)
     try:
         return {"plan": command_plan, "build": command_build, "publish": command_publish}[args.command](args)

@@ -345,6 +345,17 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 - Each stage builds only what it needs. xcode-test runs `build-for-testing` and then `test-without-building`
   in the same job. flutter-test is `flutter test` (Dart VM, no app build). gradle-test runs the test tasks only. swiftpm
   and dotnet tests let the tool build what the tests need.
+- **A node, python or dotnet release builds once, tests, then publishes that build (NS-51.8).** In a release that has the
+  build step, the image and chart build of `actions/ci-release` is the build step: it runs on the tree as checked out,
+  before lint and the tests, with the Docker Hub read login removed before them, and `scripts/ci/<kind>/build.sh` does not
+  run. A failed build or test pushes nothing. The build keeps the commit, the version, each image id and each chart sha256 in
+  `release-plan.json`; the publish phase compares them and pushes nothing when one differs. A project with its own
+  `.ci/build.sh`, or a release without the build step (NS-51.9), runs as before up to the release step, which builds the
+  image and chart and then publishes them. Requests that are no release keep their commands.
+  **What a project has to do:** its tests run without the output of the stage build. A node project whose tests need
+  `npm run build` declares it as `pretest` in `package.json`; a python project whose tests need `dist/`, or a dotnet test
+  that needs a project no test project references, builds it itself (a tracked `.ci/test.sh`). A release has no report of
+  the dotnet compiler (NS-37.6).
 - **A release builds the signed artifact once.** For xcode and gradle the pipeline's publish step uploads that file from
   `CI_OUT/dist` (`scripts/ci/publish/testflight.sh`, `play.sh`). It never builds again. A flutter target's `release.sh`
   builds the target once and uploads that file (see "Flutter targets"), so the same script does the same on a machine.
@@ -664,11 +675,11 @@ step alone is a pipeline with that one stage.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
-  `Release`, which come after build and test; lint, build and test never see them (the log shippers hold them, to replace them). A flutter release gets only its target's
+  `Release`, which come after build and test (except the Docker Hub read login of an image build); lint and test never see them (the log shippers hold them, to replace them). A flutter release gets only its target's
   (`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for web only). xcode and gradle build the signed file and upload that same file from `CI_OUT/dist` in the same job (no
-  artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build and publish the
-  image and chart from the source tree as checked out (`git clean` before the image build, so nothing the earlier stages left is in
-  the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
+  artifact hand-over, no second build); flutter's `release.sh` builds and publishes; node, python and dotnet build the image and chart
+  from the source tree as checked out, in the build step, and publish them in the release step (see "No redundant work"; a build
+  made in the release step runs after `git clean`, so nothing the earlier stages left is in the build context). The version is refused if already published, before the release build and, for xcode and gradle, again before
   the upload, with a token made then (the job's first token lasts one hour).
 - **`DIRECTUS_LICENSE_KEY` (owner, 24 Dec 2026):** the `test` stage of every kind and repository gets this repository secret
   as the environment variable of the same name, redacted from its log; without the secret it is empty.

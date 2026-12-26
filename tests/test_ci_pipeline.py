@@ -136,7 +136,9 @@ class WorkflowStructure(unittest.TestCase):
                 release_only |= used
         self.assertTrue({"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FORGEJO_REGISTRY_TOKEN", "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64",
                          "APP_STORE_CONNECT_API_KEY_P8_BASE64"} <= release_only)
-        first_release = min(i for i, n in enumerate(names()) if n.startswith("Release"))
+        # The image build of a release is in its build step (NS-51.8): the "Release" steps before the tests get what it needs
+        # (the Docker Hub read login, the values its log hides); no stage script does.
+        first_release = names().index("Release: prepare a fresh read-only token for the published-version check")
         for step in steps():
             if step["name"] in STAGE_STEPS:
                 self.assertFalse(secrets_in(step) - TEST_SECRETS, step["name"])
@@ -368,7 +370,7 @@ class ReleaseAfterAllTheOtherSteps(unittest.TestCase):
     def test_the_image_is_built_from_the_tree_as_checked_out(self):
         by_name = {step["name"]: step for step in steps()}
         clean = by_name["Release: clean the source tree for the image build"]
-        images = by_name["Release: build images and charts (no registry credential)"]
+        images = by_name["Release: build images and charts in the release step"]
         self.assertLess(names().index("Wait for lint"), names().index(clean["name"]))  # nothing else still reads the tree
         self.assertLess(names().index(clean["name"]), names().index(images["name"]))
         self.assertIn("steps.release_clean.outcome != 'failure'", images["if"])
