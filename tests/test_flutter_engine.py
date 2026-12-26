@@ -77,6 +77,32 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.failures(done), ["FAIL /nowhere"], done.stdout)
         self.assertEqual(sorted(pictures), ["macos/index@dark.png"])
 
+    def test_each_picture_has_exactly_the_pixels_of_its_device(self):
+        pixels = {"iphone": (804, 1748), "ipad": (2388, 1668), "android-phone": (1080, 2400),
+                  "android-tablet": (2560, 1600), "macos": (2880, 1800), "windows": (2880, 1800), "linux": (2880, 1800)}
+        for target in ("ios", "android", "macos", "windows", "linux"):
+            done, pictures = self.draw(target, "/plants")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            for name, data in pictures.items():
+                self.assertEqual(struct.unpack(">II", data[16:24]), pixels.pop(name.split("/")[0]), name)
+        self.assertEqual(pixels, {})
+
+    def test_screens_that_ask_get_the_size_and_platform_of_the_device(self):
+        file = self.app / "tools/screenshots/app.dart"
+        source = file.read_text()
+        self.addCleanup(file.write_text, source)
+        asking = source.replace("List<String> screens(String device) => [",
+                                "List<String> screens(String device, {Size? size, TargetPlatform? platform}) => [")
+        asking = asking.replace("if (device == 'ipad') '/tablet',",
+                                "if (size!.shortestSide >= 600 && platform == TargetPlatform.iOS) '/tablet',")
+        asking = asking.replace("import 'package:flutter/widgets.dart';",
+                                "import 'package:flutter/foundation.dart';\nimport 'package:flutter/widgets.dart';")
+        file.write_text(asking)
+        done, pictures = self.draw("ios", "/tablet")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sorted(pictures), ["ipad/tablet.png"], done.stdout)
+        self.assertIn("left out: /tablet on iphone", done.stdout)
+
     def test_fixed_width_families_have_a_font_and_an_unknown_one_is_named(self):
         routes = [f"/type/{family}{state}" for family in ("Menlo", "monospace", "Nowhere") for state in ("", "@wide")]
         done, pictures = self.draw("macos", *routes, GARDEN_SCREENS=" ".join(routes))

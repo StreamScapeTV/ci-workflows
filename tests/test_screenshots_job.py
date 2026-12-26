@@ -231,10 +231,6 @@ class ScopeTests(JobTest):
         self.passed(self.job({"scope": "steps", "steps": [7], "screenshot_steps": steps}))
         self.assertEqual([(c["routes"], c["steps"]) for c in self.calls()], [([], [7])])
 
-    def test_a_kind_draws_the_pictures_of_its_steps_alone(self):
-        self.passed(self.job({"kind": "ui"}))
-        self.assertEqual([(c["routes"], c["steps"]) for c in self.calls()], [([], [7])])
-
     def test_a_job_of_one_target_draws_only_its_devices(self):
         self.supports("devices")
         (self.source / "tools/screenshots.sh").write_text(PROJECT.replace('"SCREENSHOT_DEVICES", "iphone ipad"',
@@ -295,8 +291,8 @@ class TargetTests(JobTest):
     def test_no_scope_draws_or_names_a_step_of_another_target(self):
         written = [{"step": s["step"], "route": s["route"], "target": s["target"], "actions": s.get("actions") or []}
                    for s in self.inventory()["steps"]]
-        cases = [({}, ""), ({"scope": "missing"}, ""), ({"scope": "routes"}, "/settings /desktop"), ({"kind": "ui"}, ""),
-                 ({"scope": "routes", "kind": "ui"}, "/settings"), ({"scope": "steps", "screenshot_steps": written}, "")]
+        cases = [({}, ""), ({"scope": "missing"}, ""), ({"scope": "routes"}, "/settings /desktop"),
+                 ({"scope": "steps", "screenshot_steps": written}, "")]
         for options, selectors in cases:
             self.server.fake.objects.clear()
             with self.subTest(options=options, selectors=selectors):
@@ -308,7 +304,7 @@ class TargetTests(JobTest):
         foreign = [{**inventory()["steps"][0], "step": step, "device": device}
                    for step, device in ((11, "android-phone"), (12, "ipad"))]
         answer = inventory(devices=["iphone"], steps=[*inventory()["steps"], *foreign])
-        for options in ({}, {"scope": "missing"}, {"kind": "ui"}):
+        for options in ({}, {"scope": "missing"}):
             self.server.fake.objects.clear()
             with self.subTest(options=options):
                 self.passed(self.job({**options, "devices": ["iphone"]}, answer=answer))

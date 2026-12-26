@@ -6,6 +6,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +18,11 @@ import 'watch.dart';
 
 /// `screens` of the project's `app.dart`.
 typedef Screens = List<String> Function(String device);
+
+/// `screens` of an `app.dart` that asks what the device is: it takes both as
+/// optional named parameters.
+typedef SizedScreens =
+    List<String> Function(String device, {Size size, TargetPlatform platform});
 
 /// Draws the pictures of [device]: every screen, the routes asked for, or the
 /// steps of a walkthrough, as the environment of `draw.py` says.
@@ -88,7 +94,7 @@ class _Run {
 
   /// Every screen, or those the [routes] ask for.
   Future<void> tour(Screens screens, List<String> routes) async {
-    final listed = paths(screens(drawing.device));
+    final listed = paths(_listed(screens));
     final looks = <({String path, bool dark})>{};
     if (routes.isEmpty) {
       for (final path in listed) {
@@ -109,7 +115,7 @@ class _Run {
   }
 
   Future<void> walk(Screens screens, List<WayStep> steps) async {
-    final listed = paths(screens(drawing.device));
+    final listed = paths(_listed(screens));
     for (final step in steps) {
       mark('asked-${step.step}');
       if (!step.isFor(drawing.device)) continue;
@@ -120,6 +126,14 @@ class _Run {
         await drawing.draw(look.path, dark: look.dark, step: step);
       }
     }
+  }
+
+  /// What `app.dart` lists for this device.
+  List<String> _listed(Screens screens) {
+    final Surface(:size, :platform) = drawing.surface;
+    return screens is SizedScreens
+        ? screens(drawing.device, size: size, platform: platform)
+        : screens(drawing.device);
   }
 
   /// The paths of the screens the project lists; one that cannot be the name

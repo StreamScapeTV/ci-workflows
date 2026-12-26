@@ -85,13 +85,20 @@ class Surface {
   /// Pixels of the picture for one logical pixel.
   final double ratio;
 
+  /// The picture: the device's own whole pixels, which [size] times [ratio]
+  /// only comes near.
+  Size get pixels => Size(
+    (size.width * ratio).roundToDouble(),
+    (size.height * ratio).roundToDouble(),
+  );
+
   /// Size, safe area, platform and appearance, as the app sees them.
   void apply(WidgetTester tester, {bool dark = false}) {
     debugDefaultTargetPlatformOverride = platform;
     final padding = FakeViewPadding(top: top * ratio, bottom: bottom * ratio);
     tester.view
       ..devicePixelRatio = ratio
-      ..physicalSize = size * ratio
+      ..physicalSize = pixels
       ..padding = padding
       ..viewPadding = padding;
     tester.platformDispatcher
@@ -112,7 +119,8 @@ const devices = <String, Surface>{
   'iphone': Surface(Size(402, 874), TargetPlatform.iOS, top: 62, bottom: 34),
   'ipad': Surface(Size(1194, 834), TargetPlatform.iOS, top: 24, bottom: 20),
   'android-phone': Surface(
-    Size(412, 915),
+    // 1080 x 2400 pixels.
+    Size(1080 / 2.625, 2400 / 2.625),
     TargetPlatform.android,
     top: 28,
     bottom: 24,
@@ -215,7 +223,7 @@ Future<Uint8List> renderPng(WidgetTester tester, Surface surface) async {
   final view = tester.binding.renderViews.first;
   // ignore: invalid_use_of_protected_member
   final layer = view.layer! as OffsetLayer;
-  final image = await layer.toImage(Offset.zero & view.size * surface.ratio);
+  final image = await layer.toImage(Offset.zero & surface.pixels);
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   return bytes!.buffer.asUint8List();
