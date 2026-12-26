@@ -52,7 +52,6 @@ void drawDevice(
     final steps = readStepsAt(environment['SCREENSHOT_STEPS']);
     final run = _Run(drawing, named.isEmpty ? null : named, environment);
     await drawing.watch.run(
-      tester,
       () => steps == null
           ? run.tour(screens, words(environment['SHOT_ROUTES']))
           : run.walk(screens, steps),

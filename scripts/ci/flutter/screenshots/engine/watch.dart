@@ -6,7 +6,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_test/flutter_test.dart';
+
+import 'devices.dart';
 
 /// How long one that took too long may take to end before nothing can follow
 /// it: it still drives the app.
@@ -30,17 +31,17 @@ class Watch {
   /// Runs [body] so that no error of the app ends the test: layout and paint
   /// errors, and those thrown by work nobody waits for. `close` can still see
   /// the first kind with `takeException`.
-  Future<void> run(WidgetTester tester, Future<void> Function() body) async {
+  Future<void> run(Future<void> Function() body) async {
     final reporter = FlutterError.onError;
     FlutterError.onError = (details) {
       _errors.add(firstLine(details.exception));
       reporter?.call(details);
     };
+    final binding = DrawingBinding.ensureInitialized();
     final done = Completer<void>();
     runZonedGuarded(
       () async {
-        // A frame's errors go to the zone that asked for the frames: this one.
-        _takeFrames(tester);
+        binding.appZone = Zone.current;
         try {
           await body();
           done.complete();
@@ -56,19 +57,9 @@ class Watch {
     try {
       await done.future;
     } finally {
-      _takeFrames(tester);
+      binding.appZone = null;
       FlutterError.onError = reporter;
     }
-  }
-
-  /// The engine calls a frame in the zone its callback was set in.
-  void _takeFrames(WidgetTester tester) {
-    final dispatcher = tester.platformDispatcher;
-    final begin = dispatcher.onBeginFrame;
-    final draw = dispatcher.onDrawFrame;
-    dispatcher
-      ..onBeginFrame = begin
-      ..onDrawFrame = draw;
   }
 }
 

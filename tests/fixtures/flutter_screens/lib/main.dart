@@ -35,6 +35,7 @@ class GardenApp extends StatelessWidget {
         '/pages' => const SwipePage(),
         '/overflow' => const OverflowPage(),
         '/unawaited' => const UnawaitedPage(),
+        '/on-tap' => const UnawaitedPage(quiet: true),
         '/spinner' => const Scaffold(
           body: Center(child: CircularProgressIndicator()),
         ),
@@ -173,7 +174,10 @@ class OverflowPage extends StatelessWidget {
 
 /// Calls a plugin that is not there and does not wait for it.
 class UnawaitedPage extends StatefulWidget {
-  const UnawaitedPage({super.key});
+  const UnawaitedPage({this.quiet = false, super.key});
+
+  /// Calls only when the button is tapped.
+  final bool quiet;
 
   @override
   State<UnawaitedPage> createState() => _UnawaitedPageState();
@@ -183,12 +187,22 @@ class _UnawaitedPageState extends State<UnawaitedPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(const MethodChannel('garden/missing').invokeMethod('water'));
+    if (!widget.quiet) {
+      unawaited(const MethodChannel('garden/missing').invokeMethod('water'));
+    }
   }
 
   @override
-  Widget build(BuildContext context) =>
-      const Scaffold(body: Center(child: Text('Watering')));
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: TextButton(
+        onPressed: () => unawaited(
+          const MethodChannel('garden/missing').invokeMethod('feed'),
+        ),
+        child: const Text('Feed'),
+      ),
+    ),
+  );
 }
 
 /// Takes twelve seconds to say whether it can be left.

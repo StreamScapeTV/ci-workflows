@@ -61,7 +61,8 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.failures(done), ["FAIL ipad/broken.png", "FAIL iphone/broken.png"], done.stdout)
         self.assertIn("the pot is broken", done.stdout)
         names = ["flaky.png", "index.png", "plants.png", "plants/[id].png", "plants@empty.png"]
-        self.assertEqual(sorted(pictures), [f"{d}/{n}" for d in ("ipad", "iphone") for n in names], done.stdout)
+        every = [f"{d}/{n}" for d in ("ipad", "iphone") for n in names] + ["ipad/tablet.png"]
+        self.assertEqual(sorted(pictures), sorted(every), done.stdout)
         # Width and height of a PNG: its points twice, the safe area inside.
         self.assertEqual(struct.unpack(">II", pictures["iphone/index.png"][16:24]), (804, 1748))
         self.assertEqual(struct.unpack(">II", pictures["ipad/index.png"][16:24]), (2388, 1668))
@@ -123,7 +124,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn('FAIL macos/index.png: step 5: action 2 tap "no such thing": not on screen', done.stdout)
         self.assertIn('step 6: action 1 shot: "shot" needs a "name"', done.stdout)
-        self.assertIn("FAIL step 8: no screen of this target has its route", done.stdout)
+        self.assertIn("FAIL step 8: no screen of this run has its route", done.stdout)
         self.assertEqual(sorted(pictures), ["macos/plants@7-the_list.png"])
 
 
@@ -144,6 +145,12 @@ class EngineTests(unittest.TestCase):
         self.assertRegex(done.stdout, "FAIL macos/overflow.png: A RenderFlex overflowed")
         self.assertRegex(done.stdout, "FAIL macos/unawaited.png: MissingPluginException")
         self.assertIn("close saw true", done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/plants.png"])
+        steps = [{"step": 4, "route": "/on-tap", "actions": [{"do": "tap", "on": "Feed"}, shot("fed")]},
+                 {"step": 5, "route": "/plants"}]
+        done, pictures = self.draw("macos", steps=steps, GARDEN_SCREENS="/on-tap")
+        self.assertEqual(self.failures(done), ["FAIL macos/on-tap.png"], done.stdout)
+        self.assertRegex(done.stdout, "step 4: MissingPluginException.*feed")
         self.assertEqual(sorted(pictures), ["macos/plants.png"])
 
     def test_a_picture_waits_for_images_and_a_screen_that_moves_must_say_so(self):

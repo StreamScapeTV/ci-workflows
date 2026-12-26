@@ -3,12 +3,14 @@
 /// binding that draws them and the fonts.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -18,6 +20,32 @@ class DrawingBinding extends LiveTestWidgetsFlutterBinding {
   static DrawingBinding? _instance;
 
   static DrawingBinding ensureInitialized() => _instance ??= DrawingBinding();
+
+  /// Where the app's code runs. The live binding builds its frames and hands
+  /// out its taps in the test's zone, where one error of work nobody waits for
+  /// ends the whole test; these bring them back.
+  Zone? appZone;
+
+  T _inApp<T>(T Function() body) {
+    final zone = appZone;
+    return zone == null ? body() : zone.run(body);
+  }
+
+  @override
+  void drawFrame() => _inApp(super.drawFrame);
+
+  @override
+  void dispatchEvent(PointerEvent event, HitTestResult? hitTestResult) =>
+      _inApp(() => super.dispatchEvent(event, hitTestResult));
+
+  @override
+  void addPostFrameCallback(
+    FrameCallback callback, {
+    String debugLabel = 'callback',
+  }) => super.addPostFrameCallback(
+    appZone?.bindUnaryCallback(callback) ?? callback,
+    debugLabel: debugLabel,
+  );
 
   @override
   ViewConfiguration createViewConfigurationFor(RenderView renderView) {
