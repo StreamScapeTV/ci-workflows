@@ -384,6 +384,11 @@ class SwitchedNamesTests(unittest.TestCase):
         self.assertEqual(self.store.objects[f"{PREVIOUS}/a/a__page.png"], b"old")
         self.assertNotIn(f"{CURRENT}/a/a__page.png", self.store.objects)
 
+    def test_a_step_with_a_shot_called_page_leaves_the_plain_picture_of_its_route(self):
+        self.upload({"a.png": b"plain"})
+        self.upload({"a@412-page.png": b"shot"}, steps=[{"step": 412, "route": "/a", "actions": [{"do": "shot", "name": "page"}]}])
+        self.assertEqual(sorted(index_of(self.store)["pictures"]), ["a/a__page.png", "a/a__page__step-412.png"])
+
     def test_two_pictures_with_one_name_or_another_picture_in_the_index_stop_before_any_write(self):
         with self.assertRaisesRegex(UploadError, "web/a.png and web/a@light.png|web/a@light.png and web/a.png"):
             self.upload({"a.png": b"one", "a@light.png": b"two"})

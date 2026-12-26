@@ -165,6 +165,7 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
 - A route or step that one device does not have is a `left out:` line. One that no device of the run has fails when the
   job names it (`routes`, `steps`, an issue or walk); in `full` and `missing`, where the inventory names it, it is a
   `not drawn:` line and no failure, as its code may not be merged yet. The job says so with `SCREENSHOT_FROM_INVENTORY`.
+  A run of every screen that draws none on one of its devices fails and names the device.
 - Fonts: the app's own, Roboto for the system families (`Segoe UI` too), and Roboto Mono of the Flutter SDK for
   `monospace`, `Menlo`, `Courier` and the other usual fixed-width names. A screen with a family without a font fails (text a
   `CustomPainter` draws itself is not looked at). **Known limit:** a letter its font lacks is drawn as a box; the SDK has no
@@ -189,8 +190,8 @@ is first copied to the same path below `screenshots-previous/`; `index.json` of 
 commit and its time (`commit`, `committed_at`), when it was uploaded (`uploaded`, also `at`), `sha256`, `size`, `route`,
 `state`, `step`, `action`, `device` and `appearance`; an older entry has only `commit` and `at`. A picture that cannot be uploaded is
 named on a `FAIL upload` line and fails the stage; the others are uploaded. No picture is downloaded. A run of every screen that drew all of them also moves the pictures of screens that are gone to
-`screenshots-previous/`. A picture with a step number always replaces the one of the same device, route, state, action
-and appearance without one, which is moved there too. The project is that of the job (the one read), else `options.project`, else the repository's name. The bucket is the transport
+`screenshots-previous/`. The picture of a step without actions replaces the one of the same device, route, state and
+appearance without a step number, which is moved there too. The project is that of the job (the one read), else `options.project`, else the repository's name. The bucket is the transport
 one, which holds logs and releases too: the script writes, copies and deletes only below `screenshots/` and
 `screenshots-previous/` and lists nothing. Its values `S3_ENDPOINT`, `S3_BUCKET`, `S3_GITHUB_TRANSPORT_ACCESS_KEY` and
 `S3_GITHUB_TRANSPORT_SECRET_KEY` reach the script step of this stage alone (on a machine: the job's environment), never the

@@ -223,6 +223,9 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
             print(f"not drawn: {line}", flush=True)
     else:
         missed += absent
+    if not steps and not routes:
+        # Every picture of these devices was removed before the run: none now means no screen was drawn.
+        missed += [f"{device}: no screen was drawn" for device in devices if not any((out / device).rglob("*.png"))]
     for line in left:
         print(f"left out: {line}", flush=True)
     for line in missed:
