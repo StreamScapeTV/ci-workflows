@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # One stage of a pipeline job (.github/workflows/ci-pipeline.yml), run as the step of that stage:
 #   ci_pipeline_stage.sh run <stage>     run the stage script now, write the result to the step output (result=passed|failed|skipped)
-#   ci_pipeline_stage.sh start <stage>   run it in the background (lint, beside the build); returns at once
-#   ci_pipeline_stage.sh wait <stage>    wait for a started stage and write its result to the step output
 #   ci_pipeline_stage.sh own build       before the image build of a release: run only the project's own script, if it has one
 # CI_IMAGE_BUILD=success|failure (run build): the image and chart build of a release decides the build (NS-51.8): the
 # project's own script has run before it (own build), and no script runs.
@@ -14,7 +12,7 @@
 # Env: KIND, RUNNER_TEMP, GITHUB_WORKSPACE (checkout of central at central-ci, source at source), GITHUB_OUTPUT, AUTH_HOME, GIT_CONFIG_PATH.
 set -uo pipefail
 mode="${1:-}"; stage="${2:-}"
-[[ "${mode}" =~ ^(run|start|wait|own)$ && "${stage}" =~ ^(lint|build|test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run|start|wait <stage> | own build" >&2; exit 2; }
+[[ "${mode}" =~ ^(run|own)$ && "${stage}" =~ ^(lint|build|test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run <stage> | own build" >&2; exit 2; }
 [[ "${KIND:-}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ ]] || { echo "unknown kind" >&2; exit 2; }
 work="${RUNNER_TEMP}/ci-work"; log="${work}/stage-${stage}.log"; result="${work}/result-${stage}"
 workspace="${GITHUB_WORKSPACE:-$(pwd)}"; central="${workspace}/central-ci"; source_dir="${workspace}/source"
@@ -65,19 +63,7 @@ image_build() {
   if test "${CI_IMAGE_BUILD}" = success; then echo passed; else echo failed; fi > "${result}"
 }
 
-case "${mode}" in
-  run|own)
-    rm -f "${result}"
-    if [[ "${stage}" = build && "${CI_IMAGE_BUILD:-}" =~ ^(success|failure)$ ]]; then image_build; else run_stage; fi
-    report "$(cat "${result}")" ;;
-  start) rm -f "${result}"; trap "" HUP; (run_stage) > /dev/null 2>&1 < /dev/null & echo "$!" > "${work}/pid-${stage}"; echo "${stage}: started in the background" ;;
-  wait)
-    pid="$(cat "${work}/pid-${stage}" 2>/dev/null || true)"
-    # A started stage writes its result when it ends; one that died without a result is a failed stage.
-    while test ! -f "${result}"; do
-      if test -z "${pid}" || ! kill -0 "${pid}" 2>/dev/null; then test -f "${result}" || echo failed > "${result}"; break; fi
-      sleep 1
-    done
-    report "$(cat "${result}")" ;;
-esac
+rm -f "${result}"
+if [[ "${stage}" = build && "${CI_IMAGE_BUILD:-}" =~ ^(success|failure)$ ]]; then image_build; else run_stage; fi
+report "$(cat "${result}")"
 exit 0

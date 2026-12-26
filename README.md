@@ -10,7 +10,7 @@ The goal is a **small, predictable, product-neutral CI layer**. Each consuming r
 
 CI runs only when an agent requests it. The agent runner (via ci-broker) dispatches one of two kinds of workflow, chosen by Agent State from the project's `ci_kind` (flutter, xcode, swiftpm, gradle, node, python, dotnet):
 
-- [`ci-pipeline.yml`](.github/workflows/ci-pipeline.yml), the generic pipeline: every `lint`, `build`, `test` and `release`, the stages of a request (one or several) in one run and one workspace, with the `kind` and the `stages` as inputs.
+- [`ci-pipeline.yml`](.github/workflows/ci-pipeline.yml), the generic pipeline: every `lint`, `build`, `test` and `release`, the stages of a job (`lint` alone, or one or several of the others) in one run and one workspace, with the `kind` and the `stages` as inputs.
 - `<kind>-quality.yml` and `<kind>-ui-test.yml` (flutter, xcode, gradle): the two single operations outside a pipeline, thin callers of [`ci-kind-stage.yml`](.github/workflows/ci-kind-stage.yml).
 
 A release without a tag is prepared by [`prepare-release.yml`](.github/workflows/prepare-release.yml) first.

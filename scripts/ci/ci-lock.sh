@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced helper: a lock between the stages of one pipeline job that run at once (lint beside the build) and share one
+# Sourced helper: a lock between jobs that run at once in one folder (the lint job and another job on a machine) and share one
 # workspace directory (node_modules, .venv). A lock is a directory made with mkdir (atomic, also on macOS where there is
 # no flock); it holds the pid of its owner, so the lock of a process that died is taken over. Bash 3.2 compatible.
 ci_lock_dir() { printf '%s/ci-%s.lock' "$(git rev-parse --git-dir 2>/dev/null || echo "${TMPDIR:-/tmp}")" "$1"; }

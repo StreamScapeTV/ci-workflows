@@ -356,7 +356,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   build step, the image and chart build of `actions/ci-release` is part of the build step in every project: first the
   project's own `.ci/build.sh` where it has one (without one `scripts/ci/<kind>/build.sh` is left out), then the image and
   chart from a clean copy of the checkout, so nothing the script changed or left is in them; the tests run on the checkout
-  as the script left it. The Docker Hub read login comes after the script and is removed before lint and the tests. A
+  as the script left it. The Docker Hub read login comes after the script and is removed before the tests. A
   used version, a missing secret or a failed script builds no image and fails the build; a failed build or test pushes nothing. The build keeps the commit, the version, each image id and each chart sha256 in
   `release-plan.json`; the publish phase compares them and pushes nothing when one differs. A release without the build
   step (NS-51.9) builds the image and chart in the release step and then publishes them. Requests that are no release keep their commands.
@@ -382,7 +382,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 
 ## A release builds once (Agent State NS-51.8, owner 26 Dec 2026, CW#1326)
 
-For flutter, xcode and gradle a release runs lint, build, test, release. The **build step** makes the file that is published
+For flutter, xcode and gradle a release runs build, test, release (lint is a job of its own, NS-51.12). The **build step** makes the file that is published
 (signed, archived and exported as its store needs it) and the **release step** publishes exactly that file; no debug or
 simulator build beside it (xcode's tests still compile their own `build-for-testing`). A missing secret, a used version, a
 wrong signature or a compile error of the release build fails before the tests.
@@ -693,23 +693,23 @@ tool caches): about 2.4 GB.
 
 ## One pipeline job: `ci-pipeline.yml` (Agent State NS-51, owner 23 Dec 2026, ASS#837)
 
-A request of `lint`, `build`, `test` or `release` for a project with `ci_kind` is ONE job on ONE runner, the generic workflow
-`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). A request for one
-step alone is a pipeline with that one stage.
+A request of `lint`, `build`, `test` or `release` for a project with `ci_kind` runs the generic workflow
+`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). Lint is a job of its
+own (Agent State NS-51.12, owner 24 Dec 2026); the other stages of a request are one job on one runner, or one per target.
 
 - **Inputs:** `request_id`, `repository`, `ref`, `is_tag`, `kind`, `stages` (JSON array of the stages the job carries, in order, for
-  example `["lint","build","test"]`), `options` (the same JSON as the single-operation workflows: `runner_label`, `ci_scripts_ref`,
+  example `["build","test"]`), `options` (the same JSON as the single-operation workflows: `runner_label`, `ci_scripts_ref`,
   `product_target`, and for a release `version` and `build_number`), and optional `registries` and `operation` (accepted for
-  ci-broker's contract; the stages decide what runs). A job of one target (NS-51.5) may leave lint out; a shared lint job carries
-  `["lint"]`. `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order and a release without `options.version`.
+  ci-broker's contract; the stages decide what runs). The lint job carries `["lint"]`.
+  `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order, lint together with another stage and a release
+  without `options.version`.
 - **Stages:** `lint`, `build`, `test`, `release`. There is no `ui-test` in a pipeline (owner decision, 23 Dec 2026: the UI is
   checked by walkthrough); `ui-test` and `quality` stay their own single-stage jobs.
-- **Order:** lint runs in the background beside the build (`ci_pipeline_stage.sh start lint`); test starts after the build has
-  passed; release after build and test have passed. A failed build leaves test and release `skipped` while lint finishes. A failed
-  lint stops nothing: build, test and release run, and the job is failed at its end, the last step naming the failed stages. Exit
-  78 of a script is a skipped stage and counts as passed for the later ones.
+- **Order:** test starts after the build has passed; release after build and test have passed. A failed build leaves test and
+  release `skipped`. A failed stage fails the job at its end, the last step naming the failed stages. Exit 78 of a script is a
+  skipped stage and counts as passed for the later ones. When a step before lint failed, lint is `failed` and no script runs.
 - **Steps ci-broker reads:** `stage <op> requested` first (one per carried stage), then exactly one of `stage <op> passed`,
-  `stage <op> failed` or `stage <op> skipped`, a stage that never started being `skipped`. A failed lint is a failed stage here.
+  `stage <op> failed` or `stage <op> skipped`, a stage that never started being `skipped`.
 - **One workspace:** one checkout (`source`) and one output directory. Each stage is the project's own tracked executable
   `.ci/<stage>.sh`, else `scripts/ci/<kind>/<stage>.sh`, with its own log file and Loki stream (`ci_pipeline_stage.sh`).
 - **Release credentials** (store, registry write, Cloudflare, signing, Docker Hub) are named only in steps whose name starts with
@@ -725,9 +725,9 @@ step alone is a pipeline with that one stage.
 - **Python version:** a python job on a GitHub-hosted runner sets up the source's `.python-version` when it has one, so
   `python3` and the job's `.venv` are that version; without the file they are the runner image's.
 - **Caches:** a lint-only Xcode job neither restores nor saves the compilation cache.
-- **No repeated work (NS-51.8):** `scripts/ci/node-install.sh` runs `npm ci` once per job (lint, build and test share
+- **No repeated work (NS-51.8):** `scripts/ci/node-install.sh` runs `npm ci` once per job (the stages of a job share
   `node_modules`; a stamp of the lockfile, `package.json` and the Node version says it is current); `scripts/ci/python-venv.sh` keeps
-  one `.venv` for lint, build and test. Both serialize with `scripts/ci/ci-lock.sh`, so lint beside the build never races. Run
+  one `.venv` for them. Both serialize with `scripts/ci/ci-lock.sh`, so two jobs that run at once in one folder never race. Run
   alone, each script still installs what it needs. Other kinds already share their output (swiftpm `.build`, dotnet `-c Release`,
   gradle one Gradle home); xcode's `build-for-testing` over the build's derived data is not changed here.
 
