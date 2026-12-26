@@ -14,7 +14,7 @@ xcode_build_stage() {
   local packages builds debug="" s dest number configuration
   xcode_setup
   packages="$(xcode_yaml get xcode.packages)"
-  builds="$(xcode_yaml builds --configuration "${CI_BUILD_CONFIGURATION:-}" --target "${CI_PRODUCT_TARGET:-}")"
+  builds="$(xcode_yaml builds --configuration "${CI_BUILD_CONFIGURATION:-}")"
   debug=""
   if test -n "${builds}"; then
     case $'\n'"${builds}" in *$'\n'[Dd]ebug$'\t'*) debug=1 ;; esac
