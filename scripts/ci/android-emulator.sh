@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The Android emulator of a flutter ui-test on a GitHub-hosted Linux runner (docs/convention-ci.md, "Flutter targets").
+# A headless Android emulator on a GitHub-hosted Linux runner. No workflow of this repository starts it.
 #   android-emulator.sh start   KVM, one x86_64 system image, one headless emulator that has booted, with animations off; its
 #                               serial is the step output `serial`
 #   android-emulator.sh stop    ends that emulator
-# The workflow sends all output to the stage log. The emulator takes 3 GB and 2 processors: the rest of the machine stays
+# The emulator takes 3 GB and 2 processors: the rest of the machine stays
 # free for the build and for containers a test starts, which the emulator reaches at 10.0.2.2.
 set -euo pipefail
 image="system-images;android-34;google_apis;x86_64"

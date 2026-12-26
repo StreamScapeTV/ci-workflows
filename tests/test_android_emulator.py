@@ -1,5 +1,5 @@
-"""The Android emulator of a flutter ui-test on a GitHub-hosted Linux runner (scripts/ci/android-emulator.sh): the script runs
-with stub SDK tools that log their arguments; the workflow starts it for the android target only."""
+"""The headless Android emulator of a GitHub-hosted Linux runner (scripts/ci/android-emulator.sh): the script runs
+with stub SDK tools that log their arguments."""
 from __future__ import annotations
 
 import os
@@ -8,8 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/android-emulator.sh"
@@ -93,33 +91,6 @@ class AndroidEmulatorScriptTests(unittest.TestCase):
     def test_stop_without_a_start_does_nothing(self):
         self.assertEqual(self.run_script("stop").returncode, 0)
         self.assertFalse(self.log.exists())
-
-
-class AndroidEmulatorWorkflowTests(unittest.TestCase):
-    def setUp(self):
-        document = yaml.safe_load((ROOT / ".github/workflows/ci-kind-stage.yml").read_text())
-        self.steps = document["jobs"]["stage"]["steps"]
-        self.names = [step.get("name", "") for step in self.steps]
-
-    def step(self, name: str) -> dict:
-        return self.steps[self.names.index(name)]
-
-    def test_only_a_flutter_android_ui_test_on_a_github_linux_runner_starts_it(self):
-        condition = self.step("Start the Android emulator")["if"]
-        self.assertEqual(condition, "${{ inputs.kind == 'flutter' && inputs.stage == 'ui-test' && "
-                                    "(fromJSON(inputs.options).product_target || 'android') == 'android' && "
-                                    "runner.os == 'Linux' && runner.environment == 'github-hosted' }}")
-
-    def test_the_script_gets_its_serial_and_it_is_stopped_also_after_a_failure(self):
-        order = ["Start live log stream to Loki", "Start the Android emulator", "Run the stage script",
-                 "Stop the Android emulator", "Stop live log stream and flush the rest"]
-        self.assertEqual([name for name in self.names if name in order], order)
-        self.assertEqual(self.step("Run the stage script")["with"]["device"], "${{ steps.emulator.outputs.serial }}")
-        self.assertIn("always()", self.step("Stop the Android emulator")["if"])
-        for name in ("Start the Android emulator", "Stop the Android emulator"):
-            self.assertIn('>> "${RUNNER_TEMP}/ci-work/stage.log" 2>&1', self.step(name)["run"])
-        action = (ROOT / "actions/ci-run-script/action.yml").read_text()
-        self.assertIn('test -z "${STARTED_DEVICE}" || export CI_DEVICE="${STARTED_DEVICE}"', action)
 
 
 if __name__ == "__main__":

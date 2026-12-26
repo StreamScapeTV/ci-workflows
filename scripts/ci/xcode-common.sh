@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by scripts/ci/xcode/{build,test,ui-test,release}.sh: ci.yaml's settings (docs/convention-ci.md, "Xcode projects
+# Sourced by scripts/ci/xcode/{build,test,release}.sh: ci.yaml's settings (docs/convention-ci.md, "Xcode projects
 # in ci.yaml"), the one call of xcodebuild, and which folder, scheme and destination, when the request names none.
 # Without the keys of ci.yaml every command is the plain one.
 xcode_ci_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

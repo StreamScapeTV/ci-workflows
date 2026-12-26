@@ -13,7 +13,7 @@ import json
 import os
 import sys
 
-ORDER = ("lint", "build", "test", "release")  # no ui-test in a pipeline (owner, 23 Dec 2026, ASS#837)
+ORDER = ("lint", "build", "test", "release")
 STAGES_OF_KIND = {
     "flutter": ORDER,
     "xcode": ORDER,

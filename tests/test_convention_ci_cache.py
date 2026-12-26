@@ -165,7 +165,7 @@ class XcodeScriptTests(unittest.TestCase):
         (fake / "xcodebuild").chmod(0o755)
         a_commit(fake)
         env = dict(env_without_job_options(), PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
-                   CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
+                   CI_DESTINATION="platform=macOS", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
                    CI_COMPILATION_CACHE_DIR=cache_dir,
                    GITHUB_ACTIONS="true")  # release.sh build: the archive and export only
         script, *part = name.split()
@@ -190,7 +190,7 @@ class XcodeScriptTests(unittest.TestCase):
         self.assertIn("MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=45", archive)
 
     def test_compiling_scripts_pass_the_compilation_cache_when_given(self):
-        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh build"):
+        for name in ("build.sh", "test.sh", "release.sh build"):
             args = self.run_script(name, "/tmp/cas dir")
             self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES", args, name)
             self.assertIn("COMPILATION_CACHE_CAS_PATH=/tmp/cas dir", args, name)
@@ -227,7 +227,7 @@ class XcodeSchemeAndDestinationTests(unittest.TestCase):
         a_commit(repo)
         for tool in ("xcodebuild", "xcrun"):
             (repo / tool).chmod(0o755)
-        full = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_TEST_PLAN="UI", CI_VERSION="1.0",
+        full = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_VERSION="1.0",
                     CI_COMPILATION_CACHE_DIR="", GITHUB_ACTIONS="true", **env)
         script, *part = name.split()
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / script), *part], env=full, cwd=repo, capture_output=True, text=True)
@@ -235,13 +235,13 @@ class XcodeSchemeAndDestinationTests(unittest.TestCase):
         return done, calls
 
     def test_every_script_takes_the_only_shared_scheme(self):
-        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh build"):
+        for name in ("build.sh", "test.sh", "release.sh build"):
             done, calls = self.run_script(name)
             self.assertEqual(done.returncode, 0, (name, done.stderr))
             self.assertIn("-scheme One ", calls[0], name)
 
     def test_several_shared_schemes_without_a_name_end_with_their_names(self):
-        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh build"):
+        for name in ("build.sh", "test.sh", "release.sh build"):
             done, calls = self.run_script(name, schemes=("App", "Tool"))
             self.assertNotEqual(done.returncode, 0, name)
             self.assertIn("name one (options.scheme): App, Tool", done.stderr, name)
@@ -258,7 +258,7 @@ class XcodeSchemeAndDestinationTests(unittest.TestCase):
         cases = {"": "platform=iOS Simulator,id=AAAAAAAA-4444-4444-4444-444444444444",
                  "ios": "platform=iOS Simulator,id=AAAAAAAA-4444-4444-4444-444444444444",
                  "tvos": "platform=tvOS Simulator,id=66666666-6666-6666-6666-666666666666", "macos": "platform=macOS"}
-        for name in ("test.sh", "ui-test.sh"):
+        for name in ("test.sh",):
             for target, expected in cases.items():
                 with self.subTest(name=name, target=target):
                     done, calls = self.run_script(name, CI_PRODUCT_TARGET=target)

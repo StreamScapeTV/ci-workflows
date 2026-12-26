@@ -38,14 +38,13 @@ class WithoutTheFile(XcodeCase):
         self.passed(self.run_script("xcode/build.sh", **CACHE))
         self.assertEqual(self.calls(), [plain("build", "build", "-destination", "generic/platform=iOS Simulator")])
 
-    def test_test_and_ui_test(self) -> None:
-        for script, plan in (("xcode/test.sh", []), ("xcode/ui-test.sh", ["-testPlan", "UI"])):
-            self.passed(self.run_script(script, **CACHE))
-            where = [*plan, "-destination", "platform=macOS"]
-            self.assertEqual(self.calls(), [
-                plain("build-for-testing", "build", *where),
-                ["test-without-building", "-resultBundlePath", "REPORT/test.xcresult", "-scheme", "One", *where,
-                 "-derivedDataPath", "OUT/dd"]], script)
+    def test_test(self) -> None:
+        self.passed(self.run_script("xcode/test.sh", **CACHE))
+        where = ["-destination", "platform=macOS"]
+        self.assertEqual(self.calls(), [
+            plain("build-for-testing", "build", *where),
+            ["test-without-building", "-resultBundlePath", "REPORT/test.xcresult", "-scheme", "One", *where,
+             "-derivedDataPath", "OUT/dd"]])
 
     def test_release(self) -> None:
         self.passed(self.run_script("xcode/release.sh build", **CACHE))
@@ -67,7 +66,7 @@ class WithoutTheFile(XcodeCase):
 class Folder(XcodeCase):
     def test_the_one_folder_with_a_project_is_found_by_every_stage(self) -> None:
         self.files(self.xcode_project("App"))
-        for script in ("xcode/build.sh", "xcode/test.sh", "xcode/ui-test.sh", "xcode/release.sh build"):
+        for script in ("xcode/build.sh", "xcode/test.sh", "xcode/release.sh build"):
             self.passed(self.run_script(script))
             self.assertEqual(set(self.folders()), {"App"}, script)
 

@@ -63,7 +63,7 @@ PATHS = (("release", "before_build"), ("release", "before_upload"), ("test", "al
 SHAPES = {"cocoapods": (re.compile(r"\d+\.\d+\.\d+\Z"), "an exact version, for example 1.16.2"),
           "apple_sdk": (re.compile(r"[1-9]\d*\Z"), "a major version, for example 27")}
 # The section a stage of another kind would skip in silence, and its checks with it.
-STAGE_SECTIONS = {"lint": ("lint",), "build": ("xcode", "build"), "test": ("test", "xcode"), "ui-test": ("xcode",),
+STAGE_SECTIONS = {"lint": ("lint",), "build": ("xcode", "build"), "test": ("test", "xcode"),
                   "release": ("release", "xcode"), "release-check": ("release", "xcode")}
 KINDS = {"release": ("flutter",), "test": ("flutter",), "xcode": ("xcode",), "build": ("xcode", "swiftpm"),
          "lint": ("xcode", "swiftpm")}

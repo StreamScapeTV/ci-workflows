@@ -1,5 +1,5 @@
 # flutter screenshots (Agent State NS-55): scripts/ci/flutter/screenshots.sh (or the project's own .ci/screenshots.sh) in one job
-# (ci-kind-stage.yml). It runs the project's tools/screenshots.sh and uploads the pictures. One dispatch per target, as ui-test:
+# (ci-kind-stage.yml). It runs the project's tools/screenshots.sh and uploads the pictures. One dispatch per target:
 # options.product_target on options.runner_label, the routes asked for in options.test_selectors.
 # ci-broker dispatches it by name (Agent State ci_kind + '-' + operation) and finds the run by the request id in run-name;
 # agent-client runs the same script locally. The job name is the kind, never an operation name: ci-broker reads the stage
