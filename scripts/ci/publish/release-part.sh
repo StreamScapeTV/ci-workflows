@@ -5,6 +5,7 @@
 ci_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # artifact <action> [arguments]: the record of the built file (release_artifact.py); a release check has its own.
+# shellcheck disable=SC2154  # kind is set by the sourcing script
 artifact() { python3 "${ci_scripts}/release_artifact.py" "$@" --kind "${kind}" ${CI_RELEASE_CHECK:+--check}; }
 
 # Right before an upload: the file is still the recorded one.

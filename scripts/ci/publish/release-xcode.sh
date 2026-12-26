@@ -24,7 +24,7 @@ build_xcode() {
 
 publish_xcode() {
   # testflight.sh reads the project's ExportOptions.plist
-  cd "${xcode_root}"; xcode_enter_release
+  cd "${xcode_root:?}" || exit; xcode_enter_release
   guard_unpublished
   bash "${p}/testflight.sh"
 }

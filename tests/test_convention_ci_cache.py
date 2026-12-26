@@ -58,6 +58,11 @@ def step(path: str, name: str) -> dict:
     return next(s for s in steps(path) if s.get("name") == name)
 
 
+def a_commit(folder: Path) -> None:
+    """A release records the commit it built (release_artifact.py)."""
+    subprocess.run("git init -q && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm c", shell=True, cwd=folder, check=True)
+
+
 # xcodebuild -exportArchive leaves the file it exported
 EXPORT = 'while test $# -gt 0; do test "$1" != -exportPath || { mkdir -p "$2"; : > "$2/App.ipa"; }; shift; done\n'
 
@@ -158,6 +163,7 @@ class XcodeScriptTests(unittest.TestCase):
         (fake / "ExportOptions.plist").write_text("plist")
         (fake / "xcodebuild").write_text(f'#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "{log}"\n' + EXPORT)
         (fake / "xcodebuild").chmod(0o755)
+        a_commit(fake)
         env = dict(env_without_job_options(), PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
                    CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
                    CI_COMPILATION_CACHE_DIR=cache_dir,
@@ -173,6 +179,7 @@ class XcodeScriptTests(unittest.TestCase):
         (schemes / "One.xcscheme").write_text("scheme")
         (repo / "App/ExportOptions.plist").write_text("plist")
         subprocess.run("git init -q && git add -A", shell=True, cwd=repo, check=True)
+        a_commit(repo)
         (repo / "xcodebuild").write_text('#!/bin/sh\necho "$(basename "$PWD") $*" >> "$CI_OUT/args"\n' + EXPORT)
         (repo / "xcodebuild").chmod(0o755)
         env = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_SCHEME="", CI_BUILD_NUMBER="",
@@ -217,6 +224,7 @@ class XcodeSchemeAndDestinationTests(unittest.TestCase):
         (repo / "devices").write_text(devices)
         (repo / "xcodebuild").write_text('#!/bin/sh\necho "$*" >> "$CI_OUT/args"\n' + EXPORT)
         (repo / "xcrun").write_text(f'#!/bin/sh\ncat "{repo}/devices"\n')
+        a_commit(repo)
         for tool in ("xcodebuild", "xcrun"):
             (repo / tool).chmod(0o755)
         full = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_TEST_PLAN="UI", CI_VERSION="1.0",

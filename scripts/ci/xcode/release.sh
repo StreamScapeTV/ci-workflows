@@ -4,6 +4,7 @@
 # `release.sh build` is the build step of a release, `release.sh` its release step (../publish/release-part.sh, NS-51.8).
 # On a GitHub runner: archive and App Store export into CI_OUT/dist, then the upload of that file.
 # On a machine: archive with the signed-in Xcode account (team APPLE_TEAM_ID when given), then ../publish/testflight.sh.
+# shellcheck disable=SC2034  # kind is read by the sourced release-part.sh
 set -euo pipefail
 kind=xcode
 . "$(dirname "$0")/../xcode-common.sh"; . "$(dirname "$0")/../report-common.sh"

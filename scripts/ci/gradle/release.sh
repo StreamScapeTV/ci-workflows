@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Android signed release bundle into CI_OUT/dist, then the upload of that file to Google Play (../publish/play.sh).
 # `release.sh build` is the build step of a release, `release.sh` its release step (../publish/release-part.sh, NS-51.8).
+# shellcheck disable=SC2034  # kind is read by the sourced release-part.sh
 set -euo pipefail
 kind=gradle
 p="$(cd "$(dirname "$0")/../publish" && pwd)"
