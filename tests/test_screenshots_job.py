@@ -305,7 +305,7 @@ class TargetTests(JobTest):
                 self.assert_none_of_macos()
 
     def test_a_step_of_a_device_the_job_does_not_draw_is_dropped_unless_listed_by_number(self):
-        foreign = [{**inventory()["steps"][0], "step": step, "target": "", "device": device}
+        foreign = [{**inventory()["steps"][0], "step": step, "device": device}
                    for step, device in ((11, "android-phone"), (12, "ipad"))]
         answer = inventory(devices=["iphone"], steps=[*inventory()["steps"], *foreign])
         for options in ({}, {"scope": "missing"}, {"kind": "ui"}):
