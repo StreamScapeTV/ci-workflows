@@ -298,7 +298,7 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         (work / "central-ci").symlink_to(ROOT)
         environment = {**os.environ, **self.env, "KIND": "flutter", "STAGE": "screenshots", "RUNNER_TEMP": str(work),
                        "GITHUB_WORKSPACE": str(work), "GITHUB_OUTPUT": str(work / "output"), "AUTH_HOME": "",
-                       "GIT_CONFIG_PATH": "", "STARTED_DEVICE": "", "CI_OPTIONS_JSON": "{}", "CI_PRODUCT_TARGET": "",
+                       "GIT_CONFIG_PATH": "", "CI_OPTIONS_JSON": "{}", "CI_PRODUCT_TARGET": "",
                        "CI_TEST_SELECTORS": "", "CI_LOG_SECRETS_FILE": ""}
         subprocess.run(["bash", "-c", step], cwd=work, env=environment, check=True, capture_output=True, timeout=60)
         self.assertEqual((work / "output").read_text(), "result=passed\n", (work / "ci-work/stage.log").read_text())

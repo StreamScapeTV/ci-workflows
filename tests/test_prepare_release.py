@@ -36,7 +36,7 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("runner_label || 'ubuntu-latest'", self.job["runs-on"])
 
     def test_job_is_not_named_after_an_operation(self):
-        operations = {"lint", "test", "build", "ui-test", "release", "prepare", "quality"}
+        operations = {"lint", "test", "build", "release", "prepare", "quality"}
         self.assertNotIn(self.job.get("name", self.job_id), operations)
 
     def test_stage_steps(self):

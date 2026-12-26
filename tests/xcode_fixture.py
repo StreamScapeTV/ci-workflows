@@ -96,7 +96,7 @@ class XcodeCase(unittest.TestCase):
     def run_script(self, script: str, **env: str) -> subprocess.CompletedProcess[str]:
         base = {key: value for key, value in os.environ.items() if not key.startswith("CI_")}
         base.update(PATH=f"{self.bin}{os.pathsep}{base['PATH']}", CALLS=str(self.calls_file), CI_OUT=str(self.out),
-                    CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", GITHUB_ACTIONS="true", **env)
+                    CI_DESTINATION="platform=macOS", CI_VERSION="1.0", GITHUB_ACTIONS="true", **env)
         self.calls_file.write_text("")
         return subprocess.run([BASH, str(ROOT / "scripts/ci" / script.split()[0]), *script.split()[1:]], cwd=self.project, env=base,
                               capture_output=True, text=True, timeout=120)

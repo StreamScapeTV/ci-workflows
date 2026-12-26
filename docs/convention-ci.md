@@ -8,32 +8,31 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
 ## Shape
 
 - **One pipeline workflow for every kind:** `.github/workflows/ci-pipeline.yml` runs `lint`, `build`, `test` and `release`,
-  one stage or several (see "One pipeline job"). `quality`, `ui-test` and `screenshots` are the single operations outside it,
-  each a workflow per kind, `.github/workflows/<kind>-quality.yml`, `<kind>-ui-test.yml` and `<kind>-screenshots.yml`,
+  one stage or several (see "One pipeline job"). `quality` and `screenshots` are the single operations outside it,
+  each a workflow per kind, `.github/workflows/<kind>-quality.yml` and `<kind>-screenshots.yml`,
   dispatchable and reusable:
 
-  | kind | lint | build | test | release | ui-test | quality | screenshots |
-  | --- | --- | --- | --- | --- | --- | --- | --- |
-  | flutter | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare | ✓ | ✓ | ✓ |
-  | xcode | ✓ | ✓ | ✓ | ✓ archive + TestFlight | ✓ | ✓ | ✓ |
-  | swiftpm | ✓ | ✓ | ✓ | – (no release stage) | – | ✓ | – |
-  | gradle | ✓ | ✓ | ✓ | ✓ bundle + Play | ✓ | ✓ | ✓ |
-  | node, python, dotnet | ✓ | ✓ | ✓ | ✓ image + Helm chart (`actions/ci-release`) | – | ✓ | – |
+  | kind | lint | build | test | release | quality | screenshots |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | flutter | ✓ | ✓ | ✓ | ✓ per target: Play, App Store Connect, package registry, Cloudflare | ✓ | ✓ |
+  | xcode | ✓ | ✓ | ✓ | ✓ archive + TestFlight | ✓ | ✓ |
+  | swiftpm | ✓ | ✓ | ✓ | – (no release stage) | ✓ | – |
+  | gradle | ✓ | ✓ | ✓ | ✓ bundle + Play | ✓ | ✓ |
+  | node, python, dotnet | ✓ | ✓ | ✓ | ✓ image + Helm chart (`actions/ci-release`) | ✓ | – |
 
   Inputs are the same as the existing entries: `request_id`, `repository`, `ref`, `is_tag`, `operation`, `options`.
   `run-name` carries the request id. The called job has the `stage <op> requested|passed|failed|skipped` steps that
   ci-broker reads.
 - **Each stage is ONE short shell script**, `scripts/ci/<kind>/<stage>.sh`. A script holds the
   tool commands only, for example `flutter pub get` + `flutter test`. Options reach it as environment variables
-  (`CI_PRODUCT_TARGET`, `CI_SCHEME`, `CI_DESTINATION`, `CI_TEST_PLAN`, `CI_TEST_SELECTORS`, `CI_VERSION`,
+  (`CI_PRODUCT_TARGET`, `CI_SCHEME`, `CI_DESTINATION`, `CI_TEST_SELECTORS`, `CI_VERSION`,
   `CI_BUILD_NUMBER`, `CI_OUT`). Exit 78 reports a stage skipped. Everything shared stays in YAML and the composite
   actions: source and private network (`ci-setup`), toolchains (`setup-flutter`, setup-java, setup-node, setup-python), the Loki log
-  stream, and running the script with its log. `<kind>-quality`, `<kind>-ui-test` and `<kind>-screenshots` call the reusable `ci-kind-stage.yml`.
+  stream, and running the script with its log. `<kind>-quality` and `<kind>-screenshots` call the reusable `ci-kind-stage.yml`.
 - **Test selectors:** `options.test_selectors` reaches `test.sh` as `CI_TEST_SELECTORS`, split at spaces; empty runs the
   whole suite. A selector is a test file or folder (flutter), a file or node id (pytest), an argument of the project's
   `npm test` script (node; its runner must accept it and fail on no match), part of a fully qualified test name (dotnet,
-  VSTest), a `--tests` pattern (gradle), a `--filter` pattern (swiftpm) or an `-only-testing` id (xcode). Flutter's
-  `ui-test.sh` reads them too (test files or folders under `integration_test/`; not the web target). On a
+  VSTest), a `--tests` pattern (gradle), a `--filter` pattern (swiftpm) or an `-only-testing` id (xcode). On a
   GitHub-hosted runner the Flutter stage runs as many test files at once as there are cores, unless `dart_test.yaml`
   sets `concurrency`.
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
@@ -45,7 +44,7 @@ The failed tests, errors and warnings of a step come from the report of the tool
 `scripts/ci/report_lines.py` is the one program that reads reports and writes the lines (logfmt: `level`, `test` or `rule`,
 `file`, `line`, `msg`, and a last `level=info report=...` line with the numbers); its formats are in
 `report_readers.py`. The lines go to the file `CI_REPORT_FILE`, else to the step's output. In `ci-pipeline.yml` (lint,
-build, test) and the ui-test and screenshots of `ci-kind-stage.yml` that file is shipped as a Loki stream of its own with
+build, test) and the screenshots of `ci-kind-stage.yml` that file is shipped as a Loki stream of its own with
 `step="report"`. A stage script takes the variable out of the environment of its tool, keeps the tool's exit code, and a
 tool that writes only its report leaves no text of its own.
 
@@ -66,7 +65,7 @@ A project's own `.ci/<step>.sh` gets `CI_REPORT_FILE` and `CI_REPORT_TOOL` (the 
 ## Screenshots stage (Agent State NS-55)
 
 `screenshots` draws every screen of an app and keeps the pictures in the bucket. It runs on demand, never on a push, as one
-job per target like `ui-test`: `<kind>-screenshots.yml` (flutter, xcode, gradle) with `options.product_target`, and the
+job per target: `<kind>-screenshots.yml` (flutter, xcode, gradle) with `options.product_target`, and the
 routes asked for in `options.test_selectors` (none: every screen). `scripts/ci/screenshots.sh` does the work for all kinds.
 
 **The job** (`scripts/ci/screenshots_job.py`, NS-55.11 to NS-55.13): with `CI_SCREENSHOT_JOB` (the Agent State job id;
@@ -376,7 +375,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   `-allowProvisioningUpdates` (`xcode/release.sh`, `flutter/archive-apple.sh`) and `publish/testflight.sh` uploads it
   (`-exportArchive`, `destination` `upload`). On GitHub the key is required, as before.
 - **An xcode project needs no `.ci/` script for the scheme or the destination** (`scripts/ci/xcode-common.sh`, sourced by
-  `build.sh`, `test.sh`, `ui-test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
+  `build.sh`, `test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
   `*.xcodeproj` (several: the step fails and names them). Tests run on `options.destination`, else macOS for the macOS
   target, else the first iPhone (Apple TV for tvos) of the newest installed simulator runtime.
 - **An xcode project needs no `.ci/release.sh`:** the release runs in `xcode.folder` of ci.yaml, else where
@@ -550,8 +549,8 @@ lint:
 ```
 
 - **Folder.** `xcode.folder`; else the root when it has a `*.xcodeproj`, `*.xcworkspace` or `Package.swift`; else the
-  only folder with a tracked `*.xcodeproj` (several: the step fails and names them), else the root. `build.sh`,
-  `test.sh` and `ui-test.sh` use this rule; `release.sh` uses `xcode.folder`, else the folder of `ExportOptions.plist`.
+  only folder with a tracked `*.xcodeproj` (several: the step fails and names them), else the root. `build.sh` and
+  `test.sh` use this rule; `release.sh` uses `xcode.folder`, else the folder of `ExportOptions.plist`.
 - **Builds.** Without `build` the one build of the request's target. With it, every request builds all lines, whatever its
   target: one job builds the iOS and the macOS app, and the tests still run once. A request with a `build_configuration`
   takes the lines of that configuration (none left: the step fails). One derived data folder and compilation cache; each build has its own result bundle and
@@ -562,7 +561,6 @@ lint:
   target, and one that cannot be read fails by name. The workspace pins the versions of the `Package.resolved` files
   tracked below the packages; two that pin one dependency differently fail. Test selectors are package paths; the run
   must execute a test, with selectors each named package. A Debug build of the build stage compiles these tests too.
-  `ui-test` is not changed by `packages`.
 - **Plugins.** `package_plugins: trusted` needs a tracked `Package.resolved`, and with `packages` every remote dependency
   of a tested package pinned in one below the packages.
 - **Limits.** A call that reaches `build_minutes` is stopped with everything it started, exit 124; the log and the report
@@ -575,29 +573,20 @@ lint:
 
 ## Flutter targets (Agent State NS-50, owner 22 Dec 2026)
 
-A Flutter project with the Agent State setting `ci_targets` gets one job per target for `build`, `ui-test` and
-`release`: its own dispatch (no matrix; `ci-pipeline.yml`, or `flutter-ui-test.yml`) with `options.product_target` (the script reads
+A Flutter project with the Agent State setting `ci_targets` gets one job per target for `build` and
+`release`: its own dispatch (no matrix; `ci-pipeline.yml`) with `options.product_target` (the script reads
 `CI_PRODUCT_TARGET`) and `options.runner_label`, on a machine of the target's OS or on that runner. lint, test and quality
 stay one job. Every step of `ci-pipeline.yml` and `ci-kind-stage.yml` is `shell: bash`, so GitHub's Windows runner runs
 them in Git Bash (a `python3` shim is added there for the shared steps).
 
-**Android emulator (ui-test on GitHub).** For the android target (also when a request names none) `ci-kind-stage.yml`
-starts an emulator on a GitHub-hosted Linux runner before the script and ends it after it, also after a failure
-(`scripts/ci/android-emulator.sh`): `/dev/kvm` made usable, the system image
-`system-images;android-34;google_apis;x86_64`, a headless emulator with animations off, its serial passed as `CI_DEVICE`
-(it wins over `options.device`). Its output is part of the stage log. It takes 3 GB of memory and 2 processors, so a test
-may start Docker containers (Compose) on the same machine; the app in the emulator reaches their published ports at
-`10.0.2.2`. A self-hosted runner and a machine run the script on their own devices. An `options.ci_scripts_ref` older
-than this script fails the android ui-test on GitHub.
-
-| target | OS / default runner | build (`build.sh`), no release | ui-test (`ui-test.sh`) | release: what the build step makes → what the release step publishes | publishing secrets and settings |
-| --- | --- | --- | --- | --- | --- |
-| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter test integration_test` (`CI_DEVICE`) | `flutter build appbundle` (signed aab) → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the same script as on a machine writes it for the build and the upload hook and the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine signs with the vault's key, else its own (below) |
-| ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | simulator `CI_DEVICE` (else iPhone 16) | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with manual signing (`apple_manual_signing.py`, [apple-signing-keychain.md](apple-signing-keychain.md); export options from `ios/ExportOptions.plist`) → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`); the bundle id registered in the Apple account |
-| macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
-| windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
-| linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `-d linux` (under `xvfb-run` without a display) | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
-| web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` (kept as `CI_OUT/dist/web`, put at `build/web` for the deployment) → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
+| target | OS / default runner | build (`build.sh`), no release | release: what the build step makes → what the release step publishes | publishing secrets and settings |
+| --- | --- | --- | --- | --- |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter build appbundle` (signed aab) → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the same script as on a machine writes it for the build and the upload hook and the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine signs with the vault's key, else its own (below) |
+| ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with manual signing (`apple_manual_signing.py`, [apple-signing-keychain.md](apple-signing-keychain.md); export options from `ios/ExportOptions.plist`) → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`); the bundle id registered in the Apple account |
+| macos | macos / `macos-latest` | `flutter build macos --debug` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
+| windows | windows / `windows-latest` | `flutter build windows --debug` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
+| linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
+| web | linux / `ubuntu-latest` | `flutter build web` | `flutter build web` (kept as `CI_OUT/dist/web`, put at `build/web` for the deployment) → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
 
 - **The upload key on a machine** (NS-45.2): `publish/android-upload-key.sh`, sourced by `release.sh` for the appbundle
   build and the upload hook, takes all four from their standard variables, which a machine's job holds from the vault: the
@@ -686,7 +675,7 @@ and tags (every release) restore only.
   after a passing stage. Other runs fall back to the project's newest entry, then to any Flutter project's entry, so a
   new project or a lockfile change downloads only the difference; the saving run restores the exact key only.
   finance-hub: 0.41 GB on disk, 0.10 GB compressed.
-- **Xcode compilation cache** (xcode kind, stages build, test and ui-test):
+- **Xcode compilation cache** (xcode kind, stages build and test):
   `CI_COMPILATION_CACHE_DIR`, which `scripts/ci/xcode/*.sh` pass to xcodebuild as `COMPILATION_CACHE_ENABLE_CACHING=YES`
   and `COMPILATION_CACHE_CAS_PATH`. Keyed by the project, the Xcode build version, the SwiftPM fingerprint and the day;
   saved after a passing stage. The saving run falls back to the same month only, so the content-addressed store starts
@@ -709,8 +698,8 @@ own (Agent State NS-51.12, owner 24 Dec 2026); the other stages of a request are
   ci-broker's contract; the stages decide what runs). The lint job carries `["lint"]`.
   `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order, lint together with another stage and a release
   without `options.version`.
-- **Stages:** `lint`, `build`, `test`, `release`. There is no `ui-test` in a pipeline (owner decision, 23 Dec 2026: the UI is
-  checked by walkthrough); `ui-test` and `quality` stay their own single-stage jobs.
+- **Stages:** `lint`, `build`, `test`, `release`. The UI is checked by walkthrough, not by a CI stage;
+  `quality` and `screenshots` stay their own single-stage jobs.
 - **Order:** test starts after the build has passed; release after build and test have passed. A failed build leaves test and
   release `skipped`. A failed stage fails the job at its end, the last step naming the failed stages. Exit 78 of a script is a
   skipped stage and counts as passed for the later ones. When a step before lint failed, lint is `failed` and no script runs.
@@ -745,15 +734,15 @@ Dispatch (ci-broker): workflow file `ci-pipeline.yml`, inputs `request_id`, `rep
 Projects opt in through the Agent State setting `ci_kind`. The per-ecosystem entry workflows (`ci-gradle`, `ci-xcode`,
 `ci-node`, `ci-python`, `ci-dotnet`) and the repository route behind them (`central-ci-dispatch`, `repository-plan`,
 `repository`, `android`, `apple`, `apple-swiftpm`, `maven`, `library-package-release`) are retired (owner, 23 Dec 2026,
-ASS#837): every lint, build, test or release is `ci-pipeline.yml`, the others `<kind>-quality.yml`, `<kind>-ui-test.yml`, `<kind>-screenshots.yml` or
+ASS#837): every lint, build, test or release is `ci-pipeline.yml`, the others `<kind>-quality.yml`, `<kind>-screenshots.yml` or
 `prepare-release.yml`, and a project with no `ci_kind` has no GitHub run.
 
 ## Other repositories
 
 - **Agent State:** the workflow name is `ci-pipeline` for lint, build, test and release, else `ci_kind + '-' + operation`
-  (`quality`, `ui-test`, `screenshots`). `remote_run` sends `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and
+  (`quality`, `screenshots`). `remote_run` sends `options.runner_label`, `ci_scripts_ref` and, for a release, `version` and
   `build_number`; a pipeline also `options.kind` and `options.stages`.
-- **ci-broker:** accepts `ci-pipeline`, `<kind>-quality`, `<kind>-ui-test`, `<kind>-screenshots` and `prepare-release`.
+- **ci-broker:** accepts `ci-pipeline`, `<kind>-quality`, `<kind>-screenshots` and `prepare-release`.
 - **Agent State (flutter targets):** a release job's options should carry `package_registry` (global) and the project's
   `cloudflare_project` / `cloudflare_domain`; until they do, windows and linux use the variable `PACKAGE_REGISTRY` on
   GitHub, and web fails with the script's message.

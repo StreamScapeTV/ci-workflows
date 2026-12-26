@@ -1,4 +1,4 @@
-"""Flutter targets (Agent State NS-50.11): build, ui-test and release of each of the six targets, one job per target.
+"""Flutter targets (Agent State NS-50.11): build and release of each of the six targets, one job per target.
 
 Each target's script runs with stub tools that only log their arguments (and make the files the next command reads), so
 the test sees the plain tool lines of each target. The publishing helpers run against a stub curl: a version the package
@@ -141,42 +141,6 @@ class FlutterTargetScriptTests(unittest.TestCase):
         result, log = box.run("build", "tvos")
         self.assertEqual(result.returncode, 2)
         self.assertIn("product_target must be", result.stderr)
-
-    def test_ui_test_runs_the_integration_tests_on_each_target(self):
-        box = Sandbox()
-        expected = {
-            "android": ["flutter test integration_test -d emulator-5554"],
-            "ios": ["xcrun simctl boot iPhone 16", "flutter test integration_test -d iPhone 16"],
-            "macos": ["flutter test integration_test -d macos"],
-            "windows": ["flutter test integration_test -d windows"],
-            "linux": ["xvfb-run -a flutter test integration_test -d linux"],
-            # chromedriver runs in the background (its log line may come after the script ends)
-            "web": ["flutter drive --driver=test_driver/integration_test.dart --target=integration_test/app_test.dart -d web-server"],
-        }
-        for target in TARGETS:
-            with self.subTest(target=target):
-                env = {"CI_DEVICE": "emulator-5554"} if target == "android" else {}
-                result, log = box.run("ui-test", target, **env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(log[0], "flutter pub get")
-                self.assertEqual(sorted(l for l in log[1:] if not l.startswith("chromedriver")), sorted(expected[target]))
-        result, log = box.run("ui-test", "linux", DISPLAY=":1")
-        self.assertEqual(log[1:], ["flutter test integration_test -d linux"])
-
-    def test_test_selectors_replace_the_integration_test_folder(self):
-        box = Sandbox()
-        files = "integration_test/a_test.dart integration_test/b_test.dart"
-        expected = {"android": f"flutter test {files} -d emulator-5554", "ios": f"flutter test {files} -d iPhone 16",
-                    "macos": f"flutter test {files} -d macos", "windows": f"flutter test {files} -d windows",
-                    "linux": f"xvfb-run -a flutter test {files} -d linux"}
-        for target, command in expected.items():
-            with self.subTest(target=target):
-                env = {"CI_DEVICE": "emulator-5554"} if target == "android" else {}
-                result, log = box.run("ui-test", target, CI_TEST_SELECTORS=files, **env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(log[-1], command)
-        result, log = box.run("ui-test", "android", CI_TEST_SELECTORS="  ")
-        self.assertEqual(log[1:], ["flutter test integration_test"])
 
     def test_release_builds_each_target_once_and_publishes_it_from_the_same_script(self):
         box = Sandbox()
@@ -631,7 +595,7 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
             for job_name, body in document["jobs"].items():
                 self.assertNotIn("strategy", body, f"{name} {job_name}: no matrix, one dispatch per target")
             self.assertEqual(document["jobs"][job]["runs-on"], "${{ fromJSON(inputs.options).runner_label }}")
-        ci = load(WORKFLOWS / "flutter-ui-test.yml")["jobs"]["ci"]
+        ci = load(WORKFLOWS / "flutter-screenshots.yml")["jobs"]["ci"]
         self.assertEqual(ci["with"]["options"], "${{ inputs.options }}", "product_target and runner_label pass through")
         # The label of each target's options is the runner the job asks for, windows-latest included.
         for target, label in RUNNER.items():
