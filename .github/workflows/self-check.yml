@@ -46,3 +46,28 @@ jobs:
 
       - name: Run the helper and workflow tests
         run: python3 scripts/ci/run_tests.py discover -s tests -t . -v
+
+  # The shared Flutter drawing (Agent State NS-55.2) draws the example app of tests/fixtures with the real SDK.
+  flutter-drawing:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements-test.txt
+
+      - name: Install the Flutter SDK
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git clone --quiet --depth 1 --branch 3.50.4 https://github.com/flutter/flutter.git "${RUNNER_TEMP}/flutter"
+          echo "${RUNNER_TEMP}/flutter/bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/flutter/bin/flutter" --version
+
+      - name: Draw the example app
+        env:
+          REQUIRE_FLUTTER: "1"
+        run: python3 scripts/ci/run_tests.py tests.test_flutter_engine -v
