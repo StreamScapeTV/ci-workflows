@@ -3,44 +3,39 @@
 /// draws it as boxes.
 library;
 
-import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'devices.dart';
 
-final _named = <String>{};
+/// The families on screen without a font. A text with a loaded family among its
+/// fallbacks has one.
+Set<String> missingFamilies(WidgetTester tester) {
+  final found = <String>{};
 
-/// The families on screen without a font that were not returned before. A text
-/// with a loaded family among its fallbacks has one.
-List<String> newMissingFamilies(WidgetTester tester) {
-  final found = <String>[];
+  void check(String text, TextStyle? style) {
+    final family = style?.fontFamily;
+    if (text.isEmpty || family == null) return;
+    final has = [family, ...?style?.fontFamilyFallback];
+    if (!has.any(loadedFamilies.contains)) found.add(family);
+  }
 
   void look(InlineSpan span, TextStyle? inherited) {
     if (span is! TextSpan) return;
     final style = inherited?.merge(span.style) ?? span.style;
-    final family = style?.fontFamily;
-    final has = [?family, ...?style?.fontFamilyFallback];
-    if ((span.text ?? '').isNotEmpty &&
-        family != null &&
-        !has.any(loadedFamilies.contains) &&
-        _named.add(family)) {
-      found.add(family);
-    }
+    check(span.text ?? '', style);
     for (final child in span.children ?? const <InlineSpan>[]) {
       look(child, style);
     }
   }
 
-  void visit(RenderObject object) {
-    final text = switch (object) {
-      RenderParagraph() => object.text,
-      RenderEditable() => object.text,
-      _ => null,
-    };
-    if (text != null) look(text, null);
-    object.visitChildren(visit);
+  for (final widget in tester.widgetList<RichText>(find.byType(RichText))) {
+    look(widget.text, null);
   }
-
-  visit(tester.binding.renderViews.first);
+  for (final field in tester.widgetList<EditableText>(
+    find.byType(EditableText),
+  )) {
+    check(field.controller.text, field.style);
+  }
   return found;
 }

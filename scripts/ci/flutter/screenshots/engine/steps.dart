@@ -72,6 +72,17 @@ class WayStep {
     return dark ? darkPath('$screen@$state') : '$screen@$state';
   }
 
+  /// The pictures this step gives of the screen at [screen].
+  List<String> shotsOf(String screen, {required bool dark}) {
+    final shots = [
+      for (final action in actions)
+        if (action['do'] == 'shot' && wayProblem(action) == null)
+          shotOf('${action['name']}', screen, dark: dark),
+    ];
+    if (shots.isNotEmpty) return shots;
+    return [dark ? darkPath(screen) : screen];
+  }
+
   /// The picture of the shot [name] of the screen at [screen]:
   /// `<route>@<step>-<shot>`, `@dark` last.
   String shotOf(String name, String screen, {required bool dark}) {

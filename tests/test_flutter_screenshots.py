@@ -17,7 +17,8 @@ DRAW = ROOT / "scripts/ci/flutter/screenshots/draw.py"
 FLUTTER = f"""#!{sys.executable}
 import os, pathlib, sys
 with open(os.environ["CALLS"], "a") as calls:
-    calls.write(" ".join(sys.argv[1:]) + " key=" + os.environ.get("S3_GITHUB_TRANSPORT_SECRET_KEY", "none") + "\\n")
+    calls.write(" ".join(sys.argv[1:]) + " key=" + os.environ.get("S3_GITHUB_TRANSPORT_SECRET_KEY", "none")
+                + " tz=" + os.environ.get("TZ", "none") + " lang=" + os.environ.get("LANG", "none") + "\\n")
 if sys.argv[1] == "test":
     marks = pathlib.Path(os.environ["SHOT_DONE"])
     for entry in [a for a in sys.argv if a.endswith("_test.dart")]:
@@ -26,10 +27,10 @@ if sys.argv[1] == "test":
         assert pathlib.Path(entry).parent.joinpath("engine.dart").is_file()
         if device != os.environ.get("BREAKS"):
             (marks / device).touch()
+            (marks / ("route-0@" + device)).touch()
         picture = pathlib.Path(os.environ["SHOT_OUT"], device, "settings.png")
         picture.parent.mkdir(parents=True, exist_ok=True)
         picture.write_bytes(b"picture")
-    (marks / "route-0").touch()
     if os.environ.get("ASKS"):
         (marks / ("asked-" + os.environ["ASKS"])).touch()
     print(os.environ.get("SAYS", "ok"))
@@ -75,6 +76,23 @@ class DrawTests(unittest.TestCase):
         self.assertIn("ipad_test.dart", self.calls())
         self.assertNotIn("android", self.calls())
         self.assertFalse((self.project / ".dart_tool/screenshots").exists())
+
+    def test_every_machine_draws_with_the_same_clock_and_language(self):
+        self.assertEqual(self.draw("macos", "out", TZ="Europe/Berlin", LANG="", LC_ALL="").returncode, 0)
+        self.assertIn("tz=UTC lang=en_US.UTF-8", self.calls())
+
+    def test_packages_that_are_current_are_not_fetched_again(self):
+        (self.project / "pubspec.yaml").write_text("name: app\n")
+        (self.project / ".dart_tool").mkdir()
+        config = self.project / ".dart_tool/package_config.json"
+        config.write_text("{}")
+        os.utime(self.project / "pubspec.yaml", (1000, 1000))
+        self.assertEqual(self.draw("macos", "out").returncode, 0)
+        self.assertNotIn("pub get", self.calls())
+        self.assertIn("--no-pub", self.calls())
+        os.utime(config, (500, 500))
+        self.assertEqual(self.draw("macos", "out").returncode, 0)
+        self.assertIn("pub get", self.calls())
 
     def test_only_the_devices_asked_for_are_drawn(self):
         self.assertEqual(self.draw("ios", "out", SCREENSHOT_DEVICES="ipad").returncode, 0)

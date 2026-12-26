@@ -13,9 +13,10 @@ import 'devices.dart';
 import 'picture.dart';
 import 'screens.dart';
 import 'steps.dart';
+import 'watch.dart';
 
 /// `screens` of the project's `app.dart`.
-typedef Screens = List<String> Function(String device, {required bool whole});
+typedef Screens = List<String> Function(String device);
 
 /// Draws the pictures of [device]: every screen, the routes asked for, or the
 /// steps of a walkthrough, as the environment of `draw.py` says.
@@ -35,6 +36,8 @@ void drawDevice(
     binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
     final shadows = debugDisableShadows;
     debugDisableShadows = false;
+    final cursor = EditableText.debugDeterministicCursor;
+    EditableText.debugDeterministicCursor = true;
     await loadFonts();
     final drawing = Drawing(
       tester,
@@ -48,14 +51,16 @@ void drawDevice(
     final named = words(environment['SCREENSHOT_APPEARANCES']).toSet();
     final steps = readStepsAt(environment['SCREENSHOT_STEPS']);
     final run = _Run(drawing, named.isEmpty ? null : named, environment);
-    if (steps == null) {
-      await run.tour(screens, words(environment['SHOT_ROUTES']));
-    } else {
-      await run.walk(screens, steps.where((step) => step.isFor(device)));
-    }
+    await drawing.watch.run(
+      tester,
+      () => steps == null
+          ? run.tour(screens, words(environment['SHOT_ROUTES']))
+          : run.walk(screens, steps),
+    );
     await tester.pumpWidget(const SizedBox.shrink());
     drawing.surface.reset(tester);
     debugDisableShadows = shadows;
+    EditableText.debugDeterministicCursor = cursor;
     // `draw.py` tells a finished device from a broken run.
     run.mark(device);
   }, timeout: Timeout.none);
@@ -84,7 +89,7 @@ class _Run {
 
   /// Every screen, or those the [routes] ask for.
   Future<void> tour(Screens screens, List<String> routes) async {
-    final listed = paths(screens(drawing.device, whole: routes.isEmpty));
+    final listed = paths(screens(drawing.device));
     final looks = <({String path, bool dark})>{};
     if (routes.isEmpty) {
       for (final path in listed) {
@@ -95,7 +100,7 @@ class _Run {
       final asked = routeLook(route);
       for (final path in listed) {
         if (!routeWanted(path, asked.screen, listed)) continue;
-        mark('route-$number');
+        mark('route-$number@${drawing.device}');
         looks.addAll(looksOf(path, appearances, dark: asked.dark));
       }
     }
@@ -104,13 +109,14 @@ class _Run {
     }
   }
 
-  Future<void> walk(Screens screens, Iterable<WayStep> steps) async {
-    final listed = paths(screens(drawing.device, whole: false));
+  Future<void> walk(Screens screens, List<WayStep> steps) async {
+    final listed = paths(screens(drawing.device));
     for (final step in steps) {
       mark('asked-${step.step}');
+      if (!step.isFor(drawing.device)) continue;
       final route = routeLook(step.place);
       if (!listed.contains(route.screen)) continue;
-      mark('drew-${step.step}');
+      mark('drew-${step.step}@${drawing.device}');
       for (final look in looksOf(route.screen, appearances, dark: route.dark)) {
         await drawing.draw(look.path, dark: look.dark, step: step);
       }

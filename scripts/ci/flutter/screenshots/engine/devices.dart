@@ -67,6 +67,7 @@ class Surface {
       ..padding = padding
       ..viewPadding = padding;
     tester.platformDispatcher
+      ..clearAccessibilityFeaturesTestValue()
       ..platformBrightnessTestValue = dark ? Brightness.dark : Brightness.light
       ..clearTextScaleFactorTestValue();
     tester.binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
@@ -100,8 +101,8 @@ const devices = <String, Surface>{
   'linux': Surface(Size(1440, 900), TargetPlatform.linux),
 };
 
-/// The families a platform's own text asks for. Apple's may not be copied, and
-/// Roboto stands in for them.
+/// The families a platform's own text asks for. Apple's and Microsoft's may not
+/// be copied, and Roboto stands in for them.
 const _textFamilies = [
   'Roboto',
   'CupertinoSystemText',
@@ -109,6 +110,7 @@ const _textFamilies = [
   '.AppleSystemUIFont',
   '.SF UI Text',
   '.SF UI Display',
+  'Segoe UI',
 ];
 
 /// The usual names of a fixed-width font. Roboto Mono of the Flutter SDK

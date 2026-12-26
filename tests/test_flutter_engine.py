@@ -40,8 +40,8 @@ class EngineTests(unittest.TestCase):
         cls.app = cls.work / "app"
         shutil.copytree(APP, cls.app, ignore=shutil.ignore_patterns(".dart_tool", "build", "pubspec.lock"))
 
-    def draw(self, target: str, *routes: str, steps: list | None = None, **env):
-        out = Path(tempfile.mkdtemp(dir=self.work))
+    def draw(self, target: str, *routes: str, steps: list | None = None, out: Path | None = None, **env):
+        out = out or Path(tempfile.mkdtemp(dir=self.work))
         environment = {**os.environ, "SCREENSHOT_STEPS": "", "SCREENSHOT_DEVICES": "", "SCREENSHOT_APPEARANCES": "", **env}
         if steps is not None:
             file = out.parent / f"{out.name}.json"
@@ -78,18 +78,16 @@ class EngineTests(unittest.TestCase):
 
     def test_fixed_width_families_have_a_font_and_an_unknown_one_is_named(self):
         routes = [f"/type/{family}{state}" for family in ("Menlo", "monospace", "Nowhere") for state in ("", "@wide")]
-        done, pictures = self.draw("macos", *routes)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        narrow = {family: pictures[f"macos/type/{family}.png"] for family in ("Menlo", "monospace", "Nowhere")}
+        done, pictures = self.draw("macos", *routes, GARDEN_SCREENS=" ".join(routes))
+        self.assertEqual(self.failures(done), ["FAIL macos/type/Nowhere.png", "FAIL macos/type/Nowhere@wide.png"],
+                         done.stdout)
+        self.assertIn('there is no font for the family "Nowhere"', done.stdout)
+        narrow = {family: pictures[f"macos/type/{family}.png"] for family in ("Menlo", "monospace")}
         wide = {family: pictures[f"macos/type/{family}@wide.png"] for family in narrow}
         # The box glyph is the same for every letter.
-        self.assertEqual(narrow["Nowhere"], wide["Nowhere"])
         self.assertNotEqual(narrow["Menlo"], wide["Menlo"])
         self.assertNotEqual(narrow["monospace"], wide["monospace"])
         self.assertEqual(narrow["Menlo"], narrow["monospace"])
-        named = [line for line in done.stdout.splitlines() if line.startswith("FONT ")]
-        self.assertEqual(len(named), 1, done.stdout)
-        self.assertIn('"Nowhere"', named[0])
 
     def test_the_actions_of_steps_give_their_shots(self):
         steps = [
@@ -97,6 +95,7 @@ class EngineTests(unittest.TestCase):
                 {"do": "type", "on": "Note", "text": "Sunny"}, wait("Sunny"),
                 {"do": "tap", "on": "Water"}, wait("Watered"),
                 {"do": "long_press", "on": "Hold me"}, wait("Held"), shot("after_tapping"),
+                {"do": "type", "on": "Last note", "text": "Far down"}, wait("Far down"),
                 {"do": "scroll", "to": "end"}, shot("at_the_end")]},
             {"step": 2, "route": "/", "actions": [
                 {"do": "tap", "on": "Open plants"}, wait("Basil"), {"do": "back"}, {"do": "wait", "seconds": 0.2},
@@ -106,7 +105,7 @@ class EngineTests(unittest.TestCase):
                 *swipe("down", "Middle page"), *swipe("down", "Top page"), shot("top_page")]},
             {"step": 4, "route": "/plants", "state": "empty"},
         ]
-        done, pictures = self.draw("android", steps=steps, SCREENSHOT_DEVICES="android-phone")
+        done, pictures = self.draw("android", steps=steps, SCREENSHOT_DEVICES="android-phone", GARDEN_SCREENS="/pages")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         names = ["index@1-after_tapping", "index@1-at_the_end", "index@2-back_home", "pages@3-top_page", "plants@empty"]
         self.assertEqual(sorted(pictures), [f"android-phone/{n}.png" for n in names])
@@ -126,6 +125,63 @@ class EngineTests(unittest.TestCase):
         self.assertIn('step 6: action 1 shot: "shot" needs a "name"', done.stdout)
         self.assertIn("FAIL step 8: no screen of this target has its route", done.stdout)
         self.assertEqual(sorted(pictures), ["macos/plants@7-the_list.png"])
+
+
+    def test_windows_and_linux_have_the_fonts_of_their_own_text(self):
+        for target in ("windows", "linux"):
+            with self.subTest(target=target):
+                done, pictures = self.draw(target, "/plants")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(sorted(pictures), [f"{target}/plants.png"])
+
+    def test_an_error_of_the_app_fails_its_screen_alone_and_the_next_ones_are_drawn(self):
+        routes = ["/overflow", "/unawaited", "/plants"]
+        out = Path(tempfile.mkdtemp(dir=self.work))
+        (out / "macos").mkdir()
+        (out / "macos/overflow.png").write_bytes(b"of an earlier run")
+        done, pictures = self.draw("macos", *routes, out=out, GARDEN_SCREENS="/overflow /unawaited")
+        self.assertEqual(self.failures(done), ["FAIL macos/overflow.png", "FAIL macos/unawaited.png"], done.stdout)
+        self.assertRegex(done.stdout, "FAIL macos/overflow.png: A RenderFlex overflowed")
+        self.assertRegex(done.stdout, "FAIL macos/unawaited.png: MissingPluginException")
+        self.assertIn("close saw true", done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/plants.png"])
+
+    def test_a_picture_waits_for_images_and_a_screen_that_moves_must_say_so(self):
+        routes = ["/slow", "/quick", "/spinner", "/spinner@declared"]
+        done, pictures = self.draw("macos", *routes, GARDEN_SCREENS=" ".join(routes))
+        self.assertEqual(self.failures(done), ["FAIL macos/spinner.png"], done.stdout)
+        self.assertIn("FAIL macos/spinner.png: still moving after 20 seconds", done.stdout)
+        self.assertEqual(pictures["macos/slow.png"], pictures["macos/quick.png"])
+        self.assertIn("macos/spinner@declared.png", pictures)
+
+    def test_an_action_that_takes_too_long_is_named_and_not_tried_again(self):
+        steps = [
+            {"step": 1, "route": "/stuck", "actions": [{"do": "back"}]},
+            # Together longer than one action may take.
+            {"step": 2, "route": "/plants", "actions": [
+                {"do": "wait", "seconds": 5}, {"do": "wait", "seconds": 5}, shot("after_waiting")]},
+        ]
+        done, pictures = self.draw("macos", steps=steps, GARDEN_SCREENS="/stuck", SHOT_ACTION_SECONDS="8")
+        self.assertIn("FAIL macos/stuck.png: step 1: action 1 back: took more than 8 seconds", done.stdout)
+        self.assertEqual(done.stdout.count("asked to leave"), 1, done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/plants@2-after_waiting.png"])
+
+    def test_the_cursor_of_a_field_is_always_drawn_the_same(self):
+        steps = [{"step": 3, "route": "/", "actions": [
+            {"do": "type", "on": "Note", "text": "Rain"}, shot("first_look"),
+            {"do": "wait", "seconds": 0.3}, shot("second_look"),
+            {"do": "wait", "seconds": 0.3}, shot("third_look")]}]
+        done, pictures = self.draw("macos", steps=steps)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(set(pictures.values())), 1)
+
+    def test_what_a_device_leaves_out_is_said_and_what_none_has_fails(self):
+        done, _ = self.draw("ios", "/tablet")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("left out: /tablet on iphone", done.stdout)
+        steps = [{"step": 9, "route": "/plants", "device": "ipad"}]
+        done, _ = self.draw("ios", steps=steps, SCREENSHOT_DEVICES="iphone")
+        self.assertEqual(self.failures(done), ["FAIL step 9"], done.stdout)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@
 The project has only ``tools/screenshots/app.dart``. The engine beside this file is copied to ``.dart_tool/screenshots/``
 with one entry file for each device, ``flutter test`` draws them (no device or simulator), and the folder goes again.
 ``--supports`` prints the options of a screenshots job it can do. It reads SCREENSHOT_STEPS, SCREENSHOT_DEVICES and
-SCREENSHOT_APPEARANCES; FLUTTER (default: flutter) and SHOT_PARALLEL (devices drawn at once, default 2). Every screen
+SCREENSHOT_APPEARANCES; FLUTTER (default: flutter), SHOT_PARALLEL (devices drawn at once, default 2) and
+SHOT_ACTION_SECONDS (the time of one action beside its own waiting, default 60). Every screen
 that fails is a line ``FAIL <device>/<name>: <why>`` and the exit code is then not 0; the other pictures stay.
 """
 from __future__ import annotations
@@ -79,20 +80,51 @@ def run_printing(command: list, environ: dict) -> tuple[int, bool]:
     return process.returncode, failed
 
 
-def unmet(marks: Path, devices: list, routes: list, appearances: list) -> list:
-    """What was asked for and did not happen, from the marks the engine left."""
-    lines = [f"{device}: the run ended before every screen was drawn" for device in devices
-             if not (marks / device).exists()]
-    for asked in sorted(marks.glob("asked-*")):
-        step = asked.name.removeprefix("asked-")
-        if not (marks / f"drew-{step}").exists():
-            lines.append(f"step {step}: no screen of this target has its route")
-    for number, route in enumerate(routes):
-        if route.endswith(("@dark", "-dark")) and appearances and "dark" not in appearances:
-            lines.append(f"{route}: dark is not among the appearances of this run")
-        if not (marks / f"route-{number}").exists():
-            lines.append(f"{route}: no screen has this route")
-    return lines
+def unmet(marks: Path, devices: list, routes: list, appearances: list) -> tuple[list, list]:
+    """(what was asked for and did not happen, what a device left out), from the marks the engine left."""
+    failed = [f"{device}: the run ended before every screen was drawn" for device in devices
+              if not (marks / device).exists()]
+    left = []
+    asked = [(f"step {name}", f"drew-{name}", "no screen of this run has its route, or its device is not in the run")
+             for name in sorted(file.name.removeprefix("asked-") for file in marks.glob("asked-*"))]
+    asked += [(route, f"route-{number}", "no screen has this route") for number, route in enumerate(routes)]
+    for what, mark, why in asked:
+        without = [device for device in devices if not (marks / f"{mark}@{device}").exists()]
+        if len(without) == len(devices):
+            failed.append(f"{what}: {why}")
+        else:
+            left += [f"{what} on {device}" for device in without]
+    failed += [f"{route}: dark is not among the appearances of this run" for route in routes
+               if route.endswith(("@dark", "-dark")) and appearances and "dark" not in appearances]
+    return failed, left
+
+
+def current(project: Path) -> bool:
+    """Whether the packages and what is generated from them are up to date: then nothing has to touch the checkout."""
+    config = project / ".dart_tool/package_config.json"
+    if not config.is_file():
+        return False
+    sources = [project / "pubspec.yaml", project / "pubspec.lock", project / "l10n.yaml",
+               *(project / "lib").rglob("*.arb")]
+    return all(source.stat().st_mtime <= config.stat().st_mtime for source in sources if source.is_file())
+
+
+def environment_of(environ) -> dict:
+    """The same clock and language on every machine."""
+    locale = {} if environ.get("LC_ALL") or environ.get("LANG") else {"LANG": "en_US.UTF-8"}
+    return {**environ, **locale, "TZ": "UTC"}
+
+
+def run_flutter(entries: list, environment: dict, parallel: str) -> tuple[int, bool]:
+    flutter = shutil.which(environment.get("FLUTTER") or "flutter") or "flutter"
+    command = [flutter, "test", "--reporter", "expanded", f"--concurrency={parallel}"]
+    if current(Path(".")):
+        command.append("--no-pub")
+    else:
+        code, failed = run_printing([flutter, "pub", "get"], environment)
+        if code != 0:
+            return code, failed
+    return run_printing([*command, *entries], environment)
 
 
 def draw(target: str, out: Path, routes: list, environ) -> int:
@@ -101,20 +133,16 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
         raise Refused(f"{target}: the project has no {APP.as_posix()}")
     steps = environ.get("SCREENSHOT_STEPS", "")
     out.mkdir(parents=True, exist_ok=True)
-    flutter = shutil.which(environ.get("FLUTTER") or "flutter") or "flutter"
     with tempfile.TemporaryDirectory() as marks:
-        environment = {**environ, "SHOT_OUT": str(out.resolve()), "SHOT_ROUTES": "" if steps else " ".join(routes),
-                       "SHOT_DONE": marks}
+        environment = {**environment_of(environ), "SHOT_OUT": str(out.resolve()),
+                       "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks}
         try:
-            entries = write_engine(devices)
-            code, failed = run_printing([flutter, "pub", "get"], environment)
-            if code == 0:
-                code, failed = run_printing(
-                    [flutter, "test", "--reporter", "expanded", f"--concurrency={environ.get('SHOT_PARALLEL') or 2}",
-                     *entries], environment)
+            code, failed = run_flutter(write_engine(devices), environment, environ.get("SHOT_PARALLEL") or "2")
         finally:
             shutil.rmtree(FOLDER, ignore_errors=True)
-        missed = unmet(Path(marks), devices, [] if steps else routes, appearances)
+        missed, left = unmet(Path(marks), devices, [] if steps else routes, appearances)
+    for line in left:
+        print(f"left out: {line}", flush=True)
     for line in missed:
         print(f"FAIL {line}", flush=True)
     return 1 if code or failed or missed else 0

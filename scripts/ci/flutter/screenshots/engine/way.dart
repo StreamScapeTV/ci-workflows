@@ -2,53 +2,79 @@
 /// Carries the actions of a step out on the open app.
 library;
 
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'steps.dart';
+import 'watch.dart';
 
 /// How long `wait` looks for a text.
 const _textLimit = Duration(seconds: 30);
 
-/// Waits until nothing moves: animations ended and data arrived. What never
-/// stops is given up on after [limit].
-Future<void> settle(
-  WidgetTester tester, {
-  Duration limit = const Duration(seconds: 4),
-}) async {
+/// How long one action may take, beside its own waiting.
+final _actionSeconds =
+    int.tryParse(Platform.environment['SHOT_ACTION_SECONDS'] ?? '') ?? 60;
+
+/// Waits until nothing moves and no image is being decoded, at most 20 seconds.
+/// An app that turned animations off (`disableAnimations` of the test's
+/// accessibility features) says that its screen may go on moving.
+Future<void> settle(WidgetTester tester) async {
+  final mayMove =
+      tester.platformDispatcher.accessibilityFeatures.disableAnimations;
+  final limit = Duration(seconds: mayMove ? 4 : 20);
   final watch = Stopwatch()..start();
   var quiet = 0;
-  while (quiet < 3 && watch.elapsed < limit) {
+  while (quiet < 3) {
     await tester.pump(const Duration(milliseconds: 60));
-    quiet = tester.binding.hasScheduledFrame ? 0 : quiet + 1;
+    final decoding = imageCache.pendingImageCount > 0;
+    quiet = tester.binding.hasScheduledFrame || decoding ? 0 : quiet + 1;
+    if (watch.elapsed < limit) continue;
+    if (mayMove && !decoding) return;
+    throw StateError(
+      'still ${decoding ? 'loading an image' : 'moving'} after '
+      '${limit.inSeconds} seconds',
+    );
   }
 }
 
 /// Does [actions] in order and hands the name of every `shot` to [shot]. An
-/// action that cannot be done is named in the error.
+/// action that cannot be done, or takes too long, is named in the error.
 Future<void> doActions(
   WidgetTester tester,
   List<WayAction> actions,
   Future<void> Function(String name) shot,
 ) async {
   for (final (i, action) in actions.indexed) {
+    final on = action['on'] ?? action['to'] ?? action['text'];
+    final named =
+        'action ${i + 1} ${action['do']}${on == null ? '' : ' "$on"'}';
     try {
-      final problem = wayProblem(action);
-      if (problem != null) throw StateError(problem);
-      if (action['do'] == 'shot') {
-        await shot('${action['name']}');
-      } else {
-        await _do(tester, action);
-        await settle(tester);
-      }
+      await inTime(_limitOf(action), () => _perform(tester, action, shot));
+    } on Overdue catch (error) {
+      throw Overdue('$named: ${error.message}', hung: error.hung);
     } catch (error) {
-      final on = action['on'] ?? action['to'] ?? action['text'];
-      throw StateError(
-        'action ${i + 1} ${action['do']}${on == null ? '' : ' "$on"'}: '
-        '${'$error'.split('\n').first.replaceFirst('Bad state: ', '')}',
-      );
+      throw StateError('$named: ${firstLine(error)}');
     }
   }
+}
+
+Duration _limitOf(WayAction action) {
+  final own = action['do'] == 'wait' ? action['seconds'] : null;
+  return Duration(seconds: _actionSeconds + (own is num ? own.ceil() : 0));
+}
+
+Future<void> _perform(
+  WidgetTester tester,
+  WayAction action,
+  Future<void> Function(String name) shot,
+) async {
+  final problem = wayProblem(action);
+  if (problem != null) throw StateError(problem);
+  if (action['do'] == 'shot') return shot('${action['name']}');
+  await _do(tester, action);
+  await settle(tester);
 }
 
 Future<void> _do(WidgetTester tester, WayAction action) async {
@@ -169,7 +195,9 @@ Future<Finder> _field(WidgetTester tester, String on) async {
     ),
   );
   if (labelled.evaluate().isNotEmpty) return labelled;
-  return _reachable(tester, on);
+  final found = await _reachable(tester, on);
+  // Scrolling to the label built the field around it.
+  return labelled.evaluate().isNotEmpty ? labelled : found;
 }
 
 /// The field that has the cursor.

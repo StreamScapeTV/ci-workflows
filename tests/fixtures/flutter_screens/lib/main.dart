@@ -1,7 +1,12 @@
 /// Garden notes: an invented app with just enough for every action of a step.
 library;
 
+import 'dart:async';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class GardenApp extends StatelessWidget {
   const GardenApp({
@@ -28,6 +33,14 @@ class GardenApp extends StatelessWidget {
         '/' => const HomePage(),
         '/plants' => PlantsPage(plants),
         '/pages' => const SwipePage(),
+        '/overflow' => const OverflowPage(),
+        '/unawaited' => const UnawaitedPage(),
+        '/spinner' => const Scaffold(
+          body: Center(child: CircularProgressIndicator()),
+        ),
+        '/slow' => const PicturePage(Duration(seconds: 3)),
+        '/quick' => const PicturePage(Duration.zero),
+        '/stuck' => const StuckPage(),
         final name? when name.startsWith('/type/') => TypePage(
           family: name.split('/').last,
           wide: wide,
@@ -90,6 +103,7 @@ class _HomePageState extends State<HomePage> {
           onPressed: () => Navigator.of(context).pushNamed('/plants'),
         ),
         const SizedBox(height: 1500),
+        const TextField(decoration: InputDecoration(labelText: 'Last note')),
         const Text('The end', key: Key('end')),
       ],
     ),
@@ -146,4 +160,90 @@ class _SwipePageState extends State<SwipePage> {
       ],
     ),
   );
+}
+
+/// A row wider than any screen: a layout error.
+class OverflowPage extends StatelessWidget {
+  const OverflowPage({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const Scaffold(body: Row(children: [SizedBox(width: 5000, height: 20)]));
+}
+
+/// Calls a plugin that is not there and does not wait for it.
+class UnawaitedPage extends StatefulWidget {
+  const UnawaitedPage({super.key});
+
+  @override
+  State<UnawaitedPage> createState() => _UnawaitedPageState();
+}
+
+class _UnawaitedPageState extends State<UnawaitedPage> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(const MethodChannel('garden/missing').invokeMethod('water'));
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      const Scaffold(body: Center(child: Text('Watering')));
+}
+
+/// Takes twelve seconds to say whether it can be left.
+class StuckPage extends StatelessWidget {
+  const StuckPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => WillPopScope(
+    onWillPop: () async {
+      debugPrint('asked to leave');
+      await Future<void>.delayed(const Duration(seconds: 12));
+      return true;
+    },
+    child: const Scaffold(body: Center(child: Text('Stuck'))),
+  );
+}
+
+/// One picture that takes [delay] to decode.
+class PicturePage extends StatelessWidget {
+  const PicturePage(this.delay, {super.key});
+
+  final Duration delay;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: Image(image: LateImage(delay), width: 200, height: 200),
+    ),
+  );
+}
+
+class LateImage extends ImageProvider<LateImage> {
+  const LateImage(this.delay);
+
+  final Duration delay;
+
+  @override
+  Future<LateImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(LateImage key, ImageDecoderCallback decode) =>
+      OneFrameImageStreamCompleter(_paint());
+
+  Future<ImageInfo> _paint() async {
+    await Future<void>.delayed(delay);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(const Color(0xFF2E7D32), BlendMode.src);
+    final image = await recorder.endRecording().toImage(8, 8);
+    return ImageInfo(image: image);
+  }
+
+  @override
+  bool operator ==(Object other) => other is LateImage && other.delay == delay;
+
+  @override
+  int get hashCode => delay.hashCode;
 }

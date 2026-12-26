@@ -127,8 +127,8 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
 
 ```dart
 /// Routes as Agent State writes them: /things/[id], a state after @.
-/// whole: a run of every screen; the app may leave some out on this device.
-List<String> screens(String device, {required bool whole});
+/// The screens of this device; a run of every screen draws them all.
+List<String> screens(String device);
 
 /// Pumps a fresh app with made-up data and brings it to [screen], loaded.
 Future<void> open(WidgetTester tester, String screen);
@@ -141,20 +141,32 @@ Future<void> close(WidgetTester tester, {required bool failed});
 removes the folder. No simulator or emulator, so every target runs on Linux: `android`, `ios`, `macos`, `windows`, `linux`
 (not `web`). The engine needs only `flutter` and `flutter_test` (a `dev_dependencies` entry) and Dart 3.10.
 
-- Before `open` the engine takes the last app off the screen and sets size, safe areas, `debugDefaultTargetPlatformOverride`
-  and `platformBrightness` (the app follows the system theme for dark), and clears the test text scale. `app.dart` sets its
-  own mocks: `flutter_test_config.dart` under `test/` does not reach the entries. Real HTTP requests are answered with 400.
-- A picture is taken when nothing moves any more; a screen that loads longer is waited for in `open`, or with a `wait` action.
+- Before `open` the last app is off the screen, and size, safe areas, `debugDefaultTargetPlatformOverride` and
+  `platformBrightness` are set (the app follows the system theme for dark); the test text scale and accessibility features
+  are cleared. The cursor does not blink, the time zone is UTC and the locale `en_US.UTF-8` where none is set. `app.dart`
+  sets its own mocks: `flutter_test_config.dart` under `test/` does not reach the entries. Real HTTP requests are answered
+  with 400.
 - `close(failed: false)` follows the pictures. After a failed `open`, action or `close`, `close(failed: true)` is called, so
   it must also work after a `close` that threw; then the screen gets one more try.
-- Fonts: the app's own, Roboto for the system families, and Roboto Mono of the Flutter SDK for `monospace`, `Menlo`,
-  `Courier` and the other usual fixed-width names. A family without a font is drawn as boxes and named once per device on a
-  `FONT` line of the output (text a `CustomPainter` draws itself is not looked at).
-- A screen that shows an error box fails. `open` and the actions have 90 seconds.
+- **Every error of the app fails the screen that is open**, with the first error's text: a layout or paint error, and one
+  thrown by work nobody waits for. There is no list of allowed errors.
+- A picture is taken when nothing moves and no image is being decoded, within 20 seconds. A screen that moves for good (a
+  progress indicator that is what the screen shows) says so in `open`, and is then taken after 4 seconds:
+  `tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);`
+- `open`, `close` and each action have their own time (an action 60 seconds beside its own waiting). One that runs out is
+  named, and the screen is not tried again.
 - Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.
 - A shot's name is lower-case words with single `_`; `swipe` takes `direction` and optionally `on`.
+- A route or step that one device does not have is a `left out:` line; one that no device of the run has fails.
+- Fonts: the app's own, Roboto for the system families (`Segoe UI` too), and Roboto Mono of the Flutter SDK for
+  `monospace`, `Menlo`, `Courier` and the other usual fixed-width names. A screen with a family without a font fails (text a
+  `CustomPainter` draws itself is not looked at). **Known limit:** a letter its font lacks is drawn as a box; the SDK has no
+  font for Chinese or Japanese.
+- The checkout stays as it was: `pub get` runs only when `.dart_tool/package_config.json` is missing or older than the
+  pubspec, the lock, `l10n.yaml` or an `.arb` file (it rewrites generated localizations then).
 
-`FLUTTER` (default `flutter`) and `SHOT_PARALLEL` (devices at once, default 2) are read from the environment. A branch of
+`FLUTTER` (default `flutter`), `SHOT_PARALLEL` (devices at once, default 2) and `SHOT_ACTION_SECONDS` (default 60) are
+read from the environment. A branch of
 this repository is tried on a project before its merge with `options.ci_scripts_ref`, or on a machine, from the project's
 folder: `python3 <ci-workflows>/scripts/ci/flutter/screenshots/draw.py ios <out folder> [ROUTE...]`.
 
