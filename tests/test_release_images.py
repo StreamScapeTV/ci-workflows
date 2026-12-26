@@ -150,7 +150,7 @@ class ReleaseOfImages(unittest.TestCase):
         self.assertEqual(len([c for c in calls if c.startswith("docker build")]), 2)
         self.assertEqual(job.outputs["build"]["result"], "passed")
         self.assertEqual(job.outcomes["release_publish_images"], "success")
-        self.assertIn("does not run", (job.tmp / "runner/ci-work/stage-build.log").read_text())
+        self.assertIn("no script runs here", (job.tmp / "runner/ci-work/stage-build.log").read_text())
         self.assertIn("docker build", (job.tmp / "runner/ci-work/stage-build.log").read_text())
 
     def test_a_failed_image_build_or_login_is_a_failed_build_and_nothing_is_tested_or_pushed(self):
