@@ -232,7 +232,6 @@ class ScopeTests(JobTest):
                  ({"scope": "missing", "screenshot_issue": "AA-1", "screenshot_steps": steps}, "", False)]
         for options, selectors, told in cases:
             self.server.fake.objects.clear()
-            (self.ci_out / "environ").unlink(missing_ok=True)
             with self.subTest(options=options):
                 self.passed(self.job(options, selectors=selectors, SCREENSHOT_FROM_INVENTORY="stale"))
                 log = (self.ci_out / "environ").read_text()
