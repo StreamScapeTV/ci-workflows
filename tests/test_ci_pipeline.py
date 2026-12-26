@@ -155,7 +155,7 @@ class WorkflowStructure(unittest.TestCase):
         for name in ("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64", "APP_STORE_CONNECT_API_KEY_P8_BASE64"):
             self.assertIn("env.RELEASE_UPLOAD == 'true' && ", env[name])
         plan = by_name["Release: tell where the release file is made"]["run"]
-        self.assertIn('if grep -qx 'at=build' <<< "${plan}"; then echo "RELEASE_KEYS=true"', plan)
+        self.assertIn("""if grep -qx 'at=build' <<< "${plan}"; then echo "RELEASE_KEYS=true\"""", plan)
         given = [n for n in names() if "RELEASE_KEYS=true" in by_name.get(n, {}).get("run", "")]
         self.assertEqual(given, ["Release: tell where the release file is made", "Release: give the release step its credentials"])
         self.assertLess(names().index("Run test"), names().index(given[1]))
