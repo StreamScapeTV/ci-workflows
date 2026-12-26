@@ -116,9 +116,11 @@ class WorkflowStructure(unittest.TestCase):
 
     def test_the_gates_of_the_order(self):
         by_name = {step["name"]: step["if"] for step in steps() if "if" in step}
-        for gated in ("Run build", "Run test", "Release: publish the built file"):  # a used version or a missing secret
+        for gated in ("Run test", "Release: publish the built file"):  # a used version or a missing secret
             self.assertIn("steps.release_guard.outcome != 'failure'", by_name[gated], gated)
             self.assertIn("steps.release_secrets.outcome != 'failure'", by_name[gated], gated)
+        # the build of an app does not run either; an image release's build step runs and says failed (NS-51.8)
+        self.assertIn("(!(steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || contains(", by_name["Run build"])
         self.assertIn("steps.build.outputs.result != 'failed'", by_name["Run test"])
         # the image push waits for the second look for a published version
         self.assertIn("steps.release_guard_push.outcome != 'failure'", by_name["Release: publish immutable images and charts"])
@@ -400,11 +402,16 @@ class ReleaseAfterAllTheOtherSteps(unittest.TestCase):
         self.assertLess(order.index(token), order.index(guard["name"]))
         self.assertEqual(guard["env"]["GH_TOKEN"], "${{ steps.release_token.outputs.token }}")
         # the build and the tests take long: a new token for the look right before the upload
-        again = order.index("Release: prepare a fresh token for the check right before an xcode or gradle upload")
+        again = order.index("Release: prepare a fresh token for the check right before the upload")
         self.assertLess(order.index("Run test"), again)
         self.assertLess(again, order.index("Release: publish the built file"))
         self.assertEqual(publish["env"]["GH_TOKEN"], "${{ steps.upload_token.outputs.token }}")
         self.assertLess(publish["run"].index("check-unpublished.sh"), publish["run"].index("publish/${TARGET}.sh"))
+        # images: the same second look right before the push
+        second = by_name["Release: refuse an already published version again before the image push"]
+        self.assertEqual(second["env"]["GH_TOKEN"], "${{ steps.upload_token.outputs.token }}")
+        self.assertLess(again, order.index(second["name"]))
+        self.assertLess(order.index(second["name"]), order.index("Release: publish immutable images and charts"))
 
     def test_the_image_is_built_from_the_tree_as_checked_out(self):
         by_name = {step["name"]: step for step in steps()}
