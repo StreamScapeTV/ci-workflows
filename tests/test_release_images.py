@@ -170,6 +170,8 @@ class ReleaseOfImages(unittest.TestCase):
                 job.outcomes[check] = "failure"  # the two checks run before the steps of this job
                 self.assertEqual(short(job.run()), [])
                 self.assertEqual(job.outputs["build"]["result"], "failed")
+                reason = "already published" if check == "release_guard" else "a secret ci.yaml names is missing"
+                self.assertIn(reason, (job.tmp / "runner/ci-work/stage-build.log").read_text())
 
     def test_a_failed_test_pushes_nothing(self):
         calls = Job(self, ALL, FAKE_TEST_CODE="1").run()

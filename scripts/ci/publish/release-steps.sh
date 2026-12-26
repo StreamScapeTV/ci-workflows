@@ -213,7 +213,14 @@ build_web() {
   bash "${p}/cloudflare.sh" --check
   run_hook before_build
   flutter build web --release
-  artifact record --path "$(pwd)/build/web"
+  # kept in CI_OUT: a repeat of the job has a new checkout
+  cp -R build/web "${d}/web"
+  artifact record --path "${d}/web"
 }
 
-publish_web() { before_upload "${file}"; bash "${p}/cloudflare.sh"; }
+publish_web() {
+  before_upload "${file}"
+  # cloudflare.sh (and a wrangler configuration) deploys build/web: the recorded folder is put there
+  rm -rf -- build/web; mkdir -p build; cp -R "${file}" build/web
+  bash "${p}/cloudflare.sh"
+}

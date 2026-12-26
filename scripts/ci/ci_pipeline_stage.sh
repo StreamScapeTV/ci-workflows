@@ -57,7 +57,11 @@ run_stage() {
 }
 
 image_build() {
-  echo "the image and chart build above is part of this build: no script runs here" >> "${log}"
+  if test -n "${CI_IMAGE_REFUSED:-}"; then
+    echo "no image or chart was built: ${CI_IMAGE_REFUSED}" >> "${log}"
+  else
+    echo "the image and chart build above is part of this build: no script runs here" >> "${log}"
+  fi
   if test "${CI_IMAGE_BUILD}" = success; then echo passed; else echo failed; fi > "${result}"
 }
 

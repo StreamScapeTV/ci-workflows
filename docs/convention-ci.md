@@ -390,6 +390,10 @@ wrong signature or a compile error of the release build fails before the tests.
 - **Without a record** (the build step is off, the project has its own `.ci/build.sh`) the release step builds in the same way,
   then publishes. **On the same machine** a repeat finds the record and uploads without a build; on GitHub the workspace is
   gone, so a new run builds again. `release-check` writes a record of its own that no release takes.
+  There a record that does not fit (another version, a missing file) is an earlier job's and the step builds again; after a
+  build step of the same job it is refused.
+- **GitHub only:** an upload whose version check got no token fails; a signing identity that cannot be removed after the
+  build step stops the tests and the publishing.
 - **Already released** is asked of Google Play before the build (nothing is built, the job passes) and again at the upload;
   App Store Connect is asked at the upload.
 - **Gradle:** the release builds `bundleRelease` and tests `testReleaseUnitTest`, or `testDebugUnitTest` where the project has no
@@ -581,7 +585,7 @@ than this script fails the android ui-test on GitHub.
 | macos | macos / `macos-latest` | `flutter build macos --debug` | `-d macos` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
 | windows | windows / `windows-latest` | `flutter build windows --debug` | `-d windows` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
 | linux | linux / `ubuntu-latest` | `flutter build linux --debug` | `-d linux` (under `xvfb-run` without a display) | `flutter build linux`, `flutter/package-deb.sh` (amd64 only) → `publish/registry.sh debian` | as windows |
-| web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
+| web | linux / `ubuntu-latest` | `flutter build web` | `flutter drive -d web-server` with chromedriver and `test_driver/integration_test.dart` | `flutter build web` (kept as `CI_OUT/dist/web`, put at `build/web` for the deployment) → `publish/cloudflare.sh`: `wrangler pages deploy` (Pages project) or `wrangler deploy` with `build/web` as static assets (Workers project) | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; `cloudflare_project`, `cloudflare_domain` (never a repository integration) |
 
 - **A mapped upload key on a machine:** when `ci.yaml` maps a name of the upload key (above), `publish/android-upload-key.sh`,
   sourced by `release.sh` for the appbundle build and the upload hook, takes all four from their standard variables: it writes the keystore

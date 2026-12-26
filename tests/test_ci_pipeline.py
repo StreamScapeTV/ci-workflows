@@ -122,6 +122,9 @@ class WorkflowStructure(unittest.TestCase):
         # the build of an app does not run either; an image release's build step runs and says failed (NS-51.8)
         self.assertIn("(!(steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || contains(", by_name["Run build"])
         self.assertIn("steps.build.outputs.result != 'failed'", by_name["Run test"])
+        # a signing identity that could not be removed: no test and no publishing
+        for gated in ("Run test", "Release: publish the built file", "Release: publish the file of the project's own release script"):
+            self.assertIn("steps.release_apple_cleanup.outcome != 'failure'", by_name[gated], gated)
         # the image push waits for the second look for a published version
         self.assertIn("steps.release_guard_push.outcome != 'failure'", by_name["Release: publish immutable images and charts"])
         for upstream in ("build", "test"):

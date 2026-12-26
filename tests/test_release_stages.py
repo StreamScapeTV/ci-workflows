@@ -145,6 +145,54 @@ class Flutter(unittest.TestCase):
             self.assertFalse(builds(log), log)
         self.assertEqual(len(uploads(log)), 1)
 
+    def test_a_web_release_repeats_from_a_new_checkout_without_a_build(self):
+        box = self.box("web")
+        self.stage(box, "build", "web")
+        self.stage(box, "release", "web", PUBLISH_EXIT="1")
+        shutil.rmtree(box.project / "build")  # the next job has its own checkout
+        done, log = self.stage(box, "release", "web")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(builds(log), log)
+        self.assertEqual(len(uploads(log)), 1)
+        self.assertTrue((box.project / "build/web/index.html").is_file())
+
+    def test_without_a_build_step_a_stale_record_is_built_again(self):
+        def other_version(box):
+            return {"CI_VERSION": "1.4.1"}
+
+        def missing_file(box):
+            (box.out / "dist/app-release.aab").unlink()
+            return {}
+
+        no_build = json.dumps({"stages": ["test", "release"]})
+        for change in (other_version, missing_file):
+            for own_build in (False, True):
+                with self.subTest(change=change.__name__, own_build=own_build):
+                    box = self.box("android")
+                    options = RELEASE
+                    if own_build:
+                        own = box.project / ".ci/build.sh"
+                        own.parent.mkdir()
+                        own.write_text("#!/bin/sh\n")
+                        own.chmod(0o755)
+                        git(box.project, "add", ".ci")
+                        commit(box, "own build")
+                    else:
+                        options = no_build
+                    self.stage(box, "release", "android", CI_OPTIONS_JSON=options)  # an earlier job's record stays
+                    done, log = self.stage(box, "release", "android", CI_OPTIONS_JSON=options, **change(box))
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    self.assertEqual(len(builds(log)), 1, log)
+                    self.assertEqual(len(uploads(log)), 1)
+
+    def test_a_missing_file_after_the_build_step_of_this_job_is_refused(self):
+        box = self.box("android")
+        self.stage(box, "build", "android")
+        (box.out / "dist/app-release.aab").unlink()
+        done, log = self.stage(box, "release", "android")
+        self.assertIn("differs: file", done.stderr)
+        self.assertFalse(uploads(log) + builds(log))
+
     def test_a_failed_build_leaves_no_record_and_is_built_again(self):
         box = self.box("android")
         done, _ = self.stage(box, "build", "android", STUB_EXIT="1")
@@ -233,6 +281,19 @@ class Gradle(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.gradle(released), [])
         self.assertIn(f"sha {record(box)['sha256']}", released)
+
+    def test_on_github_the_upload_needs_the_token_of_its_version_check(self):
+        token = {"UPLOAD_GUARD_TOKEN": "made-up", "UPLOAD_GUARD_REPOSITORY": "o/r", "UPLOAD_GUARD_ALLOW_TAG": ""}
+        for env, passes, calls in (({"GITHUB_ACTIONS": "true"}, False, []),
+                                   ({"GITHUB_ACTIONS": "true", **token}, True, ["publish/check-unpublished.sh ", "publish/play.sh "]),
+                                   ({}, True, ["publish/play.sh "])):
+            with self.subTest(env=env):
+                box = self.box()
+                done, log = self.stage(box, "release", **env)
+                self.assertEqual(done.returncode == 0, passes, done.stderr)
+                published = [line for line in log if line.startswith("publish/")]
+                self.assertEqual([line[:len(start)] for line, start in zip(published, calls)], calls)
+                self.assertEqual(len(published), len(calls), log)
 
     def test_a_project_without_the_release_test_task_runs_the_debug_tests(self):
         done, log = self.stage(self.box(), "test")

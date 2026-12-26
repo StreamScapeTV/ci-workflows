@@ -455,7 +455,8 @@ jobs:
             printf '%s=%s\n' "${name}" "${value}" >> "${GITHUB_ENV}"
           done
           # with the stages of the job, as a machine's job carries them: a release tells its build step so (NS-51.8)
-          printf 'CI_OPTIONS_JSON=%s\n' "$(printf '%s' "${CI_OPTIONS_JSON}" | jq -c --argjson stages "${STAGES}" '. + {stages: $stages}' | tr -d '\r\n')" >> "${GITHUB_ENV}"
+          options="$(printf '%s' "${CI_OPTIONS_JSON}" | jq -c --argjson stages "${STAGES}" '. + {stages: $stages}' | tr -d '\r\n')"
+          printf 'CI_OPTIONS_JSON=%s\n' "${options}" >> "${GITHUB_ENV}"
 
       - name: Prepare one log file per stage
         env:
@@ -798,10 +799,13 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_PLAY_UPLOAD_KEY_PASSWORD' || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] || '' }}
           ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || contains(format(',{0},', vars.DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES), format(',{0},', inputs.repository)) && 'DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64' || '-'] || '' }}
           CI_IMAGE_BUILD: ${{ (contains(fromJSON('["node","python","dotnet"]'), inputs.kind) && contains(fromJSON(inputs.stages), 'release') && (steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || steps.own_build.outputs.result == 'failed' || steps.release_checkout.outcome == 'failure' || steps.release_login.outcome == 'failure') && 'failure' || steps.release_images.outcome }}
+          CI_IMAGE_REFUSED: ${{ steps.release_guard.outcome == 'failure' && 'the version is already published or could not be checked (step Release, refuse an already published version)' || steps.release_secrets.outcome == 'failure' && 'a secret ci.yaml names is missing (step Release, check the secrets ci.yaml names)' || '' }}
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh run build
 
+      # A failed clean-up leaves the identity on the runner: then neither the tests nor the publishing run.
       - name: "Release: remove the signing identity of the build step"
+        id: release_apple_cleanup
         if: ${{ always() && steps.release_apple_build.outcome != 'skipped' }}
         env:
           CI_APPLE_RUNNER_LABEL: ${{ fromJSON(inputs.options).runner_label }}
@@ -837,7 +841,7 @@ jobs:
 
       - name: Run test
         id: test
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'test') && steps.build.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'test') && steps.build.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' && steps.release_apple_cleanup.outcome != 'failure' }}
         env:
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
@@ -989,7 +993,7 @@ jobs:
       # Store Connect, the package registry or Cloudflare).
       - name: "Release: publish the built file"
         id: release_build
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' && inputs.kind != 'node' && inputs.kind != 'python' && inputs.kind != 'dotnet' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && steps.release_secrets.outcome != 'failure' && steps.release_guard.outcome != 'failure' && steps.release_keystore.outcome != 'failure' && steps.release_apple.outcome != 'failure' && steps.release_apple_build.outcome != 'failure' && inputs.kind != 'node' && inputs.kind != 'python' && inputs.kind != 'dotnet' && steps.release_apple_cleanup.outcome != 'failure' }}
         continue-on-error: true
         env: *release_env
         shell: bash
@@ -998,7 +1002,7 @@ jobs:
       # A project's own xcode or gradle .ci/release.sh only builds: this uploads its file from CI_OUT/dist (TestFlight or Play).
       - name: "Release: publish the file of the project's own release script"
         id: release_publish
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'xcode' || inputs.kind == 'gradle') && steps.release_plan.outputs.old == 'true' && steps.release_build.outputs.result == 'passed' }}
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'release') && steps.build.outputs.result != 'failed' && steps.test.outputs.result != 'failed' && (inputs.kind == 'xcode' || inputs.kind == 'gradle') && steps.release_plan.outputs.old == 'true' && steps.release_build.outputs.result == 'passed' && steps.release_apple_cleanup.outcome != 'failure' }}
         continue-on-error: true
         env:
           TARGET: ${{ inputs.kind == 'xcode' && 'testflight' || 'play' }}
@@ -1140,6 +1144,7 @@ jobs:
           KEYSTORE: ${{ steps.release_keystore.outcome }}
           APPLE: ${{ steps.release_apple.outcome }}
           APPLE_BUILD: ${{ steps.release_apple_build.outcome }}
+          APPLE_CLEANUP: ${{ steps.release_apple_cleanup.outcome }}
         shell: bash
         run: |
           set -uo pipefail
@@ -1152,7 +1157,7 @@ jobs:
               esac ;;
             *) if test "${IMAGES}" = success && test "${PUBLISH_IMAGES}" = success; then result=passed; else result=failed; fi ;;
           esac
-          for outcome in "${GUARD}" "${GUARD_PUSH}" "${SECRETS}" "${KEYSTORE}" "${APPLE}" "${APPLE_BUILD}"; do test "${outcome}" = failure && result=failed; done
+          for outcome in "${GUARD}" "${GUARD_PUSH}" "${SECRETS}" "${KEYSTORE}" "${APPLE}" "${APPLE_BUILD}" "${APPLE_CLEANUP}"; do test "${outcome}" = failure && result=failed; done
           echo "release: ${result}"
           echo "result=${result}" >> "${GITHUB_OUTPUT}"
 
