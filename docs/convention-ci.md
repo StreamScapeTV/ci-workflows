@@ -154,8 +154,8 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
 - A picture is taken when nothing moves and no image is being decoded, within 20 seconds. A screen that moves for good (a
   progress indicator that is what the screen shows) says so in `open`, and is then taken after 4 seconds:
   `tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);`
-  An image that is still pending after 5 seconds without any change (bad data the app handles, or a load that never
-  ends) is given up with a printed line, and the screen is drawn. The image cache is emptied after each screen.
+  An image that is still pending after 5 seconds without any change, while nothing on screen waits blank for it (bad
+  data the app shows something else for), is given up with a printed line; one that leaves a blank spot fails the screen. The image cache is emptied after each screen.
 - `open`, `close` and each action have their own time (an action 60 seconds beside its own waiting). One that runs out is
   named, and the screen is not tried again.
 - Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.

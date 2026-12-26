@@ -143,11 +143,14 @@ def screen_of(step: dict) -> str:
     return f"index{path}" if not path or path.startswith("@") else path
 
 
-def files_of(folder: Path, path: str, dark: bool, appearances: list) -> list:
-    """The pictures of the screen at ``path`` that this run draws."""
-    ends = [end for name, end in (("light", ""), ("dark", "@dark"))
-            if name in (appearances or ["dark" if dark else "light"])]
-    return [folder / f"{path}{end}.png" for end in ends]
+def looks_of(dark: bool, appearances: list) -> list:
+    """The appearances this call draws of a screen."""
+    return appearances or ["dark" if dark else "light"]
+
+
+def files_of(folder: Path, path: str, looks: list) -> list:
+    """The pictures of the screen at ``path`` in these appearances."""
+    return [folder / f"{path}{'@dark' if look == 'dark' else ''}.png" for look in looks]
 
 
 def earlier(folder: Path, device: str, routes: list, steps: list, appearances: list) -> list:
@@ -157,12 +160,13 @@ def earlier(folder: Path, device: str, routes: list, steps: list, appearances: l
     found = []
     for route in routes:
         dark = bool(re.search(r"[@-]dark$", route))
-        path = screen_of({"route": route})
-        files = files_of(folder, path, dark, appearances)
+        path, looks = screen_of({"route": route}), looks_of(dark, appearances)
+        files = files_of(folder, path, looks)
         if "@" not in path and not any(file.is_file() for file in files):
             # A route that has only pictures with a state: each of them.
             files = [file for file in (folder / path).parent.glob(f"{glob.escape(Path(path).name)}@*.png")
-                     if not re.search(r"@\d+-", file.name)]
+                     if not re.search(r"@\d+-", file.name)
+                     and ("dark" if file.stem.endswith("@dark") else "light") in looks]
         found += files
     for step in steps:
         if step.get("device") not in (None, device):
@@ -170,7 +174,7 @@ def earlier(folder: Path, device: str, routes: list, steps: list, appearances: l
         path, dark = screen_of(step), bool(re.search(r"[@-]dark$", str(step.get("route", ""))))
         shots = [a.get("name") for a in step.get("actions") or [] if a.get("do") == "shot"]
         for name in [f"{path}@{step.get('step')}-{shot}" for shot in shots] or [path]:
-            found += files_of(folder, name, dark, appearances)
+            found += files_of(folder, name, looks_of(dark, appearances))
     return found
 
 

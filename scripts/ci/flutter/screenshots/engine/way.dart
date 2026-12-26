@@ -17,8 +17,8 @@ const _textLimit = Duration(seconds: 30);
 final _actionSeconds =
     int.tryParse(Platform.environment['SHOT_ACTION_SECONDS'] ?? '') ?? 60;
 
-/// An image still pending after this long without any change will not come: it
-/// failed to decode and the app shows something else, or it never loads.
+/// After this long without any change, a pending image that leaves no blank spot
+/// failed to decode and the app shows something else.
 const _stallTime = Duration(seconds: 5);
 
 /// The pending images that were given up on.
@@ -54,7 +54,7 @@ Future<void> settle(
     if (now != pending || (moves && !mayMove)) unchanged.reset();
     pending = now;
     if (now < _stalled) _stalled = now;
-    if (now > _stalled && unchanged.elapsed >= _stallTime) {
+    if (now > _stalled && unchanged.elapsed >= _stallTime && !_blank()) {
       _stalled = now;
       say('     an image does not load: drawn without it');
     }
@@ -69,6 +69,12 @@ Future<void> settle(
     }
   }
 }
+
+/// Whether an image on screen still has nothing to show.
+bool _blank() => find
+    .byType(RawImage)
+    .evaluate()
+    .any((element) => (element.widget as RawImage).image == null);
 
 /// Does [actions] in order and hands the name of every `shot` to [shot]. An
 /// action that cannot be done, or takes too long, is named in the error.
