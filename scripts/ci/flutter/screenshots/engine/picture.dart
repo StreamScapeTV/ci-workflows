@@ -60,30 +60,30 @@ class Drawing {
   /// it.
   Future<void> draw(String path, {required bool dark, WayStep? step}) async {
     final name = dark ? darkPath(path) : path;
+    final of = step == null ? '' : 'step ${step.step}: ';
     final time = Stopwatch()..start();
     // No picture of an earlier run stays beside a failure.
     _delete(step?.shotsOf(path, dark: dark) ?? [name]);
     var result = await _try(path, dark, step);
     if (result.again && !_hung) result = await _try(path, dark, step);
     if (result.failure case final failure?) {
-      final of = step == null ? '' : 'step ${step.step}: ';
       say('FAIL $device/$name.png: $of$failure');
     } else {
       for (final shot in result.shots) {
         say('ok   $device/$shot.png ${time.elapsedMilliseconds}ms');
       }
-      _failLater(result.tried, name, result.shots);
+      _failLater(result.tried, name, of, result.shots);
     }
   }
 
   /// The work of a screen that was drawn may still fail, after it was left.
-  void _failLater(Tried tried, String name, Set<String> shots) {
+  void _failLater(Tried tried, String name, String of, Set<String> shots) {
     var said = false;
     tried.afterwards = (error) {
       if (said) return;
       said = true;
       _delete(shots);
-      say('FAIL $device/$name.png: $error (after the screen was left)');
+      say('FAIL $device/$name.png: $of$error (after the screen was left)');
     };
   }
 

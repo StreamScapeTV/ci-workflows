@@ -20,6 +20,7 @@ import screenshots_capture as capture  # noqa: E402
 import screenshots_scope as scope  # noqa: E402
 import screenshots_upload as upload  # noqa: E402
 from screenshots_state import State, StateError  # noqa: E402
+from screenshots_unfinished import Unfinished  # noqa: E402
 
 SCRIPT = "tools/screenshots.sh"
 # What a project of the shared drawing has instead (NS-55.2).
@@ -63,8 +64,10 @@ def supported(drawing: list, environ) -> set:
     return set(done.stdout.split())
 
 
-def draw_once(drawing: list, job, call, out: Path, number: int, discovery: Path | None, environ) -> tuple[int, list]:
-    """One run of the script: its exit code and its FAIL lines."""
+def draw_once(drawing: list, job, call, out: Path, number: int, discovery: Path | None,
+              environ) -> tuple[int, list, int]:
+    """One run of the script: its exit code, its FAIL lines and how many of them are only about unfinished steps, which
+    are printed as ``not drawn:`` (NS-55.11)."""
     extra = {"SCREENSHOT_FROM_INVENTORY": "1"} if job.from_inventory() else {}
     if call.steps is not None:
         steps = out.parent / f"screenshot-steps-{number}.json"
@@ -76,16 +79,24 @@ def draw_once(drawing: list, job, call, out: Path, number: int, discovery: Path 
         extra["SCREENSHOT_APPEARANCES"] = " ".join(call.appearances)
     if discovery is not None:
         extra["SCREENSHOT_DISCOVERY"] = str(discovery)
-    failures = []
+    failures, spared, unfinished = [], 0, Unfinished(job)
     sys.stdout.flush()
     with subprocess.Popen([*drawing, job.target, str(out), *call.routes], env=project_environ(environ, extra),
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for raw in process.stdout:
             line = raw.decode(errors="replace")
+            failure = line[len("FAIL "):].rstrip("\r\n") if line.startswith("FAIL ") else None
+            instead = unfinished.lines(failure) if failure is not None else []
+            if instead:
+                spared += 1
+                print(*instead, sep="\n", flush=True)
+                continue
             print(line, end="", flush=True)
-            if line.startswith("FAIL "):
-                failures.append(line[len("FAIL "):].rstrip("\r\n"))
-    return process.returncode, failures
+            if failure is not None:
+                failures.append(failure)
+    # Exit 1 says "some screens failed"; any other code is a broken run whatever was said before it.
+    code = 0 if process.returncode == 1 and spared and not failures else process.returncode
+    return code, failures, spared
 
 
 def drawn_files(out: Path) -> dict:
@@ -106,12 +117,16 @@ def draw(drawing: list, job, calls: list, out: Path, environ) -> tuple[bool, dic
         if job.discover and (call in tours or not tours):
             discovery = out.parent / f"screenshot-discovery-{number}.json"
             discovery.unlink(missing_ok=True)
-        code, failures = draw_once(drawing, job, call, out, number, discovery, environ)
+        code, failures, spared = draw_once(drawing, job, call, out, number, discovery, environ)
         passed = passed and code == 0
         for failure in failures:
             note(failure)
         if discovery is not None:
-            capture.merge(found, capture.read_discovery(discovery, job.devices, problems))
+            scanned = capture.read_discovery(discovery, job.devices, problems)
+            if spared:  # a screen that was not opened makes the scan no whole one
+                for value in scanned.values():
+                    value["complete"] = False
+            capture.merge(found, scanned)
     for problem in problems:
         print(f"screenshots: discovery: {problem}")
         note(f"discovery: {problem}")
@@ -133,7 +148,7 @@ def upload_pictures(job, out: Path, project: str, commit: str, issue: str, whole
     done = upload.Uploaded()
     try:
         upload.upload(out, project, commit, whole, environ, issue, steps=scope.naming_steps(job),
-                      devices=job.devices, appearances=job.appearances, done=done)
+                      devices=job.devices, appearances=job.appearances, done=done, held=Unfinished(job).holds)
     except upload.UploadError as error:
         for failure in done.failed:
             note(f"upload {failure}")
