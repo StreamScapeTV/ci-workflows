@@ -346,13 +346,14 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   in the same job. flutter-test is `flutter test` (Dart VM, no app build). gradle-test runs the test tasks only. swiftpm
   and dotnet tests let the tool build what the tests need.
 - **A node, python or dotnet release builds once, tests, then publishes that build (NS-51.8).** In a release that has the
-  build step, the image and chart build of `actions/ci-release` is the build step: it runs on the tree as checked out,
-  before lint and the tests, with the Docker Hub read login removed before them, and `scripts/ci/<kind>/build.sh` does not
-  run. A failed build or test pushes nothing. The build keeps the commit, the version, each image id and each chart sha256 in
-  `release-plan.json`; the publish phase compares them and pushes nothing when one differs. A project with its own
-  `.ci/build.sh`, or a release without the build step (NS-51.9), runs as before up to the release step, which builds the
-  image and chart and then publishes them. Requests that are no release keep their commands.
-  **What a project has to do:** its tests run without the output of the stage build. A node project whose tests need
+  build step, the image and chart build of `actions/ci-release` is part of the build step in every project: first the
+  project's own `.ci/build.sh` where it has one (without one `scripts/ci/<kind>/build.sh` is left out), then the image and
+  chart from a clean copy of the checkout, so nothing the script changed or left is in them; the tests run on the checkout
+  as the script left it. The Docker Hub read login comes after the script and is removed before lint and the tests. A
+  failed script builds no image; a failed build or test pushes nothing. The build keeps the commit, the version, each image id and each chart sha256 in
+  `release-plan.json`; the publish phase compares them and pushes nothing when one differs. A release without the build
+  step (NS-51.9) builds the image and chart in the release step and then publishes them. Requests that are no release keep their commands.
+  **What a project without its own build script has to do:** its tests run without the output of the stage build. A node project whose tests need
   `npm run build` declares it as `pretest` in `package.json`; a python project whose tests need `dist/`, or a dotnet test
   that needs a project no test project references, builds it itself (a tracked `.ci/test.sh`). A release has no report of
   the dotnet compiler (NS-37.6).

@@ -3,8 +3,9 @@
 #   ci_pipeline_stage.sh run <stage>     run the stage script now, write the result to the step output (result=passed|failed|skipped)
 #   ci_pipeline_stage.sh start <stage>   run it in the background (lint, beside the build); returns at once
 #   ci_pipeline_stage.sh wait <stage>    wait for a started stage and write its result to the step output
-#   ci_pipeline_stage.sh own <stage>     exit 0 when the project has its own script of the stage
-# CI_IMAGE_BUILD=success|failure (run build): the image and chart build of a release was the build (NS-51.8), no script runs.
+#   ci_pipeline_stage.sh own build       before the image build of a release: run only the project's own script, if it has one
+# CI_IMAGE_BUILD=success|failure (run build): the image and chart build of a release decides the build (NS-51.8): the
+# project's own script has run before it (own build), and no script runs.
 # The stage script is the project's own tracked executable .ci/<stage>.sh, else <central>/scripts/ci/<kind>/<stage>.sh, run in
 # the source checkout. Its output goes only to $RUNNER_TEMP/ci-work/stage-<stage>.log (streamed to Loki by its own stream), never
 # to the Actions log; its report lines go to report-<stage>.log (CI_REPORT_FILE). Exit 78 is skipped, which counts as passed for the later stages (Agent State NS-47.6). This script
@@ -13,12 +14,10 @@
 # Env: KIND, RUNNER_TEMP, GITHUB_WORKSPACE (checkout of central at central-ci, source at source), GITHUB_OUTPUT, AUTH_HOME, GIT_CONFIG_PATH.
 set -uo pipefail
 mode="${1:-}"; stage="${2:-}"
-[[ "${mode}" =~ ^(run|start|wait|own)$ && "${stage}" =~ ^(lint|build|test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run|start|wait|own <stage>" >&2; exit 2; }
+[[ "${mode}" =~ ^(run|start|wait|own)$ && "${stage}" =~ ^(lint|build|test|release)$ ]] || { echo "usage: ci_pipeline_stage.sh run|start|wait <stage> | own build" >&2; exit 2; }
 [[ "${KIND:-}" =~ ^(flutter|xcode|swiftpm|gradle|node|python|dotnet)$ ]] || { echo "unknown kind" >&2; exit 2; }
 work="${RUNNER_TEMP}/ci-work"; log="${work}/stage-${stage}.log"; result="${work}/result-${stage}"
 workspace="${GITHUB_WORKSPACE:-$(pwd)}"; central="${workspace}/central-ci"; source_dir="${workspace}/source"
-own_script() { git -C "${source_dir}" ls-files -s -- ".ci/${stage}.sh" | grep -q '^100755 '; }
-if test "${mode}" = own; then own_script; exit; fi
 mkdir -p "${work}" "${RUNNER_TEMP}/ci-out"; touch "${log}" && chmod 600 "${log}"
 
 report() { echo "${stage}: $1"; echo "result=$1" >> "${GITHUB_OUTPUT}"; }
@@ -28,9 +27,10 @@ run_stage() {
   if test "${stage}" = release && test "${RELEASE_CHECK:-}" = true; then
     # release-check (NS-50.16): the shared script that stops before the upload, never the project's .ci/release.sh
     script="${central}/scripts/ci/${KIND}/release-check.sh"
-  elif own_script; then
+  elif git -C "${source_dir}" ls-files -s -- ".ci/${stage}.sh" | grep -q '^100755 '; then
     script="./.ci/${stage}.sh"; echo "the project's own .ci/${stage}.sh overrides the standard step" >> "${log}"
   fi
+  if test "${mode}" = own && test "${script}" != "./.ci/${stage}.sh"; then script=true; fi  # the image build is the build
   export CI_OUT="${RUNNER_TEMP}/ci-out"
   # The report lines of the step go to their own file, a stream of its own (NS-37.6); a release step writes none. The
   # project's own script calls CI_REPORT_TOOL (NS-37.8).
@@ -57,12 +57,12 @@ run_stage() {
 }
 
 image_build() {
-  echo "the release build is the image and chart build above: scripts/ci/${KIND}/build.sh does not run" >> "${log}"
+  echo "the image and chart build above is part of this build: no script runs here" >> "${log}"
   if test "${CI_IMAGE_BUILD}" = success; then echo passed; else echo failed; fi > "${result}"
 }
 
 case "${mode}" in
-  run)
+  run|own)
     rm -f "${result}"
     if [[ "${stage}" = build && "${CI_IMAGE_BUILD:-}" =~ ^(success|failure)$ ]]; then image_build; else run_stage; fi
     report "$(cat "${result}")" ;;

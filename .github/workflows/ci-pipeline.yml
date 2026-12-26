@@ -557,14 +557,16 @@ jobs:
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
       # node, python, dotnet: the release is the image and Helm chart .ci/release.json declares (actions/ci-release). They are
-      # the release's one build (NS-51.8): made in the build step, from the tree as checked out (nothing has run in it yet),
-      # tested after and pushed by the release step. A project with its own .ci/build.sh, or a release without the build
-      # step, builds them in the release step.
-      - name: "Release: tell whether the build step builds the images"
-        id: release_images_in
+      # made in the build step in every project (NS-51.8), after its own .ci/build.sh where it has one, tested after and pushed
+      # by the release step. A release without the build step makes them in the release step.
+      - name: "Release: run the project's own build script before the image build"
+        id: own_build
         if: ${{ contains(fromJSON(inputs.stages), 'release') && contains(fromJSON(inputs.stages), 'build') && (inputs.kind == 'node' || inputs.kind == 'python' || inputs.kind == 'dotnet') }}
+        env:
+          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
+          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
         shell: bash
-        run: bash central-ci/scripts/ci/ci_pipeline_stage.sh own build || echo "build=true" >> "${GITHUB_OUTPUT}"
+        run: bash central-ci/scripts/ci/ci_pipeline_stage.sh own build
 
       - name: "Release: tell whether Docker Hub reads are authenticated"
         id: release_dockerhub
@@ -577,16 +579,31 @@ jobs:
 
       - name: "Release: authenticate default Docker Hub image reads"
         id: release_login
-        if: ${{ steps.release_dockerhub.outputs.has == 'true' && steps.release_images_in.outputs.build == 'true' }}
+        if: ${{ steps.release_dockerhub.outputs.has == 'true' && (steps.own_build.outputs.result == 'passed' || steps.own_build.outputs.result == 'skipped') }}
         continue-on-error: true
         uses: ./central-ci/actions/dockerhub-read
         env: &dockerhub_read
           DOCKERHUB_USERNAME: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_USERNAME || 'DOCKERHUB_USERNAME'] }}
           DOCKERHUB_READ_TOKEN: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').DOCKERHUB_READ_TOKEN || 'DOCKERHUB_READ_TOKEN'] }}
 
+      # Whatever the project's own script changed or left stays for the tests and never reaches the image: it is built from a
+      # copy of the checkout that is clean again.
+      - name: "Release: a clean checkout for the image build"
+        id: release_checkout
+        if: ${{ !cancelled() && (steps.own_build.outputs.result == 'passed' || steps.own_build.outputs.result == 'skipped') }}
+        continue-on-error: true
+        env:
+          CHECKOUT: ${{ runner.temp }}/ci-work/image-source
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cp -a source "${CHECKOUT}"
+          git -C "${CHECKOUT}" clean -ffdxq
+          git -C "${CHECKOUT}" checkout -q -- .
+
       - name: "Release: build images and charts (no registry credential)"
         id: release_images
-        if: ${{ !cancelled() && steps.release_images_in.outputs.build == 'true' && steps.release_login.outcome != 'failure' }}
+        if: ${{ !cancelled() && steps.release_checkout.outcome == 'success' && steps.release_login.outcome != 'failure' }}
         continue-on-error: true
         uses: ./central-ci/actions/ci-release
         env: &image_env
@@ -612,6 +629,7 @@ jobs:
           is_tag: ${{ inputs.is_tag }}
           work_dir: ${{ runner.temp }}/ci-work
           log_path: ${{ runner.temp }}/ci-work/stage-build.log
+          checkout: ${{ runner.temp }}/ci-work/image-source
 
       - name: "Release: remove Docker Hub read credentials before the tests"
         if: ${{ always() && steps.release_login.outcome != 'skipped' }}
@@ -634,7 +652,7 @@ jobs:
         env:
           AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
           GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
-          CI_IMAGE_BUILD: ${{ steps.release_login.outcome == 'failure' && 'failure' || steps.release_images.outcome }}
+          CI_IMAGE_BUILD: ${{ (steps.own_build.outputs.result == 'failed' || steps.release_checkout.outcome == 'failure' || steps.release_login.outcome == 'failure') && 'failure' || steps.release_images.outcome }}
         shell: bash
         run: bash central-ci/scripts/ci/ci_pipeline_stage.sh run build
 

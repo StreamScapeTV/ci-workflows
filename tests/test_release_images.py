@@ -20,9 +20,13 @@ from tests.test_ci_release import commit, source_repo, tools
 ROOT = Path(__file__).resolve().parents[1]
 STEPS = yaml.safe_load((ROOT / ".github/workflows/ci-pipeline.yml").read_text())["jobs"]["pipeline"]["steps"]
 ACTION = yaml.safe_load((ROOT / "actions/ci-release/action.yml").read_text())["runs"]["steps"][0]
-FIRST = "Release: tell whether the build step builds the images"
-IMAGE_STEPS = ("Run build", "Run test", "Release: clean the source tree for the image build")
+IMAGE_STEPS = ("Release: run the project's own build script before the image build", "Release: a clean checkout for the image build",
+               "Run build", "Run test", "Release: clean the source tree for the image build")
 OPTIONS = {"version": "1.2.3"}
+DEFAULTS = {name: given.get("default", "") for name, given in
+            yaml.safe_load((ROOT / "actions/ci-release/action.yml").read_text())["inputs"].items()}
+# a project's own build that changes a tracked file and leaves an output
+OWN = "echo changed > Dockerfile\nmkdir -p dist && touch dist/out\n"
 
 NPM = """#!/usr/bin/env bash
 echo "npm $*" >> "${FAKE_STATE}/calls"
@@ -36,13 +40,13 @@ fi
 
 def part_of_the_job(step: dict) -> bool:
     name = step["name"]
-    return name in IMAGE_STEPS or name == FIRST or "Docker Hub" in name or "images and charts" in name
+    return name in IMAGE_STEPS or "Docker Hub" in name or "images and charts" in name
 
 
 class Job:
     """One pipeline job of a node project: ``outcomes`` and ``outputs`` by step id, as the workflow's expressions read them."""
 
-    def __init__(self, case: unittest.TestCase, stages: list, own_build: bool = False, **env):
+    def __init__(self, case: unittest.TestCase, stages: list, own_build: str = "", **env):
         self.stages, self.env, self.outcomes, self.outputs = stages, env, {}, {}
         self.tmp = Path(tempfile.mkdtemp())
         case.addCleanup(shutil.rmtree, self.tmp, True)
@@ -51,7 +55,8 @@ class Job:
         shutil.move(source, self.tmp / "source")
         if own_build:
             own = self.tmp / "source/.ci/build.sh"
-            own.write_text('#!/bin/sh\necho "own build" >> "${FAKE_STATE}/calls"\n')
+            own.parent.mkdir(exist_ok=True)
+            own.write_text('#!/bin/sh\necho "own build" >> "${FAKE_STATE}/calls"\n' + own_build)
             own.chmod(0o755)
             subprocess.run(["git", "-C", str(self.tmp / "source"), "add", ".ci/build.sh"], check=True)
             commit(self.tmp / "source")
@@ -92,7 +97,10 @@ class Job:
                 calls.write(f"dockerhub {phase}\n")
             return int(phase == "setup" and "FAKE_LOGIN_FAILS" in self.env)
         given = {name: self.expand(value) for name, value in step["with"].items()}
-        env = {name: given.get(value.split("inputs.")[1].split()[0], "") for name, value in ACTION["env"].items()}
+        env = {}
+        for name, value in ACTION["env"].items():
+            wanted = value.split("inputs.")[1].split()[0]
+            env[name] = given.get(wanted, DEFAULTS.get(wanted, ""))
         if given["phase"] == "publish":
             env.update(CI_REGISTRY_USERNAME="robot", CI_REGISTRY_TOKEN="made-up")
         env["GITHUB_ACTION_PATH"] = str(ROOT / "actions/ci-release")
@@ -165,18 +173,35 @@ class ReleaseOfImages(unittest.TestCase):
         self.assertFalse([c for c in calls if c.startswith(("docker push", "helm push"))])
         self.assertIn("image_id differs", (job.tmp / "runner/ci-work/stage-release.log").read_text())
 
-    def test_a_projects_own_build_script_runs_in_the_build_and_the_images_are_built_in_the_release(self):
-        calls = Job(self, ALL, own_build=True).run()
-        self.assertEqual(short(calls), ["own build", "npm test", "dockerhub", *BUILDS, *PUSHES, "dockerhub"])
+    def test_a_projects_own_build_script_runs_first_then_the_image_build_then_the_tests(self):
+        job = Job(self, ALL, own_build=OWN)
+        calls = job.run()
+        self.assertEqual(short(calls), ["own build", "dockerhub", *BUILDS, "dockerhub", "npm test", *PUSHES])
+        self.assertEqual(job.outputs["build"]["result"], "passed")
+        clean = job.tmp / "runner/ci-work/image-source"
+        self.assertTrue(all(str(clean) in c for c in calls if c.startswith("docker build")), calls)
+        self.assertEqual(((clean / "Dockerfile").read_text(), (clean / "dist").exists()), ("FROM scratch\n", False))
+        self.assertTrue((job.tmp / "source/dist/out").exists(), "the tests keep what the script built")
+
+    def test_a_failed_own_build_script_builds_no_image_and_pushes_nothing(self):
+        job = Job(self, ALL, own_build="exit 1\n")
+        self.assertEqual(short(job.run()), ["own build"])
+        self.assertEqual(job.outputs["build"]["result"], "failed")
+
+    def test_an_own_build_script_that_skips_leaves_the_image_build(self):
+        calls = Job(self, ALL, own_build="exit 78\n").run()
+        self.assertEqual(short(calls), ["own build", "dockerhub", *BUILDS, "dockerhub", "npm test", *PUSHES])
 
     def test_a_release_without_the_build_step_builds_the_images_in_the_release(self):
         calls = Job(self, ["test", "release"]).run()
         self.assertEqual(short(calls), ["npm test", "dockerhub", *BUILDS, *PUSHES, "dockerhub"])
 
     def test_a_request_that_is_no_release_keeps_its_commands(self):
-        calls = Job(self, ["build", "test"]).run()
-        self.assertEqual(short(calls), ["npm run build", "npm test"])
-        self.assertFalse([c for c in calls if c.startswith(("docker", "helm"))])
+        for own, built in (("", "npm run build"), ("exit 0\n", "own build")):
+            with self.subTest(built=built):
+                calls = Job(self, ["build", "test"], own_build=own).run()
+                self.assertEqual(short(calls), [built, "npm test"])
+                self.assertFalse([c for c in calls if c.startswith(("docker", "helm"))])
 
 
 if __name__ == "__main__":
