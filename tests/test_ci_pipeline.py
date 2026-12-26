@@ -135,7 +135,8 @@ class WorkflowStructure(unittest.TestCase):
         for step in steps():
             used = secrets_in({k: v for k, v in step.items() if k != "name"}) - SETUP_SECRETS - TEST_SECRETS
             # The log shippers hold every value of the job to replace it (NS-37.12); no stage script gets them.
-            if used and not step["name"].startswith("Start live log stream"):
+            # The build step of a release holds them too (NS-51.8), see the tests below.
+            if used and step["name"] != "Run build" and not step["name"].startswith("Start live log stream"):
                 self.assertTrue(step["name"].startswith("Release"), f"{step['name']} uses {used}")
                 release_only |= used
         self.assertTrue({"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "FORGEJO_REGISTRY_TOKEN", "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64",
@@ -216,6 +217,7 @@ def evaluate(condition: str, stages: list, results: dict) -> bool:
     text = condition.replace("${{", "").replace("}}", "").strip()
     text = re.sub(r"contains\(fromJSON\(inputs\.stages\), '([a-z-]+)'\)", lambda m: repr(m.group(1) in stages), text)
     text = re.sub(r"steps\.(\w+)\.outputs\.result", lambda m: repr(results.get(m.group(1), "")), text)
+    text = re.sub(r"steps\.\w+\.outcome", "''", text)  # no step before the release failed
     text = text.replace("!cancelled()", "True").replace("always()", "True").replace("&&", " and ").replace("||", " or ")
     text = re.sub(r"!(?!=)", " not ", text)
     return bool(eval(text, {"__builtins__": {}}))  # the subset the stage steps use: contains(), steps.X.outputs.result, ==, !=, &&

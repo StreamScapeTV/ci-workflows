@@ -58,6 +58,10 @@ def step(path: str, name: str) -> dict:
     return next(s for s in steps(path) if s.get("name") == name)
 
 
+# xcodebuild -exportArchive leaves the file it exported
+EXPORT = 'while test $# -gt 0; do test "$1" != -exportPath || { mkdir -p "$2"; : > "$2/App.ipa"; }; shift; done\n'
+
+
 class FlutterVersionTests(unittest.TestCase):
     def test_flutter_version_then_fvmrc_then_stable(self):
         self.assertEqual(cache.flutter_version(git_repo({".flutter-version": " 3.41.4\n"})), "3.41.4")
@@ -152,13 +156,14 @@ class XcodeScriptTests(unittest.TestCase):
         fake = Path(tempfile.mkdtemp())
         log = fake / "args"
         (fake / "ExportOptions.plist").write_text("plist")
-        (fake / "xcodebuild").write_text(f'#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "{log}"\n')
+        (fake / "xcodebuild").write_text(f'#!/bin/sh\nfor a; do printf "%s\\n" "$a"; done >> "{log}"\n' + EXPORT)
         (fake / "xcodebuild").chmod(0o755)
         env = dict(env_without_job_options(), PATH=f"{fake}:{os.environ['PATH']}", CI_SCHEME="App", CI_OUT=str(fake),
                    CI_DESTINATION="platform=macOS", CI_TEST_PLAN="UI", CI_VERSION="1.0", CI_BUILD_NUMBER="1",
                    CI_COMPILATION_CACHE_DIR=cache_dir,
-                   GITHUB_ACTIONS="true")  # release.sh: the archive and export only
-        subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / name)], env=env, check=True, cwd=fake)
+                   GITHUB_ACTIONS="true")  # release.sh build: the archive and export only
+        script, *part = name.split()
+        subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / script), *part], env=env, check=True, cwd=fake)
         return log.read_text().splitlines()
 
     def test_a_release_finds_the_project_in_its_subfolder(self):
@@ -168,17 +173,17 @@ class XcodeScriptTests(unittest.TestCase):
         (schemes / "One.xcscheme").write_text("scheme")
         (repo / "App/ExportOptions.plist").write_text("plist")
         subprocess.run("git init -q && git add -A", shell=True, cwd=repo, check=True)
-        (repo / "xcodebuild").write_text('#!/bin/sh\necho "$(basename "$PWD") $*" >> "$CI_OUT/args"\n')
+        (repo / "xcodebuild").write_text('#!/bin/sh\necho "$(basename "$PWD") $*" >> "$CI_OUT/args"\n' + EXPORT)
         (repo / "xcodebuild").chmod(0o755)
         env = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_SCHEME="", CI_BUILD_NUMBER="",
                    CI_VERSION="1.2.3_45", GITHUB_ACTIONS="true")
-        subprocess.run(["bash", str(ROOT / "scripts/ci/xcode/release.sh")], env=env, check=True, cwd=repo)
+        subprocess.run(["bash", str(ROOT / "scripts/ci/xcode/release.sh"), "build"], env=env, check=True, cwd=repo)
         archive = (repo / "args").read_text().splitlines()[0]
         self.assertTrue(archive.startswith("App archive -scheme One "), archive)
         self.assertIn("MARKETING_VERSION=1.2.3 CURRENT_PROJECT_VERSION=45", archive)
 
     def test_compiling_scripts_pass_the_compilation_cache_when_given(self):
-        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh"):
+        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh build"):
             args = self.run_script(name, "/tmp/cas dir")
             self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES", args, name)
             self.assertIn("COMPILATION_CACHE_CAS_PATH=/tmp/cas dir", args, name)
@@ -210,24 +215,25 @@ class XcodeSchemeAndDestinationTests(unittest.TestCase):
             (folder / f"{scheme}.xcscheme").write_text("scheme")
         (repo / "ExportOptions.plist").write_text("plist")
         (repo / "devices").write_text(devices)
-        (repo / "xcodebuild").write_text('#!/bin/sh\necho "$*" >> "$CI_OUT/args"\n')
+        (repo / "xcodebuild").write_text('#!/bin/sh\necho "$*" >> "$CI_OUT/args"\n' + EXPORT)
         (repo / "xcrun").write_text(f'#!/bin/sh\ncat "{repo}/devices"\n')
         for tool in ("xcodebuild", "xcrun"):
             (repo / tool).chmod(0o755)
         full = dict(env_without_job_options(), PATH=f"{repo}:{os.environ['PATH']}", CI_OUT=str(repo), CI_TEST_PLAN="UI", CI_VERSION="1.0",
                     CI_COMPILATION_CACHE_DIR="", GITHUB_ACTIONS="true", **env)
-        done = subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / name)], env=full, cwd=repo, capture_output=True, text=True)
+        script, *part = name.split()
+        done = subprocess.run(["bash", str(ROOT / "scripts/ci/xcode" / script), *part], env=full, cwd=repo, capture_output=True, text=True)
         calls = (repo / "args").read_text().splitlines() if (repo / "args").exists() else []
         return done, calls
 
     def test_every_script_takes_the_only_shared_scheme(self):
-        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh"):
+        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh build"):
             done, calls = self.run_script(name)
             self.assertEqual(done.returncode, 0, (name, done.stderr))
             self.assertIn("-scheme One ", calls[0], name)
 
     def test_several_shared_schemes_without_a_name_end_with_their_names(self):
-        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh"):
+        for name in ("build.sh", "test.sh", "ui-test.sh", "release.sh build"):
             done, calls = self.run_script(name, schemes=("App", "Tool"))
             self.assertNotEqual(done.returncode, 0, name)
             self.assertIn("name one (options.scheme): App, Tool", done.stderr, name)

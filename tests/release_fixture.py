@@ -15,6 +15,7 @@ from tests.test_flutter_targets import PUBLISH_STUB, Sandbox
 # Every tool logs "<tool> <args>"; some make what the next step reads. STUB_* variables change one answer.
 TOOL = r"""#!/usr/bin/env bash
 tool="$(basename "$0")"
+test "${tool}" != keytool || exit 0
 printf '%s %s\n' "${tool}" "$*" >> "${STUB_LOG}"
 case "${tool} $*" in
   "flutter build appbundle"*)

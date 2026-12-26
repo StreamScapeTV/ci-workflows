@@ -23,5 +23,4 @@ case "${t}" in
   android|ios|macos|windows|linux|web) ;;
   *) echo "product_target must be android, ios, macos, windows, linux or web" >&2; exit 2 ;;
 esac
-group="${t}"; [[ "${t}" != ios && "${t}" != macos ]] || group=apple
-release_parts "${part}" "build_${group}" "publish_${group}"
+group="${t/#ios/apple}"; group="${group/#macos/apple}"; release_parts "${part}" "build_${group}" "publish_${group}"

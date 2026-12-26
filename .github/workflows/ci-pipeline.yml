@@ -886,8 +886,8 @@ jobs:
         continue-on-error: true
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
-          app-id: ${{ secrets.SOURCE_contains(fromJSON(inputs.stages), 'release') && contains(fromJSON('["flutter","xcode","gradle"]'), inputs.kind)_ID }}
-          private-key: ${{ secrets.SOURCE_contains(fromJSON(inputs.stages), 'release') && contains(fromJSON('["flutter","xcode","gradle"]'), inputs.kind)_PRIVATE_KEY }}
+          app-id: ${{ secrets.SOURCE_APP_ID }}
+          private-key: ${{ secrets.SOURCE_APP_PRIVATE_KEY }}
           owner: StreamScapeTV
           permission-contents: read
           permission-metadata: read

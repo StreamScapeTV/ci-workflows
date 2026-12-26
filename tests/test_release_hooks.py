@@ -180,7 +180,7 @@ class GoogleServicesTests(unittest.TestCase):
         box = Project(None)
         environment = {k: v for k, v in os.environ.items() if not k.startswith("CI_")}
         environment.update(PATH=f"{box.bin}:{os.environ['PATH']}", STUB_LOG=str(box.log), STUB_BUILD="wait",
-                           CI_OUT=str(box.out), CI_VERSION="1.4.0", CI_BUILD_NUMBER="42",
+                           CI_OUT=str(box.out), CI_VERSION="1.4.0", CI_BUILD_NUMBER="42", GITHUB_ACTIONS="",
                            CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH=self.source(box))
         process = subprocess.Popen(["bash", str(box.scripts / "flutter/release.sh")], cwd=box.project, env=environment,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

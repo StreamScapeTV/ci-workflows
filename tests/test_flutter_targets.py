@@ -31,6 +31,7 @@ RUNNER = {"android": "ubuntu-latest", "web": "ubuntu-latest", "linux": "ubuntu-l
 # One stub for every tool: logs "<tool> <args>" and makes what the next line of the script reads.
 STUB = r"""#!/usr/bin/env bash
 tool="$(basename "$0")"
+test "${tool}" != keytool || exit 0
 printf '%s %s\n' "${tool}" "$*" >> "${STUB_LOG}"
 case "${tool} $*" in
   "flutter build appbundle"*) mkdir -p build/app/outputs/bundle/release && touch build/app/outputs/bundle/release/app-release.aab ;;
@@ -240,6 +241,7 @@ class FlutterTargetScriptTests(unittest.TestCase):
         box = Sandbox()
         for target in ("ios", "macos"):
             with self.subTest(target=target):
+                shutil.rmtree(box.out, ignore_errors=True)  # a job of one target has its own CI_OUT
                 result, log = box.run("release", target, GITHUB_ACTIONS="", APP_STORE_CONNECT_KEY_ID="KEY1")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 builds = [line for line in log if line.startswith("xcodebuild")]
@@ -254,6 +256,7 @@ class FlutterTargetScriptTests(unittest.TestCase):
             env = {"CI_SIGNING_KEYCHAIN": keychain}
             with self.subTest(target=target):
                 home = box.root / f"home-{target}"
+                shutil.rmtree(box.out, ignore_errors=True)
                 result, log = box.run("release", target, HOME=str(home), STUB_IDENTITIES="\n".join(IDENTITIES.values()), **env)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue((home / "Library/Preferences").is_dir())
@@ -265,6 +268,7 @@ class FlutterTargetScriptTests(unittest.TestCase):
             for missing in IDENTITIES:
                 with self.subTest(target=target, missing=missing):
                     others = "\n".join(line for kind, line in IDENTITIES.items() if kind != missing)
+                    shutil.rmtree(box.out, ignore_errors=True)
                     result, log = box.run("release", target, HOME=str(box.root / "home"), STUB_IDENTITIES=others, **env)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn(f"no {missing} identity is visible to Xcode", result.stderr)
