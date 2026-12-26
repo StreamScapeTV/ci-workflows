@@ -166,6 +166,12 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
   job names it (`routes`, `steps`, an issue or walk); in `full` and `missing`, where the inventory names it, it is a
   `not drawn:` line and no failure, as its code may not be merged yet. The job says so with `SCREENSHOT_FROM_INVENTORY`.
   A run of every screen that draws none on one of its devices fails and names the device.
+- A step of an unfinished issue (`unfinished` in the read, NS-55.11) that cannot be drawn in `full` or `missing` is a
+  `not drawn:` line with its number and no failure, and a whole run does not move its older picture away. The stage does
+  this for the shared drawing and for `tools/screenshots.sh` alike: a `FAIL` line must say the step
+  (`FAIL [<device>/<file>.png: ]step N: why`) or name its picture (`FAIL <device>/<route>[@<state>][@N-<shot>].png: why`),
+  and a script whose failures are all of such steps exits 1. Any other exit code stays a failure. The failure of a screen
+  is spared only when every step of it is unfinished and one has no actions. A scan with such a screen is not complete.
 - Fonts: the app's own, Roboto for the system families (`Segoe UI` too), and Roboto Mono of the Flutter SDK for
   `monospace`, `Menlo`, `Courier` and the other usual fixed-width names. A screen with a family without a font fails (text a
   `CustomPainter` draws itself is not looked at). **Known limit:** a letter its font lacks is drawn as a box; the SDK has no

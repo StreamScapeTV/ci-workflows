@@ -120,9 +120,10 @@ def appearance_of(name: str, entry: dict) -> str:
     return entry.get("appearance") or ("dark" if "@dark" in name or "__dark" in name else "light")
 
 
-def removals(pictures: dict, before: set, whole: bool, appearances: list | None = None):
+def removals(pictures: dict, before: set, whole: bool, appearances: list | None = None, held=None):
     """What the index of now says is gone: after a run of every screen all it did not draw, else only old names. A
-    walker's picture stays, and so does one of an appearance the run did not draw."""
+    walker's picture stays, and so does one of an appearance the run did not draw, and one of an unfinished step
+    (``held(name, entry)``) unless a new picture replaces it."""
     def gone(index: dict) -> list:
         for name, picture in pictures.items():
             entry = index["pictures"].get(name) or {}
@@ -133,6 +134,8 @@ def removals(pictures: dict, before: set, whole: bool, appearances: list | None 
         known = {*index["pictures"], *index["claims"]}
         kept = {n for n in known if n.endswith("__walk.png") or appearances is not None
                 and appearance_of(n, index["pictures"].get(n) or {}) not in appearances}
+        if held:
+            kept |= {n for n in known - before if held(n, index["pictures"].get(n) or {})}
         return sorted(n for n in ((known - kept) if whole else known & before) if n not in pictures and safe_picture(n))
     return gone
 
@@ -155,11 +158,11 @@ def stock(bucket, project: str) -> dict | None:
 
 
 def upload_device(bucket, project: str, device: str, files: dict, commit: str, committed_at: str, whole: bool,
-                  issue: str, steps: list, appearances: list | None, done: Uploaded) -> Outcome:
+                  issue: str, steps: list, appearances: list | None, done: Uploaded, held=None) -> Outcome:
     current, previous = folders(project, device, issue)
     pictures, before = named(device, files, steps, previous, appearances)
     folder = Folder(bucket, current, previous, {"project": project, "device": device}, commit, committed_at)
-    outcome = folder.publish(pictures, removals(pictures, before, whole and not issue, appearances))
+    outcome = folder.publish(pictures, removals(pictures, before, whole and not issue, appearances, held))
     done.pictures += [{"key": f"{current}/{n}", "sha256": pictures[n].sha256, "size": len(pictures[n].body),
                        "device": device, **pictures[n].facts} for n in outcome.uploaded]
     done.failed += [f"{device}/{n}: {why}" for n, why in outcome.failed.items()]
@@ -228,7 +231,7 @@ def commit_time(commit: str) -> str:
 
 def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: str = "", committed_at: str = "",
            steps: list | None = None, devices: list | None = None, appearances: list | None = None,
-           done: Uploaded | None = None) -> int:
+           done: Uploaded | None = None, held=None) -> int:
     """Upload every device of ``out``, those of ``devices`` and ``appearances`` alone when given; the number of pictures
     that were uploaded, each also noted in ``done``. UploadError when one failed."""
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -248,7 +251,7 @@ def upload(out: Path, project: str, commit: str, whole: bool, environ, issue: st
     bucket, uploaded, failed = Bucket(environ), 0, []
     for device, files in drawn.items():
         outcome = upload_device(bucket, project, device, files, commit, committed_at, whole, issue, steps or [],
-                                appearances, done)
+                                appearances, done, held)
         uploaded += len(outcome.uploaded)
         print(f"screenshots: {len(outcome.uploaded)} pictures uploaded to {folders(project, device, issue)[0]}/")
         for name in outcome.later:
