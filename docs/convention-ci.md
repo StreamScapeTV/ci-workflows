@@ -552,9 +552,9 @@ lint:
 - **Folder.** `xcode.folder`; else the root when it has a `*.xcodeproj`, `*.xcworkspace` or `Package.swift`; else the
   only folder with a tracked `*.xcodeproj` (several: the step fails and names them), else the root. `build.sh`,
   `test.sh` and `ui-test.sh` use this rule; `release.sh` uses `xcode.folder`, else the folder of `ExportOptions.plist`.
-- **Builds.** Without `build` the one build of the request's target. With it, a request with a `build_configuration` takes
-  the lines of that configuration and a request for `ios`, `macos` or `tvos` those whose destination is of that platform
-  (none left: the step fails). One derived data folder and compilation cache; each build has its own result bundle and
+- **Builds.** Without `build` the one build of the request's target. With it, every request builds all lines, whatever its
+  target: one job builds the iOS and the macOS app, and the tests still run once. A request with a `build_configuration`
+  takes the lines of that configuration (none left: the step fails). One derived data folder and compilation cache; each build has its own result bundle and
   report; the first failed build ends the stage.
 - **Package tests.** With `packages` the test stage builds one generated workspace (under `CI_OUT`, not in the checkout)
   once and runs all test targets on `platform=macOS`, one after another: no simulator is started. A `*` matches within one

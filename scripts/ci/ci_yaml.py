@@ -28,7 +28,7 @@ file, or for a section or key it does not list, nothing changes. A value of a se
     ci_yaml.py get SECTION.KEY [--dir D]            the value of a key, a list one per line, empty without one
     ci_yaml.py check --kind K --stage S [--dir D]   fail for a file that cannot be read or a section of another kind
     ci_yaml.py folder [--dir D]                     where the Xcode project lies ("." for the root)
-    ci_yaml.py builds [--configuration C] [--target T] [--dir D]   the builds of xcode.build, "CONFIGURATION<tab>DESTINATION"
+    ci_yaml.py builds [--configuration C] [--dir D]   the builds of xcode.build, "CONFIGURATION<tab>DESTINATION"
     ci_yaml.py store [--dir D]                      the variables that hold a store's upload credential, one per line
 
 The stage release-check needs what release needs, but no store credential, and `exec` removes those from its command.
@@ -305,7 +305,7 @@ def _xcode(args: argparse.Namespace, document: dict) -> None:
     if args.action == "folder":
         print(ci_yaml_xcode.folder(args.dir, settings))
     else:
-        for configuration, destination in ci_yaml_xcode.builds(settings, args.configuration, args.target):
+        for configuration, destination in ci_yaml_xcode.builds(settings, args.configuration):
             print(f"{configuration}\t{destination}")
 
 

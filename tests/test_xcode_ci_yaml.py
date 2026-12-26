@@ -142,13 +142,14 @@ class Builds(XcodeCase):
         self.assertEqual({c[c.index("-derivedDataPath") + 1] for c in calls}, {"OUT/dd"})
         self.assertTrue(all(c[-1] == "-skipPackagePluginValidation" for c in calls))
 
-    def test_a_configuration_and_a_target_keep_their_lines(self) -> None:
+    def test_the_one_job_of_a_project_builds_every_platform(self) -> None:
+        self.assertEqual(self.built(CI_PRODUCT_TARGET="ios"), [("Debug", "generic/platform=iOS Simulator"),
+                         ("Debug", "generic/platform=macOS"), ("Release", "generic/platform=iOS")])
+
+    def test_a_configuration_keeps_its_lines(self) -> None:
         self.assertEqual(self.built(CI_BUILD_CONFIGURATION="release"), [("Release", "generic/platform=iOS")])
-        self.assertEqual(self.built(CI_PRODUCT_TARGET="macos"), [("Debug", "generic/platform=macOS")])
-        self.assertEqual(self.built(CI_PRODUCT_TARGET="ios", CI_BUILD_CONFIGURATION="debug"),
-                         [("Debug", "generic/platform=iOS Simulator")])
-        done = self.run_script("xcode/build.sh", CI_PRODUCT_TARGET="tvos")
-        self.assertIn("xcode.build has no line for target tvos", done.stderr)
+        done = self.run_script("xcode/build.sh", CI_BUILD_CONFIGURATION="profile")
+        self.assertIn("xcode.build has no line for configuration profile", done.stderr)
         self.assertEqual((done.returncode != 0, self.calls()), (True, []))
 
     def test_a_failed_build_fails_the_stage_and_ends_it(self) -> None:

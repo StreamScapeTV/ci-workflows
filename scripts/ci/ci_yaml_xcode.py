@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What ci.yaml (ci_yaml.py) says for the kinds xcode and swiftpm (Agent State NS-50.17): the values of the xcode:, build:
-and lint: keys, the folder of the project, the builds a job takes and the local packages whose tests are its test stage.
+and lint: keys, the folder of the project, its builds and the local packages whose tests are its test stage.
 """
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ SECONDS = (re.compile(r"[1-9]\d{0,4}\Z"), "a whole number of seconds, for exampl
 TRUSTED = (re.compile(r"trusted\Z"), "the word trusted")
 SCALARS = {("xcode", "build_minutes"): MINUTES, ("xcode", "test_seconds"): SECONDS,
            ("xcode", "package_plugins"): TRUSTED}
-# The platform of a build's destination that a job of one target takes.
-PLATFORMS = {"ios": "iOS", "macos": "macOS", "tvos": "tvOS"}
 
 
 def path_of(value: str, name: str, what: str = "a file") -> str:
@@ -86,16 +84,14 @@ def folder(root: str, settings: dict) -> str:
     return found[0] if found else "."
 
 
-def builds(settings: dict, configuration: str, target: str) -> list:
-    """The (configuration, destination) pairs of xcode.build a job takes, in the file's order; [] without the key."""
+def builds(settings: dict, configuration: str) -> list:
+    """The (configuration, destination) pairs of xcode.build, in the file's order; [] without the key. Every job builds
+    them all: Agent State gives the one job of a project without targets the target ios, also when it has a macOS app."""
     lines = [tuple(line.split(", ", 1)) for line in settings.get("build", [])]
     chosen = [(name, destination) for name, destination in lines
-              if (not configuration or name.lower() == configuration.lower())
-              and (target not in PLATFORMS or f"platform={PLATFORMS[target]}" in destination)]
+              if not configuration or name.lower() == configuration.lower()]
     if lines and not chosen:
-        asked = " ".join(filter(None, (configuration and f"configuration {configuration}",
-                                       target and f"target {target}")))
-        raise CiYamlError(f"{FILE}: xcode.build has no line for {asked}")
+        raise CiYamlError(f"{FILE}: xcode.build has no line for configuration {configuration}")
     return chosen
 
 
