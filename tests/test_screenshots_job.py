@@ -224,6 +224,21 @@ class ScopeTests(JobTest):
         self.assertEqual(self.calls(), [{"routes": ["/", "/settings"], "steps": None, **both},
                                         {"routes": [], "steps": [7], **both}])
 
+    def test_the_script_is_told_when_the_inventory_and_not_the_job_names_what_is_drawn(self):
+        steps = [{"step": 7, "route": "/settings"}]
+        cases = [({}, "", True), ({"scope": "missing"}, "", True), ({"scope": "routes"}, "/settings", False),
+                 ({"scope": "steps", "screenshot_steps": steps}, "", False),
+                 ({"screenshot_issue": "AA-1", "screenshot_steps": steps}, "", False),
+                 ({"scope": "missing", "screenshot_issue": "AA-1", "screenshot_steps": steps}, "", False)]
+        for options, selectors, told in cases:
+            self.server.fake.objects.clear()
+            (self.ci_out / "environ").unlink(missing_ok=True)
+            with self.subTest(options=options):
+                self.passed(self.job(options, selectors=selectors, SCREENSHOT_FROM_INVENTORY="stale"))
+                log = (self.ci_out / "environ").read_text()
+                self.assertEqual('"SCREENSHOT_FROM_INVENTORY": "1"' in log, told)
+                self.assertNotIn("stale", log)
+
     def test_routes_and_steps_draw_only_what_is_named(self):
         self.passed(self.job({"scope": "routes"}, selectors="/settings"))
         self.assertEqual([(c["routes"], c["steps"]) for c in self.calls()], [(["/settings"], None)])

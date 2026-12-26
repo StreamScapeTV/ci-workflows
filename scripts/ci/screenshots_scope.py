@@ -97,6 +97,11 @@ class Job:
                   "appearances": self.appearances not in (None, ["light"]), "discover": self.discover}
         return {name for name, wanted in needed.items() if wanted}
 
+    def from_inventory(self) -> bool:
+        """Whether the routes and steps drawn are the inventory's, not ones the job names itself. One that no screen of
+        this commit has (its code is not merged yet) is then not drawn, and no failure (NS-55.11)."""
+        return self.scope in ("full", "missing") and not {"screenshot_issue", "screenshot_steps"} & set(self.options)
+
     def empty(self) -> bool:
         return self.devices == []
 

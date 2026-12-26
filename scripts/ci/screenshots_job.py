@@ -27,7 +27,8 @@ APP = "tools/screenshots/app.dart"
 # Never in the environment of the project's code (NS-55.5, NS-55.13); the report of the stage is this process's too.
 KEPT = ("S3_ENDPOINT", "S3_BUCKET", "S3_REGION", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY",
         "AGENT_STATE_URL", "AGENT_STATE_KEY", "CI_REPORT_FILE", "CI_REPORT_TOOL")
-INPUTS = ("SCREENSHOT_STEPS", "SCREENSHOT_DEVICES", "SCREENSHOT_APPEARANCES", "SCREENSHOT_DISCOVERY")
+INPUTS = ("SCREENSHOT_STEPS", "SCREENSHOT_DEVICES", "SCREENSHOT_APPEARANCES", "SCREENSHOT_DISCOVERY",
+          "SCREENSHOT_FROM_INVENTORY")
 
 
 def note(message: str) -> None:
@@ -64,7 +65,7 @@ def supported(drawing: list, environ) -> set:
 
 def draw_once(drawing: list, job, call, out: Path, number: int, discovery: Path | None, environ) -> tuple[int, list]:
     """One run of the script: its exit code and its FAIL lines."""
-    extra = {}
+    extra = {"SCREENSHOT_FROM_INVENTORY": "1"} if job.from_inventory() else {}
     if call.steps is not None:
         steps = out.parent / f"screenshot-steps-{number}.json"
         steps.write_text(json.dumps(call.steps), encoding="utf-8")

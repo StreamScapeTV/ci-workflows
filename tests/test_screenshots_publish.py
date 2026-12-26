@@ -371,6 +371,19 @@ class SwitchedNamesTests(unittest.TestCase):
         self.upload({"a.png": b"a"}, steps=[{"step": 412, "route": "/a"}])
         self.assertEqual(list(index_of(self.store)["pictures"]), ["a/a__page__step-412.png"])
 
+    def test_a_steps_picture_replaces_the_one_without_a_step_and_no_other(self):
+        self.upload({"a.png": b"old", "a@dark.png": b"old dark"})
+        self.upload({"a.png": b"other step"}, steps=[{"step": 9, "route": "/a"}])
+        self.store.objects[INDEX] = json.dumps({"pictures": {
+            **index_of(self.store)["pictures"], "a/a__page.png": {"commit": OLD[0], "committed_at": OLD[1]},
+            "a/a__page__walk.png": {}}}).encode()
+        self.store.objects.update({f"{CURRENT}/a/a__page.png": b"old", f"{CURRENT}/a/a__page__walk.png": b"walker"})
+        self.upload({"a.png": b"new"}, steps=[{"step": 412, "route": "/a"}])
+        self.assertEqual(sorted(index_of(self.store)["pictures"]), [
+            "a/a__page__dark.png", "a/a__page__step-412.png", "a/a__page__step-9.png", "a/a__page__walk.png"])
+        self.assertEqual(self.store.objects[f"{PREVIOUS}/a/a__page.png"], b"old")
+        self.assertNotIn(f"{CURRENT}/a/a__page.png", self.store.objects)
+
     def test_two_pictures_with_one_name_or_another_picture_in_the_index_stop_before_any_write(self):
         with self.assertRaisesRegex(UploadError, "web/a.png and web/a@light.png|web/a@light.png and web/a.png"):
             self.upload({"a.png": b"one", "a@light.png": b"two"})

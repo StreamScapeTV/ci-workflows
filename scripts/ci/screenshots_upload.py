@@ -86,7 +86,8 @@ def folders(project: str, device: str, issue: str) -> tuple[str, str]:
 
 def named(device: str, files: dict, steps: list, previous: str, appearances: list | None = None) -> tuple[dict, set]:
     """Every name of one device before anything is uploaded: name to Picture, and the names of before that a new one
-    replaces. Two different pictures with one name stop the upload."""
+    replaces: its file's name, and for a step's picture the same one without the step number. Two different pictures
+    with one name stop the upload."""
     pictures, sources, before = {}, {}, set()
     for file, local in files.items():
         body = local.read_bytes()
@@ -109,6 +110,8 @@ def named(device: str, files: dict, steps: list, previous: str, appearances: lis
             pictures[name], sources[name] = Picture(body, facts), file
             if name != file:
                 before.add(file)
+            if names.NAMES_OF_NS_55_3 and facts["step"] is not None:
+                before.add(names.picture_name(**{**facts, "step": None}))
     return pictures, before - set(pictures)
 
 
