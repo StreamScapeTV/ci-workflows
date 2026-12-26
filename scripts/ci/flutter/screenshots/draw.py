@@ -10,12 +10,17 @@ that fails is a line ``FAIL <device>/<name>: <why>`` and the exit code is then n
 """
 from __future__ import annotations
 
+import glob
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
@@ -99,26 +104,90 @@ def unmet(marks: Path, devices: list, routes: list, appearances: list) -> tuple[
     return failed, left
 
 
-def current(project: Path) -> bool:
-    """Whether the packages and what is generated from them are up to date: then nothing has to touch the checkout."""
-    config = project / ".dart_tool/package_config.json"
-    if not config.is_file():
+def written_by(config: Path, flutter: str) -> bool:
+    """Whether the package config was written by the SDK of ``flutter``."""
+    root = Path(flutter).resolve().parent.parent
+    try:
+        written = json.loads(config.read_text(encoding="utf-8"))
+        version = json.loads((root / "bin/cache/flutter.version.json").read_text(encoding="utf-8"))["flutterVersion"]
+        used = Path(url2pathname(urlparse(written["flutterRoot"]).path)).resolve()
+        return used == root and written["flutterVersion"] == version
+    except (OSError, ValueError, KeyError, TypeError):
         return False
-    sources = [project / "pubspec.yaml", project / "pubspec.lock", project / "l10n.yaml",
-               *(project / "lib").rglob("*.arb")]
+
+
+def current(project: Path, flutter: str) -> bool:
+    """Whether the packages and what is generated from them are up to date: then nothing has to touch the checkout.
+    Every tracked pubspec counts, those of workspace members too."""
+    config = project / ".dart_tool/package_config.json"
+    if not config.is_file() or not written_by(config, flutter):
+        return False
+    listed = subprocess.run(["git", "ls-files", "-z", "--", "*pubspec.yaml", "*pubspec.lock", "*l10n.yaml", "*.arb"],
+                            cwd=project, capture_output=True, text=True)
+    if listed.returncode != 0:
+        return False
+    sources = [project / name for name in listed.stdout.split("\0") if name] + [project / "pubspec.lock"]
     return all(source.stat().st_mtime <= config.stat().st_mtime for source in sources if source.is_file())
 
 
 def environment_of(environ) -> dict:
     """The same clock and language on every machine."""
-    locale = {} if environ.get("LC_ALL") or environ.get("LANG") else {"LANG": "en_US.UTF-8"}
-    return {**environ, **locale, "TZ": "UTC"}
+    return {**environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "TZ": "UTC"}
+
+
+def screen_of(step: dict) -> str:
+    """The path of the pictures of a step's screen, as the engine names it."""
+    path = re.sub(r"[@-]dark$", "", str(step.get("route", "")).lstrip("/"))
+    if step.get("state") and "@" not in path:
+        path += f"@{step['state']}"
+    return f"index{path}" if not path or path.startswith("@") else path
+
+
+def files_of(folder: Path, path: str, dark: bool, appearances: list) -> list:
+    """The pictures of the screen at ``path`` that this run draws."""
+    ends = [end for name, end in (("light", ""), ("dark", "@dark"))
+            if name in (appearances or ["dark" if dark else "light"])]
+    return [folder / f"{path}{end}.png" for end in ends]
+
+
+def earlier(folder: Path, device: str, routes: list, steps: list, appearances: list) -> list:
+    """The pictures an earlier run left where this one draws; a run of every screen draws all of them."""
+    if not routes and not steps:
+        return list(folder.rglob("*.png"))
+    found = []
+    for route in routes:
+        dark = bool(re.search(r"[@-]dark$", route))
+        path = screen_of({"route": route})
+        files = files_of(folder, path, dark, appearances)
+        if "@" not in path and not any(file.is_file() for file in files):
+            # A route that has only pictures with a state: each of them.
+            files = [file for file in (folder / path).parent.glob(f"{glob.escape(Path(path).name)}@*.png")
+                     if not re.search(r"@\d+-", file.name)]
+        found += files
+    for step in steps:
+        if step.get("device") not in (None, device):
+            continue
+        path, dark = screen_of(step), bool(re.search(r"[@-]dark$", str(step.get("route", ""))))
+        shots = [a.get("name") for a in step.get("actions") or [] if a.get("do") == "shot"]
+        for name in [f"{path}@{step.get('step')}-{shot}" for shot in shots] or [path]:
+            found += files_of(folder, name, dark, appearances)
+    return found
+
+
+def remove_earlier(out: Path, devices: list, routes: list, steps_file: str, appearances: list):
+    """Before anything can fail: a run that never draws leaves no old picture where it should have drawn."""
+    steps = json.loads(Path(steps_file).read_text(encoding="utf-8")) if steps_file else []
+    if steps_file and not steps:
+        return
+    for device in devices:
+        for file in earlier(out / device, device, [] if steps else routes, steps, appearances):
+            file.unlink(missing_ok=True)
 
 
 def run_flutter(entries: list, environment: dict, parallel: str) -> tuple[int, bool]:
     flutter = shutil.which(environment.get("FLUTTER") or "flutter") or "flutter"
     command = [flutter, "test", "--reporter", "expanded", f"--concurrency={parallel}"]
-    if current(Path(".")):
+    if current(Path("."), flutter):
         command.append("--no-pub")
     else:
         code, failed = run_printing([flutter, "pub", "get"], environment)
@@ -133,6 +202,7 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
         raise Refused(f"{target}: the project has no {APP.as_posix()}")
     steps = environ.get("SCREENSHOT_STEPS", "")
     out.mkdir(parents=True, exist_ok=True)
+    remove_earlier(out, devices, routes, steps, appearances)
     with tempfile.TemporaryDirectory() as marks:
         environment = {**environment_of(environ), "SHOT_OUT": str(out.resolve()),
                        "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks}

@@ -24,7 +24,12 @@ typedef Open = Future<void> Function(WidgetTester tester, String screen);
 typedef Close =
     Future<void> Function(WidgetTester tester, {required bool failed});
 
-typedef _Result = ({String? failure, bool again, Set<String> shots});
+typedef _Result = ({
+  String? failure,
+  bool again,
+  Set<String> shots,
+  Tried tried,
+});
 
 class Drawing {
   Drawing(
@@ -45,8 +50,8 @@ class Drawing {
   /// The folder of this device's pictures.
   final String out;
 
-  /// The errors of the screen that is open.
-  final watch = Watch();
+  /// Gives each try the errors of its own work.
+  late final watch = Watch(device);
 
   /// Set when a try did not end even long after its time was up.
   var _hung = false;
@@ -67,7 +72,19 @@ class Drawing {
       for (final shot in result.shots) {
         say('ok   $device/$shot.png ${time.elapsedMilliseconds}ms');
       }
+      _failLater(result.tried, name, result.shots);
     }
+  }
+
+  /// The work of a screen that was drawn may still fail, after it was left.
+  void _failLater(Tried tried, String name, Set<String> shots) {
+    var said = false;
+    tried.afterwards = (error) {
+      if (said) return;
+      said = true;
+      _delete(shots);
+      say('FAIL $device/$name.png: $error (after the screen was left)');
+    };
   }
 
   void _delete(Iterable<String> names) {
@@ -78,18 +95,27 @@ class Drawing {
   }
 
   Future<_Result> _try(String path, bool dark, WayStep? step) async {
+    final tried = Tried();
     if (_hung) {
       const failure = 'not drawn: an earlier screen hung';
-      return (failure: failure, again: false, shots: <String>{});
+      return (failure: failure, again: false, shots: <String>{}, tried: tried);
     }
+    return watch.during(tried, () => _draw(tried, path, dark, step));
+  }
+
+  Future<_Result> _draw(
+    Tried tried,
+    String path,
+    bool dark,
+    WayStep? step,
+  ) async {
     final shots = <String>{};
-    watch.clear();
     String? failure;
     var overdue = false;
     var closed = false;
     try {
       await inTime(_limit, () => _open(path, dark));
-      await _take(path, dark, step, shots);
+      await _take(tried, path, dark, step, shots);
       await inTime(_limit, () => close(tester, failed: false));
       closed = true;
     } on Overdue catch (error) {
@@ -101,10 +127,15 @@ class Drawing {
     }
     if (!closed && !_hung) await _discard();
     if (!_hung) await _leave();
-    if (!overdue) failure = watch.first ?? failure;
+    if (!overdue) failure = tried.first ?? failure;
     debugDefaultTargetPlatformOverride = surface.platform;
     if (failure != null) _delete(shots);
-    return (failure: failure, again: failure != null && !overdue, shots: shots);
+    return (
+      failure: failure,
+      again: failure != null && !overdue,
+      shots: shots,
+      tried: tried,
+    );
   }
 
   /// Lets the app throw its data away after a try that failed.
@@ -121,6 +152,7 @@ class Drawing {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 100));
     tester.takeException();
+    forgetImages();
   }
 
   Future<void> _open(String path, bool dark) async {
@@ -134,13 +166,14 @@ class Drawing {
       path.startsWith('index@') ? '/${path.substring(5)}' : '/$path';
 
   Future<void> _take(
+    Tried tried,
     String path,
     bool dark,
     WayStep? step,
     Set<String> shots,
   ) async {
     Future<void> capture(String name) async {
-      await _check(name);
+      _check(tried, name);
       final file = File('$out/$name.png')..parent.createSync(recursive: true);
       // A picture appears whole or not at all.
       final part = File('${file.path}.part')
@@ -163,8 +196,8 @@ class Drawing {
   }
 
   /// What would make a picture wrong.
-  Future<void> _check(String name) async {
-    if (watch.first case final error?) throw StateError(error);
+  void _check(Tried tried, String name) {
+    if (tried.first case final error?) throw StateError(error);
     if (missingFamilies(tester) case final missing when missing.isNotEmpty) {
       throw StateError(
         'there is no font for the family "${missing.join('", "')}": its text '

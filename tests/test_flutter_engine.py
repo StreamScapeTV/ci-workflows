@@ -161,12 +161,38 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(pictures["macos/slow.png"], pictures["macos/quick.png"])
         self.assertIn("macos/spinner@declared.png", pictures)
 
+    def test_a_bad_or_endless_image_is_given_up_and_fails_no_screen(self):
+        routes = ["/bad-image", "/never", "/quick", "/plants"]
+        done, pictures = self.draw("macos", *routes, GARDEN_SCREENS=" ".join(routes))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sorted(pictures), sorted(f"macos{route}.png" for route in routes))
+        # Once for each of the two, and never for a screen after them.
+        self.assertEqual(done.stdout.count("an image does not load"), 2, done.stdout)
+
+    def test_a_late_error_fails_its_own_screen_and_not_the_next(self):
+        routes = ["/late", "/slow"]
+        done, pictures = self.draw("macos", *routes, GARDEN_SCREENS=" ".join(routes))
+        self.assertEqual(self.failures(done), ["FAIL macos/late.png"], done.stdout)
+        self.assertIn("FAIL macos/late.png: late water (after the screen was left)", done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/slow.png"])
+
+    def test_with_animations_off_images_are_waited_for_and_scrolling_is_not_slow(self):
+        done, pictures = self.draw("macos", "/slower@declared", "/quick",
+                                   GARDEN_SCREENS="/slower@declared /quick")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(pictures["macos/slower@declared.png"], pictures["macos/quick.png"])
+        steps = [{"step": 6, "route": "/busy-list", "state": "declared",
+                  "actions": [{"do": "scroll", "to": "end"}, shot("at_the_end")]}]
+        done, pictures = self.draw("macos", steps=steps, GARDEN_SCREENS="/busy-list@declared",
+                                   SHOT_ACTION_SECONDS="12")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sorted(pictures), ["macos/busy-list@declared@6-at_the_end.png"])
+
     def test_an_action_that_takes_too_long_is_named_and_not_tried_again(self):
         steps = [
             {"step": 1, "route": "/stuck", "actions": [{"do": "back"}]},
-            # Together longer than one action may take.
-            {"step": 2, "route": "/plants", "actions": [
-                {"do": "wait", "seconds": 5}, {"do": "wait", "seconds": 5}, shot("after_waiting")]},
+            # Longer than an action may take beside its own waiting.
+            {"step": 2, "route": "/plants", "actions": [{"do": "wait", "seconds": 10}, shot("after_waiting")]},
         ]
         done, pictures = self.draw("macos", steps=steps, GARDEN_SCREENS="/stuck", SHOT_ACTION_SECONDS="8")
         self.assertIn("FAIL macos/stuck.png: step 1: action 1 back: took more than 8 seconds", done.stdout)

@@ -304,6 +304,20 @@ class TargetTests(JobTest):
                 self.assertTrue(self.calls())
                 self.assert_none_of_macos()
 
+    def test_a_step_of_a_device_the_job_does_not_draw_is_dropped_unless_listed_by_number(self):
+        foreign = [{**inventory()["steps"][0], "step": step, "target": "", "device": device}
+                   for step, device in ((11, "android-phone"), (12, "ipad"))]
+        answer = inventory(devices=["iphone"], steps=[*inventory()["steps"], *foreign])
+        for options in ({}, {"scope": "missing"}, {"kind": "ui"}):
+            self.server.fake.objects.clear()
+            with self.subTest(options=options):
+                self.passed(self.job({**options, "devices": ["iphone"]}, answer=answer))
+                drawn = {step for call in self.calls() for step in call["steps"] or []}
+                self.assertEqual(drawn, {7})
+        listed = [{"step": 11, "route": "/settings", "device": "android-phone"}]
+        self.passed(self.job({"scope": "steps", "screenshot_steps": listed}, answer=answer))
+        self.assertEqual([call["steps"] for call in self.calls()], [[11]])
+
     def test_missing_becomes_empty(self):
         self.passed(self.job({"scope": "missing"}, answer=self.inventory()))
         done = self.job({"scope": "missing"}, answer=self.inventory())

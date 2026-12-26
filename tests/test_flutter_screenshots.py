@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,8 @@ import os, pathlib, sys
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(" ".join(sys.argv[1:]) + " key=" + os.environ.get("S3_GITHUB_TRANSPORT_SECRET_KEY", "none")
                 + " tz=" + os.environ.get("TZ", "none") + " lang=" + os.environ.get("LANG", "none") + "\\n")
+if sys.argv[1] == "pub" and os.environ.get("PUB_FAILS"):
+    sys.exit(1)
 if sys.argv[1] == "test":
     marks = pathlib.Path(os.environ["SHOT_DONE"])
     for entry in [a for a in sys.argv if a.endswith("_test.dart")]:
@@ -78,21 +81,55 @@ class DrawTests(unittest.TestCase):
         self.assertFalse((self.project / ".dart_tool/screenshots").exists())
 
     def test_every_machine_draws_with_the_same_clock_and_language(self):
-        self.assertEqual(self.draw("macos", "out", TZ="Europe/Berlin", LANG="", LC_ALL="").returncode, 0)
+        self.assertEqual(self.draw("macos", "out", TZ="Europe/Berlin", LANG="de_DE.UTF-8", LC_ALL="fr_FR.UTF-8").returncode, 0)
         self.assertIn("tz=UTC lang=en_US.UTF-8", self.calls())
 
     def test_packages_that_are_current_are_not_fetched_again(self):
-        (self.project / "pubspec.yaml").write_text("name: app\n")
-        (self.project / ".dart_tool").mkdir()
+        sdk = self.project / "sdk"
+        (sdk / "bin/cache").mkdir(parents=True)
+        shutil.copy2(self.env["FLUTTER"], sdk / "bin/flutter")
+        self.env["FLUTTER"] = str(sdk / "bin/flutter")
+        (sdk / "bin/cache/flutter.version.json").write_text(json.dumps({"flutterVersion": "3.0.0"}))
+        (self.project / "member").mkdir()
+        sources = [self.project / "pubspec.yaml", self.project / "member/pubspec.yaml"]
+        for source in sources:
+            source.write_text("name: app\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.project, check=True)
+        subprocess.run(["git", "add", "pubspec.yaml", "member"], cwd=self.project, check=True)
         config = self.project / ".dart_tool/package_config.json"
-        config.write_text("{}")
-        os.utime(self.project / "pubspec.yaml", (1000, 1000))
-        self.assertEqual(self.draw("macos", "out").returncode, 0)
-        self.assertNotIn("pub get", self.calls())
-        self.assertIn("--no-pub", self.calls())
-        os.utime(config, (500, 500))
-        self.assertEqual(self.draw("macos", "out").returncode, 0)
-        self.assertIn("pub get", self.calls())
+        config.parent.mkdir()
+
+        def fetched(version: str = "3.0.0", newer: Path | None = None) -> bool:
+            config.write_text(json.dumps({"flutterRoot": sdk.resolve().as_uri(), "flutterVersion": version}))
+            for source in sources:
+                os.utime(source, (1000, 1000))
+            os.utime(config, (2000, 2000))
+            if newer:
+                os.utime(newer, (3000, 3000))
+            (self.project / "calls").unlink(missing_ok=True)
+            done = self.draw("macos", "out")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual("pub get" in self.calls(), "--no-pub" not in self.calls())
+            return "pub get" in self.calls()
+
+        self.assertFalse(fetched())
+        self.assertTrue(fetched(newer=sources[1]), "a member of the workspace changed")
+        self.assertTrue(fetched(version="2.0.0"), "another SDK wrote the package config")
+
+    def test_a_run_that_never_draws_leaves_no_old_picture_where_it_would_draw(self):
+        steps = self.project / "steps.json"
+        steps.write_text(json.dumps([{"step": 7, "route": "/plants", "actions": [{"do": "shot", "name": "open"}]}]))
+        names = ["index.png", "plants.png", "plants@7-open.png", "pots@empty.png"]
+        for routes, env, gone in (((), {}, names), (("/", "/pots"), {}, ["index.png", "pots@empty.png"]),
+                                  ((), {"SCREENSHOT_STEPS": str(steps)}, ["plants@7-open.png"])):
+            with self.subTest(gone=gone):
+                folder = self.project / "out/macos"
+                folder.mkdir(parents=True, exist_ok=True)
+                for name in names:
+                    (folder / name).write_bytes(b"old")
+                done = self.draw("macos", "out", *routes, PUB_FAILS="1", **env)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertEqual(sorted(file.name for file in folder.iterdir()), sorted(set(names) - set(gone)))
 
     def test_only_the_devices_asked_for_are_drawn(self):
         self.assertEqual(self.draw("ios", "out", SCREENSHOT_DEVICES="ipad").returncode, 0)

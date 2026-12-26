@@ -42,6 +42,11 @@ class GardenApp extends StatelessWidget {
         '/slow' => const PicturePage(Duration(seconds: 3)),
         '/quick' => const PicturePage(Duration.zero),
         '/stuck' => const StuckPage(),
+        '/slower' => const PicturePage(Duration(milliseconds: 4500)),
+        '/never' => const PicturePage(null),
+        '/bad-image' => const BadImagePage(),
+        '/late' => const LatePage(),
+        '/busy-list' => const BusyListPage(),
         final name? when name.startsWith('/type/') => TypePage(
           family: name.split('/').last,
           wide: wide,
@@ -224,7 +229,7 @@ class StuckPage extends StatelessWidget {
 class PicturePage extends StatelessWidget {
   const PicturePage(this.delay, {super.key});
 
-  final Duration delay;
+  final Duration? delay;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -237,7 +242,8 @@ class PicturePage extends StatelessWidget {
 class LateImage extends ImageProvider<LateImage> {
   const LateImage(this.delay);
 
-  final Duration delay;
+  /// Null: the picture never comes.
+  final Duration? delay;
 
   @override
   Future<LateImage> obtainKey(ImageConfiguration configuration) =>
@@ -248,7 +254,9 @@ class LateImage extends ImageProvider<LateImage> {
       OneFrameImageStreamCompleter(_paint());
 
   Future<ImageInfo> _paint() async {
-    await Future<void>.delayed(delay);
+    final wait = delay;
+    if (wait == null) return Completer<ImageInfo>().future;
+    await Future<void>.delayed(wait);
     final recorder = ui.PictureRecorder();
     Canvas(recorder).drawColor(const Color(0xFF2E7D32), BlendMode.src);
     final image = await recorder.endRecording().toImage(8, 8);
@@ -260,4 +268,61 @@ class LateImage extends ImageProvider<LateImage> {
 
   @override
   int get hashCode => delay.hashCode;
+}
+
+/// Data that is no picture, which the page handles.
+class BadImagePage extends StatelessWidget {
+  const BadImagePage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: Image.memory(
+        Uint8List.fromList([1, 2, 3]),
+        errorBuilder: (_, _, _) => const Text('No picture'),
+      ),
+    ),
+  );
+}
+
+/// Work that fails two seconds after the page was opened.
+class LatePage extends StatefulWidget {
+  const LatePage({super.key});
+
+  @override
+  State<LatePage> createState() => _LatePageState();
+}
+
+class _LatePageState extends State<LatePage> {
+  @override
+  void initState() {
+    super.initState();
+    Timer(const Duration(seconds: 2), () => throw StateError('late water'));
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      const Scaffold(body: Center(child: Text('Waiting')));
+}
+
+/// A long list under a bar that never stops.
+class BusyListPage extends StatelessWidget {
+  const BusyListPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Column(
+      children: [
+        const LinearProgressIndicator(),
+        Expanded(
+          child: ListView(
+            children: const [
+              SizedBox(height: 2500),
+              Text('The end', key: Key('end')),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }

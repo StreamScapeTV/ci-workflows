@@ -17,25 +17,56 @@ const _textLimit = Duration(seconds: 30);
 final _actionSeconds =
     int.tryParse(Platform.environment['SHOT_ACTION_SECONDS'] ?? '') ?? 60;
 
+/// An image still pending after this long without any change will not come: it
+/// failed to decode and the app shows something else, or it never loads.
+const _stallTime = Duration(seconds: 5);
+
+/// The pending images that were given up on.
+var _stalled = 0;
+
+/// Drops the images of the screen that is left, the pending ones too.
+void forgetImages() {
+  imageCache
+    ..clear()
+    ..clearLiveImages();
+  _stalled = 0;
+}
+
 /// Waits until nothing moves and no image is being decoded, at most 20 seconds.
 /// An app that turned animations off (`disableAnimations` of the test's
-/// accessibility features) says that its screen may go on moving.
-Future<void> settle(WidgetTester tester) async {
+/// accessibility features) says that its screen may go on moving; it is then
+/// waited for at most [moving].
+Future<void> settle(
+  WidgetTester tester, {
+  Duration moving = const Duration(seconds: 4),
+}) async {
   final mayMove =
       tester.platformDispatcher.accessibilityFeatures.disableAnimations;
-  final limit = Duration(seconds: mayMove ? 4 : 20);
+  const limit = Duration(seconds: 20);
   final watch = Stopwatch()..start();
+  final unchanged = Stopwatch()..start();
+  var pending = imageCache.pendingImageCount;
   var quiet = 0;
   while (quiet < 3) {
     await tester.pump(const Duration(milliseconds: 60));
-    final decoding = imageCache.pendingImageCount > 0;
-    quiet = tester.binding.hasScheduledFrame || decoding ? 0 : quiet + 1;
-    if (watch.elapsed < limit) continue;
-    if (mayMove && !decoding) return;
-    throw StateError(
-      'still ${decoding ? 'loading an image' : 'moving'} after '
-      '${limit.inSeconds} seconds',
-    );
+    final moves = tester.binding.hasScheduledFrame;
+    final now = imageCache.pendingImageCount;
+    if (now != pending || (moves && !mayMove)) unchanged.reset();
+    pending = now;
+    if (now < _stalled) _stalled = now;
+    if (now > _stalled && unchanged.elapsed >= _stallTime) {
+      _stalled = now;
+      say('     an image does not load: drawn without it');
+    }
+    final loading = now > _stalled;
+    quiet = moves || loading ? 0 : quiet + 1;
+    if (mayMove && !loading && watch.elapsed >= moving) return;
+    if (quiet < 3 && watch.elapsed >= limit) {
+      throw StateError(
+        'still ${loading ? 'loading an image' : 'moving'} after '
+        '${limit.inSeconds} seconds',
+      );
+    }
   }
 }
 
@@ -153,7 +184,8 @@ Future<void> _scrollDown(WidgetTester tester, double by) async {
   final list = _list();
   if (list.evaluate().isEmpty) throw StateError('there is no list to scroll');
   await tester.drag(list.last, Offset(0, -by), warnIfMissed: false);
-  await settle(tester);
+  // A drag ends where it is let go; what still moves is not the list.
+  await settle(tester, moving: Duration.zero);
 }
 
 /// What [on] names: a test key, a text, a tooltip or a label. The list in
@@ -179,7 +211,7 @@ Future<Finder> _reachable(WidgetTester tester, String on) async {
   final found = present() ?? (throw StateError('not on screen'));
   if (found.hitTestable().evaluate().isEmpty) {
     await tester.ensureVisible(found.first);
-    await settle(tester);
+    await settle(tester, moving: Duration.zero);
   }
   final hit = found.hitTestable();
   return hit.evaluate().isEmpty ? found : hit;

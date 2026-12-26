@@ -20,13 +20,25 @@ void say(String line) => print(line);
 String firstLine(Object error) =>
     '$error'.split('\n').first.replaceFirst('Bad state: ', '');
 
+/// The errors of one try of a screen.
+class Tried {
+  final errors = <String>[];
+
+  /// What an error does once the try is over.
+  void Function(String error) afterwards = (error) =>
+      say('     error of a try that was already over: $error');
+  var _over = false;
+
+  String? get first => errors.isEmpty ? null : errors.first;
+
+  void add(String error) => _over ? afterwards(error) : errors.add(error);
+}
+
 class Watch {
-  final _errors = <String>[];
+  Watch(this.device);
 
-  /// The first error since [clear].
-  String? get first => _errors.isEmpty ? null : _errors.first;
-
-  void clear() => _errors.clear();
+  final String device;
+  Tried? _open;
 
   /// Runs [body] so that no error of the app ends the test: layout and paint
   /// errors, and those thrown by work nobody waits for. `close` can still see
@@ -34,14 +46,13 @@ class Watch {
   Future<void> run(Future<void> Function() body) async {
     final reporter = FlutterError.onError;
     FlutterError.onError = (details) {
-      _errors.add(firstLine(details.exception));
+      _add(Zone.current, firstLine(details.exception));
       reporter?.call(details);
     };
-    final binding = DrawingBinding.ensureInitialized();
     final done = Completer<void>();
-    runZonedGuarded(
+    runZoned(
       () async {
-        binding.appZone = Zone.current;
+        DrawingBinding.ensureInitialized().appZone = Zone.current;
         try {
           await body();
           done.complete();
@@ -49,17 +60,43 @@ class Watch {
           done.completeError(error, stack);
         }
       },
-      (error, _) {
-        _errors.add(firstLine(error));
-        say('     error: ${firstLine(error)}');
-      },
+      zoneSpecification: ZoneSpecification(
+        handleUncaughtError: (_, _, zone, error, _) {
+          say('     error: ${firstLine(error)}');
+          _add(zone, firstLine(error));
+        },
+      ),
     );
     try {
       await done.future;
     } finally {
-      binding.appZone = null;
+      DrawingBinding.ensureInitialized().appZone = null;
       FlutterError.onError = reporter;
     }
+  }
+
+  /// Runs a try of a screen in a zone of its own, so that what its work throws
+  /// later still has its name. It is no error zone of its own: a future of the
+  /// app that failed can be waited for from any screen.
+  Future<T> during<T>(Tried tried, Future<T> Function() body) async {
+    final binding = DrawingBinding.ensureInitialized();
+    final outer = binding.appZone;
+    final zone = Zone.current.fork(zoneValues: {#tried: tried});
+    _open = tried;
+    binding.appZone = zone;
+    try {
+      return await zone.run(body);
+    } finally {
+      tried._over = true;
+      _open = null;
+      binding.appZone = outer;
+    }
+  }
+
+  void _add(Zone zone, String error) {
+    final tried = zone[#tried] as Tried? ?? _open;
+    if (tried == null) return say('FAIL $device: $error');
+    tried.add(error);
   }
 }
 

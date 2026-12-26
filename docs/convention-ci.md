@@ -143,16 +143,19 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
 
 - Before `open` the last app is off the screen, and size, safe areas, `debugDefaultTargetPlatformOverride` and
   `platformBrightness` are set (the app follows the system theme for dark); the test text scale and accessibility features
-  are cleared. The cursor does not blink, the time zone is UTC and the locale `en_US.UTF-8` where none is set. `app.dart`
+  are cleared. The cursor does not blink, the time zone is UTC and the locale `en_US.UTF-8`. `app.dart`
   sets its own mocks: `flutter_test_config.dart` under `test/` does not reach the entries. Real HTTP requests are answered
   with 400.
 - `close(failed: false)` follows the pictures. After a failed `open`, action or `close`, `close(failed: true)` is called, so
   it must also work after a `close` that threw; then the screen gets one more try.
 - **Every error of the app fails the screen that is open**, with the first error's text: a layout or paint error, and one
-  thrown by work nobody waits for. There is no list of allowed errors.
+  thrown by work nobody waits for. There is no list of allowed errors. One that comes after its screen was left still
+  fails that screen (`FAIL ... (after the screen was left)`), not the next.
 - A picture is taken when nothing moves and no image is being decoded, within 20 seconds. A screen that moves for good (a
   progress indicator that is what the screen shows) says so in `open`, and is then taken after 4 seconds:
   `tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);`
+  An image that is still pending after 5 seconds without any change (bad data the app handles, or a load that never
+  ends) is given up with a printed line, and the screen is drawn. The image cache is emptied after each screen.
 - `open`, `close` and each action have their own time (an action 60 seconds beside its own waiting). One that runs out is
   named, and the screen is not tried again.
 - Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.
@@ -162,8 +165,11 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
   `monospace`, `Menlo`, `Courier` and the other usual fixed-width names. A screen with a family without a font fails (text a
   `CustomPainter` draws itself is not looked at). **Known limit:** a letter its font lacks is drawn as a box; the SDK has no
   font for Chinese or Japanese.
-- The checkout stays as it was: `pub get` runs only when `.dart_tool/package_config.json` is missing or older than the
-  pubspec, the lock, `l10n.yaml` or an `.arb` file (it rewrites generated localizations then).
+- The checkout stays as it was: `pub get` runs only when `.dart_tool/package_config.json` is missing, was written by
+  another Flutter SDK, or is older than a tracked pubspec, lock, `l10n.yaml` or `.arb` file (it rewrites generated
+  localizations then).
+- The pictures of an earlier run are removed where this one draws, before anything can fail.
+- A job draws no step of a device it does not draw, unless the job lists the step by number; that one fails.
 
 `FLUTTER` (default `flutter`), `SHOT_PARALLEL` (devices at once, default 2) and `SHOT_ACTION_SECONDS` (default 60) are
 read from the environment. A branch of
