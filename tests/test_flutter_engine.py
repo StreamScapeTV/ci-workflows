@@ -161,13 +161,14 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(pictures["macos/slow.png"], pictures["macos/quick.png"])
         self.assertIn("macos/spinner@declared.png", pictures)
 
-    def test_a_bad_or_endless_image_is_given_up_and_fails_no_screen(self):
+    def test_a_handled_bad_image_is_drawn_and_one_that_never_comes_fails_its_screen_alone(self):
         routes = ["/bad-image", "/never", "/quick", "/plants"]
         done, pictures = self.draw("macos", *routes, GARDEN_SCREENS=" ".join(routes))
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(sorted(pictures), sorted(f"macos{route}.png" for route in routes))
-        # Once for each of the two, and never for a screen after them.
-        self.assertEqual(done.stdout.count("an image does not load"), 2, done.stdout)
+        self.assertEqual(self.failures(done), ["FAIL macos/never.png"], done.stdout)
+        self.assertIn("FAIL macos/never.png: still loading an image after 20 seconds", done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/bad-image.png", "macos/plants.png", "macos/quick.png"])
+        # Only the handled one is given up, and nothing of either is left for a screen after it.
+        self.assertEqual(done.stdout.count("an image does not load"), 1, done.stdout)
 
     def test_a_late_error_fails_its_own_screen_and_not_the_next(self):
         routes = ["/late", "/slow"]

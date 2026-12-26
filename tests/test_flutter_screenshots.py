@@ -131,6 +131,18 @@ class DrawTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertEqual(sorted(file.name for file in folder.iterdir()), sorted(set(names) - set(gone)))
 
+    def test_a_call_removes_no_picture_of_another_appearance_or_device(self):
+        # A job calls several times into one folder: these are of an earlier call.
+        kept = ["iphone/plants@empty.png", "ipad/plants@empty@dark.png"]
+        for name in [*kept, "iphone/plants@empty@dark.png"]:
+            (self.project / "out" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.project / "out" / name).write_bytes(b"drawn before")
+        done = self.draw("ios", "out", "/plants", PUB_FAILS="1", SCREENSHOT_DEVICES="iphone",
+                         SCREENSHOT_APPEARANCES="dark")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual(sorted(file.relative_to(self.project / "out").as_posix()
+                                for file in (self.project / "out").rglob("*.png")), sorted(kept))
+
     def test_only_the_devices_asked_for_are_drawn(self):
         self.assertEqual(self.draw("ios", "out", SCREENSHOT_DEVICES="ipad").returncode, 0)
         self.assertNotIn("iphone_test.dart", self.calls())
