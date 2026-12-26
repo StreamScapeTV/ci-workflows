@@ -49,7 +49,7 @@ class Placing(Folder):
     pictures: dict = {}
 
     def later(self, record) -> bool:
-        if isinstance(record, dict) and not record.get("committed_at") and record.get("at"):
+        if isinstance(record, dict) and "committed_at" not in record and record.get("at"):
             return moment(record["at"]) > moment(self.committed_at)
         return super().later(record)
 
@@ -104,8 +104,13 @@ class Issue:
         body = self.bucket.call("GET", key)
         entry = self.index["pictures"].get(name) or {}
         claim = self.index["claims"].get(name) or {}
-        # Another commit's job may have written over the object: these bytes are then not the candidate's.
-        if claim and claim.get("commit") != self.job["head"] and entry.get("sha256") != hashlib.sha256(body).hexdigest():
+        # Another commit's job may have written over the object, or the candidate's job may have died before it wrote
+        # over that of an earlier one: these bytes are then not the candidate's.
+        entry_bytes = entry.get("sha256") == hashlib.sha256(body).hexdigest()
+        if claim.get("commit") == self.job["head"]:
+            if entry and entry.get("commit") != self.job["head"] and entry_bytes:
+                return None
+        elif claim and not entry_bytes:
             return None
         return Picture(body, {fact: facts.get(fact) for fact in upload.FACTS})
 
