@@ -343,7 +343,7 @@ class PlayPackageName(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
-    def plan(self, stages: list, own: tuple = ()) -> str:
+    def plan(self, stages: list, own: tuple = (), **more: str) -> str:
         box = Sandbox()
         for name in own:
             path = box.project / ".ci" / name
@@ -352,7 +352,7 @@ class Plan(unittest.TestCase):
             path.chmod(0o755)
         git(box.project, "add", "-A")
         commit(box, "scripts")
-        environment = {"PATH": os.environ["PATH"], "CI_OPTIONS_JSON": json.dumps({"stages": stages})}
+        environment = {"PATH": os.environ["PATH"], "CI_OPTIONS_JSON": json.dumps({"stages": stages}), **more}
         return subprocess.run([sys.executable, str(ROOT / "scripts/ci/release_artifact.py"), "plan"], cwd=box.project,
                               env=environment, capture_output=True, text=True, check=True).stdout
 
@@ -361,6 +361,8 @@ class Plan(unittest.TestCase):
         self.assertEqual(self.plan(["test", "release"]), "old=false\nat=release\n")
         self.assertEqual(self.plan(["build", "release"], ("build.sh",)), "old=false\nat=release\n")
         self.assertEqual(self.plan(["build", "release"], ("release.sh",)), "old=true\nat=release\n")
+        # a release check runs the shared script even there, so it gets the signing values of the shared release
+        self.assertEqual(self.plan(["release"], ("release.sh",), RELEASE_CHECK="true"), "old=false\nat=release\n")
         self.assertEqual(self.plan(["build", "test"]), "old=false\nat=release\n")
 
 

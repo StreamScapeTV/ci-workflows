@@ -44,9 +44,11 @@ def wanted() -> bool:
 
 
 def plan() -> str:
-    """old: the release runs as before this record (the project's own release script); at: the step that makes the file."""
+    """old: the release runs as before this record (the project's own release script, which a release check never runs); at:
+    the step that makes the file."""
     at_build = wanted() and "build" in stages() and not own_script("build")
-    return f"old={'true' if own_script('release') else 'false'}\nat={'build' if at_build else 'release'}"
+    old = own_script("release") and os.environ.get("RELEASE_CHECK") != "true"
+    return f"old={'true' if old else 'false'}\nat={'build' if at_build else 'release'}"
 
 
 def file_digest(path: Path) -> str:
