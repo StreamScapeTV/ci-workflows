@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import screenshots_names as names_of  # noqa: E402
 import screenshots_upload as upload  # noqa: E402
 from screenshots_publish import Folder, Picture  # noqa: E402
 from screenshots_state import State, StateError  # noqa: E402
@@ -42,9 +43,15 @@ def moment(value) -> datetime.datetime:
 
 class Placing(Folder):
     """Publishing into the folder of the project, where a run again must not lose the picture before: an object that
-    holds these bytes already is not copied over it."""
+    holds these bytes already is not copied over it. An old entry without a commit time is later when it was drawn
+    after the merge."""
 
     pictures: dict = {}
+
+    def later(self, record) -> bool:
+        if isinstance(record, dict) and not record.get("committed_at") and record.get("at"):
+            return moment(record["at"]) > moment(self.committed_at)
+        return super().later(record)
 
     def publish(self, pictures: dict, removals=lambda _index: []):
         self.pictures = pictures
@@ -65,9 +72,15 @@ class Issue:
         self.failed: list = []
 
     def candidate(self, name: str) -> bool:
-        """A picture of the merged candidate, as its entry, or the claim of a job that died, says."""
-        record = self.index["pictures"].get(name) or self.index["claims"].get(name) or {}
-        return bool(self.job["commit"]) and record.get("commit") == self.job["head"]
+        """A picture of the merged candidate, as its entry, or the claim of a job that died before its entry, says."""
+        entry, claim = self.index["pictures"].get(name) or {}, self.index["claims"].get(name) or {}
+        claimed = claim.get("commit") == self.job["head"] and not claim.get("remove")
+        return bool(self.job["commit"]) and (entry.get("commit") == self.job["head"] or claimed)
+
+    def facts(self, name: str) -> dict | None:
+        """Those of the candidate's entry; of a claim alone, those its name gives."""
+        entry = self.index["pictures"].get(name) or {}
+        return entry if entry.get("commit") == self.job["head"] else names_of.facts_of(name)
 
     def drawn_later(self, name: str, index: dict) -> bool:
         """Drawn, or about to be, after the issue was closed: it was opened again."""
@@ -82,8 +95,7 @@ class Issue:
         if not entry:
             return False
         same = entry.get("commit") == folder.commit and entry.get("sha256") == picture.sha256
-        later = str(entry.get("committed_at") or "") > folder.committed_at
-        return (same or later) and self.bucket.head(f"{folder.current}/{name}", True) is not None
+        return (same or folder.later(entry)) and self.bucket.head(f"{folder.current}/{name}", True) is not None
 
     def take(self, name: str, facts: dict) -> Picture | None:
         key = f"{self.current}/{name}"
@@ -105,11 +117,16 @@ class Issue:
         main = folder.read()[0]
         done, pictures = set(), {}
         for name in names:
-            # A claim alone has no facts: the picture of the same name has the same ones.
-            facts = self.index["pictures"].get(name) or main["pictures"].get(name)
-            picture = facts and self.take(name, facts)
+            facts = self.facts(name)
+            if facts is None:
+                if self.bucket.head(f"{self.current}/{name}", False) is None:
+                    done.add(name)
+                else:
+                    self.failed.append(f"{self.device}/{name}: its name does not say what it shows")
+                continue
+            picture = self.take(name, facts)
             if picture is None:
-                done.add(name)  # never listed, or gone already: there is nothing to place
+                done.add(name)  # gone already, or written over by another commit: not the candidate's
             elif self.placed(folder, name, picture, main):
                 done.add(name)
             else:

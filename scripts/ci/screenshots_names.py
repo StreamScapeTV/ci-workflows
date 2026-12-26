@@ -48,6 +48,26 @@ def picture_name(route: str | None, action: str = "page", state: str | None = No
     return f"{folders}/{named}{rest}" if folders else f"{named}{rest}"
 
 
+def facts_of(name: str) -> dict | None:
+    """What ``picture_name`` made this name of; None when it made no such name."""
+    folders, _, last = name.rpartition("/")
+    parts = last.removesuffix(".png").split("__")
+    facts = {"route": None if folders == "_no-route" else f"/{folders}", "state": None, "step": None,
+             "action": parts[1] if len(parts) > 1 else "", "appearance": "light"}
+    for part in parts[2:]:
+        if part.startswith("state-"):
+            facts["state"] = part[6:].replace("~", "_")
+        elif part.startswith("step-") and part[5:].isdigit():
+            facts["step"] = int(part[5:])
+        elif part == "dark":
+            facts["appearance"] = "dark"
+    try:
+        made = picture_name(**facts, walk=parts[-1] == "walk")
+    except ValueError:
+        return None
+    return facts if made == name else None
+
+
 def is_cut(name: str) -> bool:
     return "~cut-" in name.rsplit("/", 1)[-1]
 
