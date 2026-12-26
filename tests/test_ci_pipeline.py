@@ -106,8 +106,9 @@ class WorkflowStructure(unittest.TestCase):
         for op in ("build", "test"):
             self.assertIn(f"ci_pipeline_stage.sh run {op}", by_name[f"Run {op}"]["run"])
         self.assertIn("ci_pipeline_stage.sh wait lint", by_name["Wait for lint"]["run"])
-        release = [i for i, n in enumerate(order) if n.startswith("Release")]
-        self.assertTrue(release and min(release) > test, "the release steps come after build and test")
+        # an image release builds before the tests (NS-51.8); what publishes comes after them
+        publish = [i for i, n in enumerate(order) if n.startswith("Release: publish")]
+        self.assertTrue(publish and min(publish) > test, "publishing comes after build and test")
 
     def test_the_gates_of_the_order(self):
         by_name = {step["name"]: step["if"] for step in steps() if "if" in step}
