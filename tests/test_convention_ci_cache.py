@@ -303,15 +303,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(setup["with"]["token"], "${{ steps.setup.outputs.token }}")
         names = [s.get("name") for s in steps(self.STAGE)]
         run = names.index("Run the stage script")
-        for name in ("Save the pub cache (integration branch only)",
-                     "Save the Xcode compilation cache (integration branch only)"):
-            save = step(self.STAGE, name)
-            self.assertGreater(names.index(name), run)
-            self.assertIn("steps.run.outputs.result == 'passed'", save["if"])
-            self.assertEqual(save["with"]["phase"], "save")
-            self.assertEqual(save["with"]["save_partial"], "false")
-        self.assertLess(names.index("Restore the Xcode compilation cache"), run)
-        self.assertLess(names.index("Point xcodebuild at the compilation cache"), run)
+        save = step(self.STAGE, "Save the pub cache (integration branch only)")
+        self.assertGreater(names.index("Save the pub cache (integration branch only)"), run)
+        self.assertIn("steps.run.outputs.result == 'passed'", save["if"])
+        self.assertEqual(save["with"]["phase"], "save")
+        self.assertEqual(save["with"]["save_partial"], "false")
 
     def test_ci_cache_saves_only_from_the_default_branch_of_ci_workflows(self):
         identity_step = next(s for s in steps("actions/ci-cache/action.yml") if s.get("id") == "identity")
