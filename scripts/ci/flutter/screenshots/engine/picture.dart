@@ -56,9 +56,38 @@ class Drawing {
   /// Set when a try did not end even long after its time was up.
   var _hung = false;
 
-  /// Draws the screen at [path], or does [step] there, and says what came of
-  /// it.
-  Future<void> draw(String path, {required bool dark, WayStep? step}) async {
+  /// Opens the screen at [path] without taking a picture, for [body] to read;
+  /// the failure, else null. `close` hears `failed`: nothing is to be checked.
+  Future<String?> visit(
+    String path,
+    bool dark,
+    Future<void> Function() body,
+  ) async {
+    if (_hung) return 'not read: an earlier screen hung';
+    final tried = Tried();
+    return watch.during(tried, () async {
+      String? failure;
+      var overdue = false;
+      try {
+        await inTime(_limit, () => _open(path, dark));
+        await inTime(_limit, body);
+      } on Overdue catch (error) {
+        failure = error.message;
+        overdue = true;
+        _hung = error.hung;
+      } catch (error) {
+        failure = firstLine(error);
+      }
+      if (!_hung) await _discard();
+      if (!_hung) await _leave();
+      debugDefaultTargetPlatformOverride = surface.platform;
+      return overdue ? failure : tried.first ?? failure;
+    });
+  }
+
+  /// Draws the screen at [path], or does [step] there, says what came of it,
+  /// and whether it was drawn.
+  Future<bool> draw(String path, {required bool dark, WayStep? step}) async {
     final name = dark ? darkPath(path) : path;
     final of = step == null ? '' : 'step ${step.step}: ';
     final time = Stopwatch()..start();
@@ -68,12 +97,14 @@ class Drawing {
     if (result.again && !_hung) result = await _try(path, dark, step);
     if (result.failure case final failure?) {
       say('FAIL $device/$name.png: $of$failure');
+      return false;
     } else {
       for (final shot in result.shots) {
         say('ok   $device/$shot.png ${time.elapsedMilliseconds}ms');
       }
       _failLater(result.tried, name, of, result.shots);
     }
+    return true;
   }
 
   /// The work of a screen that was drawn may still fail, after it was left.

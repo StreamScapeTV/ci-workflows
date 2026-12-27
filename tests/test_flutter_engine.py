@@ -124,6 +124,56 @@ class EngineTests(unittest.TestCase):
         self.assertNotEqual(narrow["monospace"], wide["monospace"])
         self.assertEqual(narrow["Menlo"], narrow["monospace"])
 
+    def scan(self, target: str, *routes: str, **env):
+        file = Path(tempfile.mkdtemp(dir=self.work)) / "discovery.json"
+        done, pictures = self.draw(target, *routes, SCREENSHOT_DISCOVERY=str(file),
+                                   GARDEN_SCREENS="/controls /controls@empty", **env)
+        return done, pictures, json.loads(file.read_text())["devices"]
+
+    def test_a_scan_lists_the_controls_of_each_screen_and_state_and_taps_nothing(self):
+        done, pictures, found = self.scan("android", "/controls", "/controls@empty",
+                                          SCREENSHOT_APPEARANCES="light dark")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(pictures), 8)
+        # Once for each screen and state of a device, not once for each appearance.
+        self.assertEqual(sum(line.startswith("scan android-phone/controls") and line.endswith("ms")
+                             for line in done.stdout.splitlines()), 2, done.stdout)
+        route = {r["route"]: r for r in found["android-phone"]["routes"]}["/controls"]
+        controls = {(c["control"], c["state"]) for c in route["controls"]}
+        # A wrapper's identifier, else the test key; the switch is there only after a scroll. The navigation bar is of
+        # Home alone, and the framework's back button has no name.
+        self.assertEqual(controls, {("water", ""), ("feed", ""), ("delete-plant", ""), ("remind", "scroll-1"),
+                                    ("add", "empty")}, done.stdout)
+        self.assertEqual({u["control"]: u["why"] for u in route["unreached"]},
+                         {"water": "not_safe", "feed": "disabled", "delete-plant": "not_safe", "remind": "not_safe",
+                          "add": "not_safe"})
+        # Nameless and the back button, on the screen and on its empty state.
+        self.assertEqual(route["unnamed"], 3, done.stdout)
+        self.assertEqual(route["title"], "Controls")
+        self.assertFalse(found["android-phone"]["complete"])
+        _, _, again = self.scan("android", "/controls", "/controls@empty", SCREENSHOT_APPEARANCES="light dark")
+        self.assertEqual(again, found)
+
+    def test_a_scan_of_the_whole_app_is_complete_only_when_every_screen_was_read(self):
+        done, _, found = self.scan("macos")
+        self.assertEqual(done.returncode, 1, done.stdout)  # /broken
+        self.assertFalse(found["macos"]["complete"])
+        file = self.app / "tools/screenshots/app.dart"
+        source = file.read_text()
+        self.addCleanup(file.write_text, source)
+        file.write_text(source.replace("  '/broken',\n", ""))
+        done, _, found = self.scan("macos")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(found["macos"]["complete"], done.stdout)
+        routes = {r["route"]: r for r in found["macos"]["routes"]}
+        self.assertIn("/controls", routes)
+
+    def test_a_step_taps_a_control_by_its_semantics_identifier(self):
+        done, pictures = self.draw("macos", steps=[{"step": 1, "route": "/controls", "actions": [
+            {"do": "tap", "on": "water"}, shot("tap_water")]}], GARDEN_SCREENS="/controls")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(sorted(pictures), ["macos/controls@1-tap_water.png"])
+
     def test_the_actions_of_steps_give_their_shots(self):
         steps = [
             {"step": 1, "route": "/", "actions": [

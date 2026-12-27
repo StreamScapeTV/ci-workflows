@@ -6,7 +6,8 @@ with one entry file for each device, ``flutter test`` draws them (no device or s
 ``--supports`` prints the options of a screenshots job it can do. ``--list TARGET`` prints the app's screens of the
 target as JSON ``[{route, state, devices}]`` and draws nothing: the engine asks ``app.dart`` for each device and writes
 the names down; what ``flutter`` says goes to stderr. It reads SCREENSHOT_STEPS, SCREENSHOT_DEVICES and
-SCREENSHOT_APPEARANCES, and SCREENSHOT_FROM_INVENTORY (set: a route or step no screen has is a line ``not drawn:``, not
+SCREENSHOT_APPEARANCES, SCREENSHOT_DISCOVERY (set: the controls of the drawn screens are read too and
+written to that file, ``scan.py``), and SCREENSHOT_FROM_INVENTORY (set: a route or step no screen has is a line ``not drawn:``, not
 a failure); FLUTTER (default: flutter), SHOT_PARALLEL (devices drawn at once, default 2) and
 SHOT_ACTION_SECONDS (the time of one action beside its own waiting, default 60). Every screen
 that fails is a line ``FAIL <device>/<name>: <why>`` and the exit code is then not 0; the other pictures stay.
@@ -28,8 +29,10 @@ from urllib.request import url2pathname
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 from screenshots_scope import TARGET_DEVICES  # noqa: E402
+sys.path.insert(0, str(HERE))
+import scan  # noqa: E402
 
-SUPPORTS = "missing routes steps devices appearances list"
+SUPPORTS = "missing routes steps devices appearances list discover"
 APP = Path("tools/screenshots/app.dart")
 FOLDER = Path(".dart_tool/screenshots")
 ENTRY = """// @dart=3.10
@@ -244,14 +247,20 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
     steps = environ.get("SCREENSHOT_STEPS", "")
     out.mkdir(parents=True, exist_ok=True)
     remove_earlier(out, devices, routes, steps, appearances)
-    with tempfile.TemporaryDirectory() as marks:
+    discovery = environ.get("SCREENSHOT_DISCOVERY")
+    with tempfile.TemporaryDirectory() as marks, tempfile.TemporaryDirectory() as read:
         environment = {**environment_of(environ), "SHOT_OUT": str(out.resolve()),
                        "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks}
+        if discovery:
+            environment["SHOT_SCAN"] = read
         try:
             code, failed = run_flutter(write_engine(devices), environment, environ.get("SHOT_PARALLEL") or "2")
         finally:
             shutil.rmtree(FOLDER, ignore_errors=True)
         missed, absent, left = unmet(Path(marks), devices, [] if steps else routes, appearances)
+        if discovery:
+            finished = [device for device in devices if Path(marks, device).exists()]
+            scan.write(Path(discovery), Path(read), devices, finished, asked_all=not steps and not routes)
     if environ.get("SCREENSHOT_FROM_INVENTORY"):
         # Asked for by the inventory, which also holds the screens of code that is not merged yet.
         for line in absent:

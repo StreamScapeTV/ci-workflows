@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'devices.dart';
 import 'picture.dart';
+import 'scan.dart';
 import 'screens.dart';
 import 'steps.dart';
 import 'watch.dart';
@@ -26,7 +27,8 @@ typedef SizedScreens =
 
 /// Draws the pictures of [device]: every screen, the routes asked for, or the
 /// steps of a walkthrough, as the environment of `draw.py` says. With
-/// `SHOT_LIST` only the names of its screens are written into that folder.
+/// `SHOT_LIST` only the names of its screens are written into that folder, and
+/// with `SHOT_SCAN` the controls of the screens that are drawn into that one.
 void drawDevice(
   String device, {
   required Screens screens,
@@ -68,6 +70,9 @@ void drawDevice(
     final named = words(environment['SCREENSHOT_APPEARANCES']).toSet();
     final steps = readStepsAt(environment['SCREENSHOT_STEPS']);
     final run = _Run(drawing, named.isEmpty ? null : named, environment);
+    if (environment['SHOT_SCAN'] case final String folder) {
+      run.scan = Scan(File('$folder/$device'));
+    }
     await drawing.watch.run(
       () => steps == null
           ? run.tour(screens, words(environment['SHOT_ROUTES']))
@@ -103,6 +108,9 @@ class _Run {
   final Set<String>? appearances;
   final Map<String, String> environment;
 
+  /// Set when the controls of the screens are read too.
+  Scan? scan;
+
   /// Every screen, or those the [routes] ask for.
   Future<void> tour(Screens screens, List<String> routes) async {
     final listed = paths(_listed(screens));
@@ -120,12 +128,29 @@ class _Run {
         looks.addAll(looksOf(path, appearances, dark: asked.dark));
       }
     }
+    // Each screen is read once: in light when it is drawn in both.
+    final light = {
+      for (final look in looks)
+        if (!look.dark) look.path,
+    };
     for (final look in looks) {
-      await drawing.draw(look.path, dark: look.dark);
+      final drawn = await drawing.draw(look.path, dark: look.dark);
+      if (look.dark && light.contains(look.path)) {
+        if (!drawn) scan?.whole = false;
+      } else if (drawn) {
+        await scan?.read(drawing, look.path, dark: look.dark);
+      } else {
+        scan?.whole = false;
+      }
     }
+    scan?.write();
   }
 
   Future<void> walk(Screens screens, List<WayStep> steps) async {
+    // Steps change their screens; a scan reads the screens of a tour alone.
+    scan
+      ?..whole = false
+      ..write();
     final listed = paths(_listed(screens));
     for (final step in steps) {
       mark('asked-${step.step}');
@@ -156,6 +181,7 @@ class _Run {
         found.add(routePath(screen));
       } else {
         say('FAIL ${drawing.device}/$screen: not a route with its state');
+        scan?.whole = false;
       }
     }
     return found;
