@@ -2,8 +2,8 @@
 
 The project's script writes the file SCREENSHOT_DISCOVERY names:
 ``{"devices": {"<device>": {"complete": true, "routes": [{"route", "title", "controls": [{"control", "state", "kind"}],
-"unreached": [{"control", "why"}]}]}}}``. An entry Agent State cannot store is left out and named; one of them would
-refuse the whole report.
+"unreached": [{"control", "why"}], "unnamed"}]}}}``. ``unnamed``, how many controls of the route have no name, is 0
+when left out. An entry Agent State cannot store is left out and named; one of them would refuse the whole report.
 """
 from __future__ import annotations
 
@@ -42,6 +42,17 @@ def unreached_of(listed, where: str, problems: list) -> list:
     return found
 
 
+def unnamed_of(item: dict, where: str, problems: list) -> dict:
+    """The key only when the script gave it: an Agent State without the field takes the report all the same."""
+    if "unnamed" not in item:
+        return {}
+    count = item["unnamed"]
+    if type(count) is not int or count < 0:
+        problems.append(f"{where}: unnamed is not a whole number of 0 or more: {count!r}")
+        return {}
+    return {"unnamed": count}
+
+
 def route_of(item: dict, device: str, problems: list) -> dict | None:
     route = item.get("route")
     if not isinstance(route, str) or not names.ROUTE.fullmatch(route) or len(route.encode()) > names.MAX_ROUTE:
@@ -51,7 +62,8 @@ def route_of(item: dict, device: str, problems: list) -> dict | None:
     titled = isinstance(title, str) and len(title.encode()) <= MAX_TITLE
     return {"route": route, **({"title": title} if titled else {}),
             "controls": controls_of(item.get("controls") or [], where, problems),
-            "unreached": unreached_of(item.get("unreached") or [], where, problems)}
+            "unreached": unreached_of(item.get("unreached") or [], where, problems),
+            **unnamed_of(item, where, problems)}
 
 
 def read_discovery(file: Path, devices: list | None, problems: list) -> dict:
@@ -72,7 +84,8 @@ def read_discovery(file: Path, devices: list | None, problems: list) -> dict:
 
 
 def merge(total: dict, found: dict) -> None:
-    """Add what one more call of the script found: each route and control once."""
+    """Add what one more call of the script found: each route and control once, and of ``unnamed``, which names no
+    control, the larger number."""
     for device, value in found.items():
         whole = total.setdefault(device, {"complete": True, "routes": []})
         whole["complete"] = whole["complete"] and value["complete"]
@@ -84,6 +97,8 @@ def merge(total: dict, found: dict) -> None:
                 continue
             for part in ("controls", "unreached"):
                 known[part] += [item for item in route[part] if item not in known[part]]
+            if "unnamed" in route:
+                known["unnamed"] = max(known.get("unnamed", 0), route["unnamed"])
 
 
 def result(commit: str, committed_at: str, devices: dict, pictures: list, stock: dict | None,
