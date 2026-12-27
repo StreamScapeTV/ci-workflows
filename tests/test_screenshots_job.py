@@ -41,7 +41,7 @@ names = []
 if steps is None:
     names = [("index" + r[1:]) if r == "/" or r.startswith("/@") else r.lstrip("/") for r in routes or ["/", "/settings"]]
 for step in steps or []:
-    name = step["route"].split("@")[0].strip("/") or "index"
+    name = step["route"].replace("@dark", "").strip("/") or "index"
     shots = [a["name"] for a in step.get("actions", []) if a["do"] == "shot"]
     names += [f"{name}@{step['step']}-{shot}" for shot in shots] or [name]
 for device in devices:
