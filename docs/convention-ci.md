@@ -123,7 +123,10 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
   its state as `@<state>`). `do` of an action is `tap`, `long_press`, `type`, `scroll`, `swipe`, `back`, `wait` or `shot`
   (NS-55.8). An action that finds nothing fails its step and is named in the `FAIL` line.
 - `SCREENSHOT_DISCOVERY` (set for a scan, NS-55.12): the script writes this file, `{"devices": {"<device>": {"complete":
-  true, "routes": [{"route", "title", "controls": [{"control", "state", "kind"}], "unreached": [{"control", "why"}]}]}}}`.
+  true, "routes": [{"route", "title", "controls": [{"control", "state", "kind"}], "unreached": [{"control", "why"}], "unnamed"}]}}}`.
+  `unnamed` is a whole number of 0 or more: the controls of the route, over all its states, that have no accessibility
+  id to list; 0 when left out. The report carries it only when the script gave it, and a route that several runs scan
+  counts once, with the larger number.
   A control is its accessibility id (`A-Z a-z 0-9 _ . -`, at most 128), `kind` `ui` or `feature`, `why` one of `hidden`,
   `disabled`, `needs_permission`, `not_safe`, `not_reached`. The script taps only controls it marks as safe (navigation,
   tabs, open and close), never one that deletes, sends, pays or signs out, nor one it does not know; it lists such a
