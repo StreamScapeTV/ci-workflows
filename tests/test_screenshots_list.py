@@ -33,7 +33,6 @@ class ListTests(JobTest):
         (self.source / "list").write_text(screens if isinstance(screens, str) else json.dumps(screens))
 
     def run_job(self, options=None, answer=None) -> list:
-        (self.ci_out / "calls").unlink(missing_ok=True)
         self.passed(self.job(options, answer=answer))
         return self.calls()
 
