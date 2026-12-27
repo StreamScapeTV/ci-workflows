@@ -16,13 +16,20 @@ from tests.test_screenshots import ROOT, SECRET, StandInTest
 DRAW = ROOT / "scripts/ci/flutter/screenshots/draw.py"
 # Records its calls, leaves the marks of the engine and writes one picture for each device.
 FLUTTER = f"""#!{sys.executable}
-import os, pathlib, sys
+import json, os, pathlib, sys
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(" ".join(sys.argv[1:]) + " key=" + os.environ.get("S3_GITHUB_TRANSPORT_SECRET_KEY", "none")
                 + " tz=" + os.environ.get("TZ", "none") + " lang=" + os.environ.get("LANG", "none") + "\\n")
 if sys.argv[1] == "pub" and os.environ.get("PUB_FAILS"):
     sys.exit(1)
-if sys.argv[1] == "test":
+if sys.argv[1] == "test" and os.environ.get("SHOT_LIST"):
+    for entry in [a for a in sys.argv if a.endswith("_test.dart")]:
+        device = pathlib.Path(entry).name.removesuffix("_test.dart").replace("_", "-")
+        screens = ["index", "plants/[id]@empty"] + (["garden"] if device == "ipad" else [])
+        if device != os.environ.get("BREAKS"):
+            pathlib.Path(os.environ["SHOT_LIST"], device).write_text(json.dumps(screens))
+    print("flutter says something")
+elif sys.argv[1] == "test":
     marks = pathlib.Path(os.environ["SHOT_DONE"])
     for entry in [a for a in sys.argv if a.endswith("_test.dart")]:
         device = pathlib.Path(entry).name.removesuffix("_test.dart").replace("_", "-")
@@ -71,8 +78,21 @@ class DrawTests(unittest.TestCase):
 
     def test_it_says_what_it_supports_and_runs_nothing(self):
         done = self.draw("--supports")
-        self.assertEqual((done.returncode, done.stdout), (0, "missing routes steps devices appearances\n"))
+        self.assertEqual((done.returncode, done.stdout), (0, "missing routes steps devices appearances list\n"))
         self.assertEqual(self.calls(), "")
+
+    def test_the_list_names_each_screen_with_its_devices_and_draws_nothing(self):
+        done = self.draw("--list", "ios", SCREENSHOT_DEVICES="iphone")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads(done.stdout), [
+            {"route": "/", "state": None, "devices": ["iphone", "ipad"]},
+            {"route": "/plants/[id]", "state": "empty", "devices": ["iphone", "ipad"]},
+            {"route": "/garden", "state": None, "devices": ["ipad"]}])
+        self.assertIn("flutter says something", done.stderr)
+        self.assertFalse((self.project / ".dart_tool/screenshots").exists())
+        self.assertEqual(list(self.project.rglob("*.png")), [])
+        broken = self.draw("--list", "ios", BREAKS="ipad")
+        self.assertEqual((broken.returncode, broken.stdout), (1, ""))
 
     def test_it_draws_the_devices_of_the_target_and_takes_its_folder_away(self):
         done = self.draw("ios", "out")

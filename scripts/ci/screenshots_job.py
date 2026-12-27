@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The screenshots stage (Agent State NS-55): screenshots_job.py TARGET [DRAWING], in the project's checkout.
 
-One read of Agent State, the runs of the drawing script that the job's options name, the upload of the pictures, one
-report. The drawing script is DRAWING (the shared one of the kind) when the project has tools/screenshots/app.dart, else
+One read of Agent State, the list of the app's own screens, the runs of the drawing script that the job's options name,
+the upload of the pictures, one report. The drawing script is DRAWING (the shared one of the kind) when the project has tools/screenshots/app.dart, else
 the project's tools/screenshots.sh. The keys of Agent State and of the bucket are for this process alone: the drawing
 script and all it starts, the project's code too, get none of them. Exit 78 without a drawing script.
 """
@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import screenshots_capture as capture  # noqa: E402
+import screenshots_list as applist  # noqa: E402
 import screenshots_scope as scope  # noqa: E402
 import screenshots_upload as upload  # noqa: E402
 from screenshots_state import State, StateError  # noqa: E402
@@ -159,8 +160,21 @@ def upload_pictures(job, out: Path, project: str, commit: str, issue: str, whole
     return True, done.pictures
 
 
-def report(state: State, commit: str, found: dict, pictures: list, stock: dict | None) -> None:
-    reply = state.report(capture.result(commit, upload.commit_time(commit), found, pictures, stock))
+def counted(job, project: str, commit: str, supports: set, environ) -> tuple[dict | None, dict | None]:
+    """(``stock``, ``screens``) of the report, both from one read of the index files after the upload."""
+    bucket = upload.Bucket(environ)
+    indexes = upload.newest(bucket, project)
+    if indexes is None:
+        return None, None
+    stock = upload.stock(bucket, project, indexes)
+    if job.listed is None:
+        return stock, None
+    return stock, {"commit": commit, "at": stock["at"], "supports": sorted(supports),
+                   "devices": applist.numbers(job, indexes)}
+
+
+def report(state: State, commit: str, found: dict, pictures: list, stock: dict | None, screens: dict | None) -> None:
+    reply = state.report(capture.result(commit, upload.commit_time(commit), found, pictures, stock, screens))
     print(f"screenshots: reported {reply.get('pictures')} pictures, {reply.get('routes_added')} new routes, "
           f"{reply.get('steps_added')} new steps, {reply.get('unreached')} controls not reached")
 
@@ -174,19 +188,23 @@ def options_of(environ) -> dict:
 
 
 def read_job(drawing: list, target: str, environ) -> tuple:
-    """The one read and the job it describes, refused before anything runs when the project cannot do it."""
+    """The one read, the job it describes and what the script supports, refused before anything runs when the project
+    cannot do it. The app's own screens are listed for a job that reports the integration branch."""
     state = State.from_env(environ)
     inventory = state.inventory() if state else None
     job = scope.Job(options_of(environ), target, environ.get("CI_TEST_SELECTORS", "").split(), inventory)
     needed = job.needs()
-    if unsupported := needed and needed - supported(drawing, environ):
+    supports = supported(drawing, environ) if needed or state else set()
+    if unsupported := needed - supports:
         name = Path(drawing[-1]).name
         raise scope.Refused(f"{name} does not support: {', '.join(sorted(unsupported))} (see `{name} --supports`)")
-    return state, job
+    if state and "list" in supports and not job.empty() and "screenshot_issue" not in job.options:
+        job.listed = applist.read(drawing, target, project_environ(environ, {}))
+    return state, job, supports
 
 
 def run(drawing: list, target: str, environ) -> int:
-    state, job = read_job(drawing, target, environ)
+    state, job, supports = read_job(drawing, target, environ)
     text = environ.get("CI_OPTIONS_JSON", "")
     project = job.inventory["project"] if job.inventory else upload.project_name("", text)
     issue, commit = upload.issue_key("", text), upload.git("rev-parse", "HEAD")
@@ -210,7 +228,7 @@ def run(drawing: list, target: str, environ) -> int:
         uploaded, pictures = upload_pictures(job, out, project, commit, issue, whole, environ)
         passed = passed and uploaded
     if state:
-        report(state, commit, found, pictures, upload.stock(upload.Bucket(environ), project))
+        report(state, commit, found, pictures, *counted(job, project, commit, supports, environ))
     return 0 if passed else 1
 
 

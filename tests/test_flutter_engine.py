@@ -68,6 +68,16 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(struct.unpack(">II", pictures["ipad/index.png"][16:24]), (2388, 1668))
         self.assertNotEqual(pictures["iphone/plants.png"], pictures["iphone/plants@empty.png"])
 
+    def test_the_list_names_the_screens_of_app_dart_and_draws_nothing(self):
+        done = subprocess.run([sys.executable, str(DRAW), "--list", "ios"], cwd=self.app, capture_output=True,
+                              text=True, timeout=900)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        listed = {(s["route"], s["state"]): s["devices"] for s in json.loads(done.stdout)}
+        self.assertEqual(listed["/", None], ["iphone", "ipad"])
+        self.assertEqual(listed["/plants", "empty"], ["iphone", "ipad"])
+        self.assertEqual(listed["/tablet", None], ["ipad"])
+        self.assertFalse((self.app / ".dart_tool/screenshots").exists())
+
     def test_routes_in_the_appearances_asked_for_and_dark_looks_dark(self):
         done, pictures = self.draw("macos", "/plants", SCREENSHOT_APPEARANCES="light dark")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

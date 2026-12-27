@@ -4,6 +4,7 @@
 /// there are and opens them; this does the rest.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -24,7 +25,8 @@ typedef SizedScreens =
     List<String> Function(String device, {Size size, TargetPlatform platform});
 
 /// Draws the pictures of [device]: every screen, the routes asked for, or the
-/// steps of a walkthrough, as the environment of `draw.py` says.
+/// steps of a walkthrough, as the environment of `draw.py` says. With
+/// `SHOT_LIST` only the names of its screens are written into that folder.
 void drawDevice(
   String device, {
   required Screens screens,
@@ -53,6 +55,16 @@ void drawDevice(
       out: '${environment['SHOT_OUT']}/$device',
     );
     drawing.surface.apply(tester);
+    if (environment['SHOT_LIST'] case final String folder) {
+      final listing = _Run(drawing, null, environment);
+      File('$folder/$device').writeAsStringSync(
+        jsonEncode(listing.paths(listing._listed(screens)).toList()),
+      );
+      drawing.surface.reset(tester);
+      debugDisableShadows = shadows;
+      EditableText.debugDeterministicCursor = cursor;
+      return;
+    }
     final named = words(environment['SCREENSHOT_APPEARANCES']).toSet();
     final steps = readStepsAt(environment['SCREENSHOT_STEPS']);
     final run = _Run(drawing, named.isEmpty ? null : named, environment);

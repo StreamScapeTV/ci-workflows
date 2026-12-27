@@ -73,7 +73,11 @@ on GitHub the request id), `AGENT_STATE_URL` and `AGENT_STATE_KEY` it reads once
 uploads and reports once (`report_capture`: the pictures that were uploaded, with their sha256 and size, and what a scan
 found). The report, and that of files uploaded from a machine, also carries `stock`: the pictures in the bucket by device
 and appearance, counted from the index of each device folder after the upload (NS-55.13); it is left out when an index
-cannot be read. A refused read or report fails the job with its reason. Without them (an older client) it draws and uploads as
+cannot be read. With a script that has `list`, the report also carries `screens`, counted from the same index files:
+`{commit, at, supports, devices: {<device>: {total, light: {missing}, dark: {missing}}}}`, `total` the screens the app
+lists for the device and `missing` those without a picture of their own after this job. It names the devices of this job
+alone, so Agent State keeps the numbers of the others. A job of an issue (`screenshot_issue`) and one of a script without
+`list` carry none. A refused read or report fails the job with its reason. Without them (an older client) it draws and uploads as
 before, and the scope `missing` and `discover` are refused. The client hands the key to a script that names
 `AGENT_STATE_KEY`, which each `<kind>/screenshots.sh` does.
 
@@ -86,7 +90,7 @@ before, and the scope `missing` and `discover` are refused. The client hands the
 | `full` | one without routes (every screen); with a job then one with the steps that have actions, and those with a state whose picture the first run did not write |
 | `routes` | one with the routes asked for (`options.test_selectors`) |
 | `steps` (also of an issue or walk) | one with the steps in `SCREENSHOT_STEPS` |
-| `missing` | only what has no picture in the index: runs with those routes or steps and those devices and appearances; none when nothing is missing ("nothing to draw") |
+| `missing` | only what has no picture in the index: runs with those routes or steps and those devices and appearances; none when nothing is missing ("nothing to draw"). With `list` the screens are those the app lists and the routes of Agent State that the app does not name; a step without actions whose screen is drawn takes that picture |
 
 A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
 steps are all of other targets (a run of every screen still draws what the project's script draws).
@@ -103,10 +107,16 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
 (exit 78). `TARGET` is `options.product_target`, else `android` (flutter, gradle) or `ios` (xcode). It gets no key.
 
 - `--supports`: the script prints, separated by spaces or lines, what it can do of `missing`, `routes`, `steps`,
-  `devices`, `appearances`, `discover`, and exits 0 without drawing. A script whose text does not contain `--supports` is
+  `devices`, `appearances`, `discover`, `list`, and exits 0 without drawing. A script whose text does not contain `--supports` is
   not asked and counts as `routes steps`. A job that needs a word the script does not print is refused before anything is
   drawn: `missing` (the script draws exactly the routes or steps, devices and appearances it is given), `devices` (the
   job's devices are fewer than the target's), `appearances` (anything but `light` alone), `discover`, `routes` and `steps`.
+- `--list TARGET` (a script that names `list` in `--supports`): prints to stdout nothing but the app's own screens of the
+  target as JSON, and draws nothing:
+  `[{"route": "/plants", "state": null, "devices": ["iphone", "ipad"]}, {"route": "/plants/[id]", "state": "empty",
+  "devices": ["ipad"]}]`. `route` is as in the pictures' paths with a leading slash (`/` for `index`), `state` what
+  follows `@` (several joined by `@`), never `dark`. The job asks such a script once, without any key, before it draws; a
+  list that fails or cannot be read fails the job.
 - `SCREENSHOT_DEVICES`, `SCREENSHOT_APPEARANCES`: space-separated; unset when the job names none.
 - `SCREENSHOT_STEPS`: a JSON file of `{step, route, actions, state, device, control, target}`; the script then does those
   steps instead of the tour and writes `<device>/<route>@<step>-<shot>.png` (a step without actions: `<device>/<route>.png`,
@@ -159,6 +169,7 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
   data the app shows something else for), is given up with a printed line; one that leaves a blank spot fails the screen. The image cache is emptied after each screen.
 - `open`, `close` and each action have their own time (an action 60 seconds beside its own waiting). One that runs out is
   named, and the screen is not tried again.
+- `draw.py --list TARGET` runs the same entries with `flutter test`; each only asks `screens` and draws nothing.
 - Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.
 - A shot's name is lower-case words with single `_`; `swipe` takes `direction` and optionally `on`.
 - A route or step that one device does not have is a `left out:` line. One that no device of the run has fails when the
