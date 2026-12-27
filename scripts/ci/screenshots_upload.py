@@ -140,20 +140,33 @@ def removals(pictures: dict, before: set, whole: bool, appearances: list | None 
     return gone
 
 
-def stock(bucket, project: str) -> dict | None:
-    """The pictures the project has in the bucket now, by device and appearance, as the index of each device folder says
-    (NS-55.13); those of issues are not among them. None when an index cannot be read: then nothing is said."""
-    at, devices = now(), {}
+def newest(bucket, project: str) -> dict | None:
+    """The index of each device folder of the project, as device to entries; those of issues are not among them. None
+    when an index cannot be read: then nothing is said."""
+    found = {}
     try:
         for device in DEVICES:
             current, previous = folders(project, device, "")
-            for entry in Folder(bucket, current, previous, {}, "", "").read()[0]["pictures"].values():
-                look = entry.get("appearance") if entry.get("appearance") in ("light", "dark") else "other"
-                counts = devices.setdefault(device, {})
-                counts[look] = counts.get(look, 0) + 1
+            found[device] = Folder(bucket, current, previous, {}, "", "").read()[0]["pictures"]
     except UploadError as error:
         print(f"screenshots: the pictures were not counted: {error}")
         return None
+    return found
+
+
+def stock(bucket, project: str, indexes: dict | None = None) -> dict | None:
+    """The pictures the project has in the bucket now, by device and appearance (NS-55.13). ``indexes``: what ``newest``
+    has read already."""
+    at = now()
+    indexes = newest(bucket, project) if indexes is None else indexes
+    if indexes is None:
+        return None
+    devices: dict = {}
+    for device, entries in indexes.items():
+        for entry in entries.values():
+            look = entry.get("appearance") if entry.get("appearance") in ("light", "dark") else "other"
+            counts = devices.setdefault(device, {})
+            counts[look] = counts.get(look, 0) + 1
     return {"at": at, "devices": devices}
 
 

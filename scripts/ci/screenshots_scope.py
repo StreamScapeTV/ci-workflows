@@ -1,5 +1,5 @@
 """What a screenshots job draws (Agent State NS-55.11): from the job's options, its target, the inventory of Agent State
-and, for the scope ``missing``, the index files of the bucket, the calls of the project's script.
+and, for the scope ``missing``, the app's own screens and the index files of the bucket, the calls of the project's script.
 """
 from __future__ import annotations
 
@@ -52,6 +52,7 @@ class Job:
     target: str
     routes: list  # the routes asked for, as arguments
     inventory: dict | None = None
+    listed: list | None = None  # the app's own screens (``--list``); None: the script has no list
 
     def __post_init__(self) -> None:
         # The one place where what is of another target goes: nothing after it plans, names or counts it.
@@ -179,6 +180,17 @@ def facts_of(entries: dict) -> list[dict]:
     return found
 
 
+def place_of(route: str, state: str | None) -> tuple:
+    """A listed screen as a picture's facts name it."""
+    return names.step_place({"route": route, "state": state.replace("@", "-") if state else None})
+
+
+def has_page(present: list, place: tuple, appearance: str) -> bool:
+    """The picture of the screen itself is there."""
+    return any((p["route"], p["state"]) == place and p["action"] == "page" and p["appearance"] == appearance
+               for p in present)
+
+
 def has_step(present: list, step: dict, appearance: str) -> bool:
     """Every picture of the step is there, matched as Agent State reads them."""
     route, state = names.step_place(step)
@@ -188,15 +200,31 @@ def has_step(present: list, step: dict, appearance: str) -> bool:
                    and p["appearance"] == appearance for p in present) for action in shots or ["page"])
 
 
+def screens_of(job: Job, device: str) -> dict:
+    """The screens of one device, each as a route argument of the script with its place: those the app lists, and the
+    routes of Agent State the app does not name."""
+    named = {s["route"] for s in job.listed or []}
+    found = {route: (route, None) for route, devices in route_devices(job).items()
+             if device in devices and route not in named}
+    for screen in job.listed or []:
+        if device in screen["devices"]:
+            written = screen["route"] + (f"@{screen['state']}" if screen["state"] else "")
+            found[written] = place_of(screen["route"], screen["state"])
+    return found
+
+
 def missing_of(job: Job, device: str, appearance: str, present: list) -> tuple:
     """(routes, steps) of one device and appearance that have no picture."""
     routes = route_devices(job)
-    pages = [r for r, devices in routes.items() if device in devices and not any(
-        p["route"] == r and p["state"] is None and p["action"] == "page" and p["appearance"] == appearance
-        for p in present)]
+    screens = screens_of(job, device)
+    pages = [written for written, place in screens.items() if not has_page(present, place, appearance)]
     steps = [s for s in naming_steps(job)
              if device in ([s["device"]] if s.get("device") else routes.get(names.step_place(s)[0], []))
              and not has_step(present, s, appearance)]
+    if job.listed is not None:
+        # The run of the route writes the picture of a step without actions, and the upload gives it the step's number.
+        drawn = {screens[written] for written in pages}
+        steps = [s for s in steps if s.get("actions") or names.step_place(s) not in drawn]
     return pages, steps
 
 

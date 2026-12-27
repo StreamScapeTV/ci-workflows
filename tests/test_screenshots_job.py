@@ -26,6 +26,9 @@ with open(os.path.join(os.environ["CI_OUT"], "environ"), "a") as log:
 if sys.argv[1] == "--supports":
     print(open("supports").read())
     sys.exit(0)
+if sys.argv[1] == "--list":
+    print(open("list").read())
+    sys.exit(0)
 target, out, *routes = sys.argv[1:]
 steps = os.environ.get("SCREENSHOT_STEPS")
 steps = json.load(open(steps)) if steps else None
@@ -36,7 +39,7 @@ with open(os.path.join(os.environ["CI_OUT"], "calls"), "a") as log:
                           "devices": devices, "appearances": appearances}) + "\\n")
 names = []
 if steps is None:
-    names = [r.strip("/") or "index" for r in routes or ["/", "/settings"]]
+    names = [("index" + r[1:]) if r == "/" or r.startswith("/@") else r.lstrip("/") for r in routes or ["/", "/settings"]]
 for step in steps or []:
     name = step["route"].split("@")[0].strip("/") or "index"
     shots = [a["name"] for a in step.get("actions", []) if a["do"] == "shot"]

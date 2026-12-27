@@ -3,7 +3,9 @@
 
 The project has only ``tools/screenshots/app.dart``. The engine beside this file is copied to ``.dart_tool/screenshots/``
 with one entry file for each device, ``flutter test`` draws them (no device or simulator), and the folder goes again.
-``--supports`` prints the options of a screenshots job it can do. It reads SCREENSHOT_STEPS, SCREENSHOT_DEVICES and
+``--supports`` prints the options of a screenshots job it can do. ``--list TARGET`` prints the app's screens of the
+target as JSON ``[{route, state, devices}]`` and draws nothing: the engine asks ``app.dart`` for each device and writes
+the names down; what ``flutter`` says goes to stderr. It reads SCREENSHOT_STEPS, SCREENSHOT_DEVICES and
 SCREENSHOT_APPEARANCES, and SCREENSHOT_FROM_INVENTORY (set: a route or step no screen has is a line ``not drawn:``, not
 a failure); FLUTTER (default: flutter), SHOT_PARALLEL (devices drawn at once, default 2) and
 SHOT_ACTION_SECONDS (the time of one action beside its own waiting, default 60). Every screen
@@ -27,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
 from screenshots_scope import TARGET_DEVICES  # noqa: E402
 
-SUPPORTS = "missing routes steps devices appearances"
+SUPPORTS = "missing routes steps devices appearances list"
 APP = Path("tools/screenshots/app.dart")
 FOLDER = Path(".dart_tool/screenshots")
 ENTRY = """// @dart=3.10
@@ -75,14 +77,14 @@ def write_engine(devices: list) -> list:
     return entries
 
 
-def run_printing(command: list, environ: dict) -> tuple[int, bool]:
-    """(exit code, whether a line says FAIL); every line is printed as it comes."""
+def run_printing(command: list, environ: dict, stream=None) -> tuple[int, bool]:
+    """(exit code, whether a line says FAIL); every line is printed as it comes, to ``stream`` when given."""
     failed = False
     with subprocess.Popen(command, env=environ, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for raw in process.stdout:
             line = raw.decode(errors="replace")
             failed = failed or line.startswith("FAIL ")
-            print(line, end="", flush=True)
+            print(line, end="", flush=True, file=stream)
     return process.returncode, failed
 
 
@@ -190,16 +192,49 @@ def remove_earlier(out: Path, devices: list, routes: list, steps_file: str, appe
             file.unlink(missing_ok=True)
 
 
-def run_flutter(entries: list, environment: dict, parallel: str) -> tuple[int, bool]:
+def run_flutter(entries: list, environment: dict, parallel: str, stream=None) -> tuple[int, bool]:
     flutter = shutil.which(environment.get("FLUTTER") or "flutter") or "flutter"
     command = [flutter, "test", "--reporter", "expanded", f"--concurrency={parallel}"]
     if current(Path("."), flutter):
         command.append("--no-pub")
     else:
-        code, failed = run_printing([flutter, "pub", "get"], environment)
+        code, failed = run_printing([flutter, "pub", "get"], environment, stream)
         if code != 0:
             return code, failed
-    return run_printing([*command, *entries], environment)
+    return run_printing([*command, *entries], environment, stream)
+
+
+def screens_listed(found: dict) -> list:
+    """``found``: device to the paths of its screens, as the engine names them. Each screen once, with its devices."""
+    screens: dict = {}
+    for device, paths in found.items():
+        for path in paths:
+            screens.setdefault(path, []).append(device)
+    listed = []
+    for path, devices in screens.items():
+        route, _, state = path.partition("@")
+        listed.append({"route": "/" if route == "index" else f"/{route}", "state": state or None, "devices": devices})
+    return listed
+
+
+def list_screens(target: str, environ) -> int:
+    devices = devices_of(target, {})
+    if not APP.is_file():
+        raise Refused(f"{target}: the project has no {APP.as_posix()}")
+    with tempfile.TemporaryDirectory() as folder:
+        environment = {**environment_of(environ), "SHOT_LIST": folder, "SHOT_OUT": folder}
+        try:
+            code, failed = run_flutter(write_engine(devices), environment, environ.get("SHOT_PARALLEL") or "2",
+                                       sys.stderr)
+        finally:
+            shutil.rmtree(FOLDER, ignore_errors=True)
+        missing = [device for device in devices if not Path(folder, device).is_file()]
+        if code or failed or missing:
+            print(f"FAIL the screens could not be listed: {', '.join(missing) or 'see above'}", file=sys.stderr)
+            return 1
+        found = {device: json.loads(Path(folder, device).read_text(encoding="utf-8")) for device in devices}
+    print(json.dumps(screens_listed(found)))
+    return 0
 
 
 def draw(target: str, out: Path, routes: list, environ) -> int:
@@ -237,10 +272,13 @@ def main(argv: list, environ=os.environ) -> int:
     if argv == ["--supports"]:
         print(SUPPORTS)
         return 0
+    listing = len(argv) == 2 and argv[0] == "--list"
     if len(argv) < 2:
         print("usage: draw.py TARGET OUT_DIR [ROUTE...]", file=sys.stderr)
         return 64
     try:
+        if listing:
+            return list_screens(argv[1], environ)
         return draw(argv[0], Path(argv[1]), argv[2:], environ)
     except Refused as error:
         print(f"FAIL {error}", flush=True)
