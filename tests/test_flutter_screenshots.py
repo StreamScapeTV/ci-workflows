@@ -78,7 +78,7 @@ class DrawTests(unittest.TestCase):
 
     def test_it_says_what_it_supports_and_runs_nothing(self):
         done = self.draw("--supports")
-        self.assertEqual((done.returncode, done.stdout), (0, "missing routes steps devices appearances list\n"))
+        self.assertEqual((done.returncode, done.stdout), (0, "missing routes steps devices appearances list discover\n"))
         self.assertEqual(self.calls(), "")
 
     def test_the_list_names_each_screen_with_its_devices_and_draws_nothing(self):

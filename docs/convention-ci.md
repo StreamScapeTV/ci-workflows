@@ -173,7 +173,21 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
 - `open`, `close` and each action have their own time (an action 60 seconds beside its own waiting). One that runs out is
   named, and the screen is not tried again.
 - `draw.py --list TARGET` runs the same entries with `flutter test`; each only asks `screens` and draws nothing.
-- Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise. `discover` is not supported.
+- Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise.
+- **A scan** (`discover`, NS-55.12; `engine/scan.dart`, `scan.py`). Each screen that was drawn is opened once more, in
+  light when it is drawn in both, read from the semantics tree, scrolled (its largest vertical list, at most 15 times; a
+  jump, no gesture) and left with `close(failed: true)`. The pictures are those of a run without a scan. Nothing is
+  tapped. `app.dart` needs no change.
+  - A control is a button, field, link, slider, switch, box or whatever takes a tap or a long press. Its id is its
+    `Semantics.identifier` (its own, or that of a wrapper around it alone), else the test key (`Key('...')`) that a
+    step's `tap` finds it by: a key of the widget or of a wrapper around that one control. Steps find either. Never its
+    text or place; without one it is counted in `unnamed`.
+  - `NavigationBar`, `NavigationRail`, `NavigationDrawer`, `BottomNavigationBar`, `CupertinoTabBar`, `Drawer` and ids
+    `sidenav.*` are the side navigation, listed at `/` alone. Safe (no `not_safe`) are these, `TabBar`, the framework's
+    back, close and drawer buttons and the `sidenav.` ids that open something. A side navigation of the app's own
+    widgets is known by its `sidenav.` ids alone, else it is listed on every route.
+  - `complete` needs a run of the whole app in which every screen was drawn and read to its end. A screen that cannot be
+    read is a `FAIL <device>/<route>.png: scan: why` line. A run of steps reads nothing.
 - A shot's name is lower-case words with single `_`; `swipe` takes `direction` and optionally `on`.
 - A route or step that one device does not have is a `left out:` line. One that no device of the run has fails when the
   job names it (`routes`, `steps`, an issue or walk); in `full` and `missing`, where the inventory names it, it is a

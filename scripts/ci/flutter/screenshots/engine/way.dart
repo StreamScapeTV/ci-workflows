@@ -194,11 +194,13 @@ Future<void> _scrollDown(WidgetTester tester, double by) async {
   await settle(tester, moving: Duration.zero);
 }
 
-/// What [on] names: a test key, a text, a tooltip or a label. The list in
+/// What [on] names: a test key, a semantics identifier, a text, a tooltip or
+/// a label. The list in
 /// front is scrolled until one of them is built, and then it into view.
 Future<Finder> _reachable(WidgetTester tester, String on) async {
   final candidates = [
     find.byKey(Key(on)),
+    find.bySemanticsIdentifier(on),
     find.text(on),
     find.byTooltip(on),
     find.bySemanticsLabel(on),

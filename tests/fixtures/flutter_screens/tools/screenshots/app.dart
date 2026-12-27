@@ -38,7 +38,9 @@ Future<void> open(WidgetTester tester, String screen) async {
     screen == '/broken'
         ? Builder(builder: (_) => throw StateError('the pot is broken'))
         : GardenApp(
-            start: screen.split('@').first,
+            start: screen == '/controls@empty'
+                ? '/controls-empty'
+                : screen.split('@').first,
             wide: screen.endsWith('@wide'),
             plants: screen.endsWith('@empty') ? const [] : const ['Basil'],
           ),

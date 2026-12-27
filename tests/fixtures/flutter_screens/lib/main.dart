@@ -33,6 +33,8 @@ class GardenApp extends StatelessWidget {
         '/' => const HomePage(),
         '/plants' => PlantsPage(plants),
         '/pages' => const SwipePage(),
+        '/controls' => ControlsPage(empty: false, menu: settings.name!),
+        '/controls-empty' => ControlsPage(empty: true, menu: settings.name!),
         '/overflow' => const OverflowPage(),
         '/unawaited' => const UnawaitedPage(),
         '/on-tap' => const UnawaitedPage(quiet: true),
@@ -131,6 +133,69 @@ class PlantsPage extends StatelessWidget {
               for (final plant in plants) ListTile(title: Text(plant)),
             ],
           ),
+  );
+}
+
+/// One control of each kind a scan tells apart, with a navigation bar.
+class ControlsPage extends StatelessWidget {
+  const ControlsPage({required this.empty, required this.menu, super.key});
+
+  final bool empty;
+  final String menu;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Controls')),
+    bottomNavigationBar: NavigationBar(
+      destinations: const [
+        NavigationDestination(
+          key: Key('nav-home'),
+          icon: Icon(Icons.home),
+          label: 'Home',
+        ),
+        NavigationDestination(
+          key: Key('nav-plants'),
+          icon: Icon(Icons.list),
+          label: 'Plants',
+        ),
+      ],
+    ),
+    body: ListView(
+      children: empty
+          ? [
+              TextButton(
+                key: const Key('add'),
+                onPressed: () {},
+                child: const Text('Add a plant'),
+              ),
+            ]
+          : [
+              Semantics(
+                identifier: 'water',
+                child: TextButton(
+                  onPressed: () {},
+                  child: const Text('Water now'),
+                ),
+              ),
+              TextButton(onPressed: () {}, child: const Text('Nameless')),
+              const TextButton(
+                key: Key('feed'),
+                onPressed: null,
+                child: Text('Feed'),
+              ),
+              IconButton(
+                key: const Key('delete-plant'),
+                tooltip: 'Delete',
+                icon: const Icon(Icons.delete),
+                onPressed: () => throw StateError('a scan tapped Delete'),
+              ),
+              const SizedBox(height: 1500),
+              Semantics(
+                identifier: 'remind',
+                child: Switch(value: true, onChanged: (_) {}),
+              ),
+            ],
+    ),
   );
 }
 
