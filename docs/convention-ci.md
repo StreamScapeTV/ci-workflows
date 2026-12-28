@@ -257,6 +257,16 @@ With `options.screenshot_issue` the pictures are those of that issue: they lie b
 `screenshots/<project>/issues/<KEY>/<device>/` with their `index.json`, the copy before below `previous/` there, and never
 replace those of the integration branch.
 
+## Store pictures (Agent State NS-56.11)
+
+`scripts/ci/store_pictures/draw.py DESIGN PARTS OUT [SIZE...]` makes the pictures of the stores: a short headline and, below
+it, parts of one real screen. The project draws the parts with its own app (`PARTS/<set>/<screen>/<part>.png`) and keeps the
+design, a JSON file with the sizes, colours, headlines and the columns of parts; the head of the script describes it. It is run
+by hand by the project's own capture script, not by a stage. It refuses, and then writes nothing: a screen, part or layout that
+is missing, parts that do not fit or would be enlarged, a headline above a fifth of the height or with letters the font lacks,
+and a picture of another size or with transparency. It needs `npx playwright install --only-shell chromium`. The font is Inter
+(SIL Open Font License, `inter-LICENSE.txt` beside it).
+
 ## Quality stage
 
 `quality` reports findings; it never gates a merge or a release. It runs **nightly or on demand** (Agent State or

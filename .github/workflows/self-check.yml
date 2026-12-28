@@ -44,7 +44,12 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${RUNNER_TEMP}" actionlint
           "${RUNNER_TEMP}/actionlint" -shellcheck='' .github/workflows/ci-kind-stage.yml .github/workflows/ci-pipeline.yml
 
+      - name: Install the browser of the store pictures
+        run: npx --yes playwright@1.66.1 install --with-deps --only-shell chromium
+
       - name: Run the helper and workflow tests
+        env:
+          REQUIRE_BROWSER: "1"
         run: python3 scripts/ci/run_tests.py discover -s tests -t . -v
 
   # The shared Flutter drawing (Agent State NS-55.2) draws the example app of tests/fixtures with the real SDK.
