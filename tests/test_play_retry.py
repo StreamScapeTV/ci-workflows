@@ -16,9 +16,9 @@ import json, os, sys
 args = sys.argv[1:]
 url = next(a for a in reversed(args) if a.startswith("https://"))
 method = args[args.index("-X") + 1] if "-X" in args else "POST" if "-d" in args else "GET"
-path = url.split("?")[0].rsplit("/", 1)[-1]
+path, _, query = url.rsplit("/", 1)[-1].partition("?")
 with open(os.environ["STUB_LOG"], "a") as log:
-    log.write(f"{method} {path}\n")
+    log.write(f"{method} {path}{'?' + query if path.endswith(':commit') else ''}\n")
 answers = {"token": {"access_token": "t"}, "edits": {"id": "e"}, "tracks": {"tracks": json.loads(os.environ["TRACKS"])},
            "bundles": {"bundles": json.loads(os.environ["BUNDLES"])}}
 status, body = 200, answers.get(path, {})
@@ -26,10 +26,12 @@ if method == "POST" and path == "bundles":
     body = {"versionCode": 42}
 refused = os.environ.get("REFUSE", "")
 if refused and path == refused.split("=")[0]:
-    status, body = 400, {"error": {"message": refused.split("=", 1)[1]}}
+    status, body = 400, {"error": {"message": refused.split("=", 1)[1], "details": [{"reason": os.environ.get("REASON", "")}]}}
 open(args[args.index("-o") + 1], "w").write(json.dumps(body))
 sys.stdout.write(str(status))
 """
+
+COMMIT = "POST e:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW"
 
 
 def release(track: str, status: str, code: str = "42") -> dict:
@@ -64,7 +66,7 @@ class PlayTests(unittest.TestCase):
         result, log = self.play()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("uploaded version code 42 to internal", result.stdout)
-        self.assertEqual(log[-3:], ["POST bundles", "PUT internal", "POST e:commit"])
+        self.assertEqual(log[-3:], ["POST bundles", "PUT internal", COMMIT])
 
     def test_the_exact_repeat_passes_without_an_upload(self):
         for args, code in (((), 0), (("--check",), 10)):
@@ -97,6 +99,12 @@ class PlayTests(unittest.TestCase):
         self.assertIn(f"Google Play answered 400: {message}", result.stderr)
         self.assertIn("first rollout once in Play Console", result.stderr)
         self.assertEqual(log.count("PUT internal"), 1, "no second try as a draft")
+
+    def test_a_running_review_is_not_cancelled(self):
+        result, log = self.play(REFUSE="e:commit=You already have changes in review.", REASON="CHANGES_ALREADY_IN_REVIEW")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("was not cancelled", result.stderr)
+        self.assertEqual([line for line in log if ":commit" in line], [COMMIT], "no second try that cancels it")
 
 
 if __name__ == "__main__":
