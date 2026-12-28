@@ -540,6 +540,8 @@ test:
   machine only Apple's "Redundant Binary Upload" answer that names this version and build passes.
 - **A first release:** releases stay completed releases. When Google refuses because the app was never published, the job
   fails with Google's message; do the first rollout once in Play Console. No draft is made.
+- **A review that is running** is never cancelled by an upload. Google Play refuses the release while it runs and the job
+  fails saying so; release the version again when the review has ended.
 
 ## release-check: a release without publishing (Agent State NS-50.16)
 

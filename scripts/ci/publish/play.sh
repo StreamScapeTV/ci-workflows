@@ -5,6 +5,7 @@
 # that before the build: 0 go on, 10 already released, else refused.
 # CI_PACKAGE_NAME, else options.package_name, else the applicationId of android/app/build.gradle(.kts); CI_PLAY_TRACK, else
 # options.play_track, else internal. The release is a completed one; Google's own message is printed when it refuses.
+# A review that is running at Google is never cancelled: the commit is refused instead (ASS#942).
 # Env: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64 (the service account's JSON key, base64).
 set -euo pipefail
 mode="${1:-}"
@@ -37,6 +38,8 @@ request() {
     echo "Google Play answered ${status}: ${message:-no message}" >&2
     [[ "${message}" != *"draft app"* ]] ||
       echo "This app was never published: do its first rollout once in Play Console. No draft release is made here." >&2
+    ! jq -e 'any(.error.details[]?; .reason == "CHANGES_ALREADY_IN_REVIEW")' "${work}/reply" >/dev/null 2>&1 ||
+      echo "A review is running at Google and was not cancelled. Release this version again when the review has ended." >&2
     exit 1
   fi
   cat "${work}/reply"
@@ -76,5 +79,6 @@ reply="$(call -X POST -H 'Content-Type: application/octet-stream' --data-binary 
 code="$(jq -r .versionCode <<<"${reply}")"
 call -X PUT -H 'Content-Type: application/json' "${api}/${edit}/tracks/${track}" \
   -d "$(jq -nc --arg name "${CI_VERSION}" --arg code "${code}" '{releases: [{name: $name, versionCodes: [$code], status: "completed"}]}')" >/dev/null
-call -X POST "${api}/${edit}:commit" >/dev/null
+# Google's default here cancels a running review and sends every waiting change
+call -X POST "${api}/${edit}:commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW" >/dev/null
 echo "uploaded version code ${code} to ${track}"
