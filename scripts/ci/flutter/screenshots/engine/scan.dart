@@ -15,9 +15,9 @@ import 'picture.dart';
 import 'watch.dart';
 import 'way.dart';
 
-/// A list longer than this many scrolls is read up to here, and the scan says
-/// it did not reach the end.
-const _maxScrolls = 15;
+/// A list longer than this many scrolls is read up to here, and the scan
+/// counts it as cut.
+const _maxScrolls = 100;
 
 /// The side navigation and the tab bar of an app, by the name of their type.
 const _navigation = {
@@ -49,17 +49,21 @@ class Scan {
   final File file;
   final _screens = <Map<String, Object?>>[];
 
-  /// Every screen of the run so far was drawn and read to its end.
-  var whole = true;
+  /// The screens that could not be drawn or read.
+  final failed = <String>{};
 
   /// Opens the screen at [path] once more and reads it.
   Future<void> read(Drawing drawing, String path, {required bool dark}) async {
     final time = Stopwatch()..start();
     final failure = await drawing.visit(path, dark, () async {
       final (:title, :positions, :ended) = await _positions(drawing.tester);
-      _screens.add({'path': path, 'title': title, 'positions': positions});
+      _screens.add({
+        'path': path,
+        'title': title,
+        'positions': positions,
+        if (!ended) 'cut': true,
+      });
       if (!ended) {
-        whole = false;
         say(
           '     scan ${drawing.device}/$path: the list goes on after '
           '$_maxScrolls scrolls',
@@ -69,14 +73,15 @@ class Scan {
     if (failure == null) {
       say('scan ${drawing.device}/$path ${time.elapsedMilliseconds}ms');
     } else {
-      whole = false;
+      failed.add(path);
       say('FAIL ${drawing.device}/$path.png: scan: $failure');
     }
     write();
   }
 
-  void write() =>
-      file.writeAsStringSync(jsonEncode({'whole': whole, 'screens': _screens}));
+  void write() => file.writeAsStringSync(
+    jsonEncode({'failed': failed.toList(), 'screens': _screens}),
+  );
 }
 
 typedef _Read = ({String? title, List<Object> positions, bool ended});

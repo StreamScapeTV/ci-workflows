@@ -105,6 +105,12 @@ def drawn_files(out: Path) -> dict:
             for folder in out.iterdir() if folder.is_dir()}
 
 
+def not_kept(value: dict, why: str) -> None:
+    """The scan of this device is not a whole one; the first reason given stays."""
+    value["complete"] = False
+    value.setdefault("why", why)
+
+
 def draw(drawing: list, job, calls: list, out: Path, environ) -> tuple[bool, dict]:
     """Every call; (all passed, what the scans found by device). The scan goes with the tour, else with every call."""
     tours = [c for c in calls if c.steps is None]
@@ -126,14 +132,21 @@ def draw(drawing: list, job, calls: list, out: Path, environ) -> tuple[bool, dic
             scanned = capture.read_discovery(discovery, job.devices, problems)
             if spared:  # a screen that was not opened makes the scan no whole one
                 for value in scanned.values():
-                    value["complete"] = False
+                    not_kept(value, "a screen of an unfinished step was not drawn")
             capture.merge(found, scanned)
     for problem in problems:
         print(f"screenshots: discovery: {problem}")
         note(f"discovery: {problem}")
-    if not passed or problems:
-        for value in found.values():
-            value["complete"] = False
+    # A device the job asked for and no run said anything about.
+    for device in (job.devices or []) if job.discover else []:
+        found.setdefault(device, {"complete": False, "routes": [], "why": "the run did not finish"})
+    for value in found.values():
+        if not passed:
+            not_kept(value, "the drawing run failed")
+        elif problems:
+            not_kept(value, "part of what the scan found could not be stored")
+        elif not value["complete"]:
+            not_kept(value, "the drawing script did not say why")
     return passed and not problems, found
 
 
@@ -229,6 +242,13 @@ def run(drawing: list, target: str, environ) -> int:
         passed = passed and uploaded
     if state:
         report(state, commit, found, pictures, *counted(job, project, commit, supports, environ))
+    # Never silent (NS-55.12). The run page is public: the device and a number alone, the reason is in the report.
+    for device, value in found.items():
+        if not value["complete"]:
+            line = f"the scan of {device} was not kept ({len(value['routes'])} screens read)"
+            print(f"screenshots: {line}")
+            note(line)
+            passed = False
     return 0 if passed else 1
 
 

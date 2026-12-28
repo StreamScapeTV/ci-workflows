@@ -33,6 +33,17 @@ class GardenApp extends StatelessWidget {
         '/' => const HomePage(),
         '/plants' => PlantsPage(plants),
         '/pages' => const SwipePage(),
+        // Longer than a scan scrolls; its buttons are far apart.
+        '/long' => Scaffold(
+          body: ListView.builder(
+            itemExtent: 100,
+            itemCount: 2000,
+            itemBuilder: (_, i) => Semantics(
+              identifier: 'row-${i ~/ 100}',
+              child: TextButton(onPressed: () {}, child: const Text('Row')),
+            ),
+          ),
+        ),
         '/controls' => ControlsPage(empty: false, menu: settings.name!),
         '/controls-empty' => ControlsPage(empty: true, menu: settings.name!),
         '/overflow' => const OverflowPage(),

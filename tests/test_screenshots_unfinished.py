@@ -101,13 +101,15 @@ class UnfinishedTest(JobTest):
         self.assertEqual(done.returncode, 1, done.stdout)
 
     def test_a_scan_with_a_screen_that_was_not_opened_is_not_complete(self):
-        found = {"devices": {"iphone": {"complete": True, "routes": []}}}
+        found = {"devices": {device: {"complete": True, "routes": []} for device in ("ipad", "iphone")}}
         (self.source / "found.json").write_text(json.dumps(found))
         self.passed(self.job({"discover": True}, answer=read(PLAIN)))
         self.assertTrue(self.reported()["devices"]["iphone"]["complete"])
         self.fails(settings="the screen threw")
-        self.passed(self.job({"discover": True}, answer=read(PLAIN)))
-        self.assertFalse(self.reported()["devices"]["iphone"]["complete"])
+        done = self.job({"discover": True}, answer=read(PLAIN))
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        value = self.reported()["devices"]["iphone"]
+        self.assertEqual((value["complete"], value["why"]), (False, "a screen of an unfinished step was not drawn"))
 
 
 class LineTests(unittest.TestCase):

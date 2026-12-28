@@ -136,21 +136,17 @@ class _Run {
     for (final look in looks) {
       final drawn = await drawing.draw(look.path, dark: look.dark);
       if (look.dark && light.contains(look.path)) {
-        if (!drawn) scan?.whole = false;
+        if (!drawn) scan?.failed.add(look.path);
       } else if (drawn) {
         await scan?.read(drawing, look.path, dark: look.dark);
       } else {
-        scan?.whole = false;
+        scan?.failed.add(look.path);
       }
     }
     scan?.write();
   }
 
   Future<void> walk(Screens screens, List<WayStep> steps) async {
-    // Steps change their screens; a scan reads the screens of a tour alone.
-    scan
-      ?..whole = false
-      ..write();
     final listed = paths(_listed(screens));
     for (final step in steps) {
       mark('asked-${step.step}');
@@ -181,7 +177,7 @@ class _Run {
         found.add(routePath(screen));
       } else {
         say('FAIL ${drawing.device}/$screen: not a route with its state');
-        scan?.whole = false;
+        scan?.failed.add(screen);
       }
     }
     return found;
