@@ -38,7 +38,7 @@ LINE = 1.06
 SHARE = 5  # The headline takes at most this part of the height (Google Play).
 # Of the shorter side of the picture.
 MARGIN, SMALLEST_GAP, LARGEST_GAP = 0.06, 0.035, 0.075
-SHRINK = 0.75  # Columns that are too high get narrower, but not more than this.
+SHRINK = 0.7  # Columns that are too high get narrower, but not more than this.
 RADIUS = 0.085  # Of the width of a column, but at most this part of the height:
 LARGEST_RADIUS = 0.035
 
