@@ -42,8 +42,10 @@ class StoreFilesTests(StandInTest):
         self.assertEqual(self.server.fake.objects[KEY], PNG + b"one")
 
     def test_a_folder_that_is_none_writes_nothing(self):
+        held = set(self.server.fake.objects)
         results, done = self.send([self.item(0, "icon.png", PNG)], field="..")
-        self.assertEqual((results, done.returncode, list(self.server.fake.objects)), ([], 1, []))
+        written = [key for key in self.server.fake.objects if key not in held]
+        self.assertEqual((results, done.returncode, written), ([], 1, []))
 
 
 if __name__ == "__main__":
