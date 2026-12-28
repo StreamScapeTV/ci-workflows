@@ -168,6 +168,18 @@ class EngineTests(unittest.TestCase):
         routes = {r["route"]: r for r in found["macos"]["routes"]}
         self.assertIn("/controls", routes)
 
+    def test_a_scan_reads_a_long_list_up_to_100_scrolls_and_counts_it_as_cut(self):
+        file = Path(tempfile.mkdtemp(dir=self.work)) / "discovery.json"
+        done, _ = self.draw("android", "/long", SCREENSHOT_DISCOVERY=str(file), SCREENSHOT_DEVICES="android-phone",
+                            GARDEN_SCREENS="/long")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        device = json.loads(file.read_text())["devices"]["android-phone"]
+        self.assertEqual((device["cut"], device["why"]), (1, "not every screen was asked for"))
+        controls = [c["control"] for c in device["routes"][0]["controls"]]
+        # Far beyond 15 scrolls, and not the end of the list.
+        self.assertIn("row-4", controls, done.stdout)
+        self.assertNotIn("row-19", controls)
+
     def test_a_step_taps_a_control_by_its_semantics_identifier(self):
         done, pictures = self.draw("macos", steps=[{"step": 1, "route": "/controls", "actions": [
             {"do": "tap", "on": "water"}, shot("tap_water")]}], GARDEN_SCREENS="/controls")

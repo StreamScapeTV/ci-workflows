@@ -363,14 +363,35 @@ class DiscoveryTests(JobTest):
              "controls": [{"control": "add", "state": "", "kind": "ui"}, {"control": "Delete", "state": "", "kind": "ui"}],
              "unreached": [{"control": "Delete", "why": "not_safe"}]}
 
-    def found(self, route: dict):
-        document = {"devices": {"iphone": {"complete": True, "routes": [route]}}}
-        (self.source / "found.json").write_text(json.dumps(document))
+    def found(self, route: dict, **iphone):
+        devices = {"iphone": {"complete": True, "routes": [route], **iphone},
+                   "ipad": {"complete": True, "routes": [route]}}
+        (self.source / "found.json").write_text(json.dumps({"devices": devices}))
 
     def test_what_a_scan_found_is_reported(self):
         self.found(self.ROUTE)
         self.passed(self.job({"discover": True}))
-        self.assertEqual(self.reported()["devices"], {"iphone": {"complete": True, "routes": [self.ROUTE]}})
+        kept = {"complete": True, "routes": [self.ROUTE]}
+        self.assertEqual(self.reported()["devices"], {"iphone": kept, "ipad": kept})
+
+    def test_a_cut_list_is_reported_and_the_job_passes(self):
+        self.found(self.ROUTE, cut=4)
+        self.passed(self.job({"discover": True}))
+        self.assertEqual(self.reported()["devices"]["iphone"]["cut"], 4)
+
+    def test_a_scan_that_is_not_kept_is_reported_then_fails_and_no_line_names_a_route(self):
+        self.found(self.ROUTE, complete=False, why="screens failed: /secret-route")
+        done = self.job({"discover": True})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        devices = self.reported()["devices"]
+        self.assertEqual(devices["iphone"]["why"], "screens failed: /secret-route")
+        self.assertTrue(devices["ipad"]["complete"])
+        self.assertEqual(len(self.reported()["pictures"]), 6)
+        line = "the scan of iphone was not kept (1 screens read)"
+        for text in (done.stdout, self.report.read_text()):
+            self.assertIn(line, text)
+            self.assertNotIn("secret-route", text)
+            self.assertNotIn("the scan of ipad", text)
 
     def test_an_entry_that_cannot_be_stored_is_left_out_and_the_scan_is_not_complete(self):
         self.found({**self.ROUTE, "unreached": [{"control": "Delete", "why": "scary"}]})
@@ -378,12 +399,15 @@ class DiscoveryTests(JobTest):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         value = self.reported()["devices"]["iphone"]
         self.assertEqual((value["complete"], value["routes"][0]["unreached"]), (False, []))
+        self.assertEqual(value["why"], "part of what the scan found could not be stored")
         self.assertIn("not an unreached control", done.stdout)
 
     def test_a_scan_that_wrote_nothing_fails(self):
         done = self.job({"discover": True})
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("SCREENSHOT_DISCOVERY was not written", done.stdout)
+        self.assertEqual({device: value["why"] for device, value in self.reported()["devices"].items()},
+                         {"ipad": "the run did not finish", "iphone": "the run did not finish"})
 
     def test_a_scan_with_nothing_missing_opens_the_screens_and_uploads_nothing(self):
         self.passed(self.job())

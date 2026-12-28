@@ -4,6 +4,9 @@ State NS-55.12).
 A control is known by its semantics identifier, else by the test key the steps of a walkthrough find it by, never by its
 text or place. One without either, or with one that cannot be stored, is not listed: each route says how many there are
 in ``unnamed``, summed over its states, and the log says why they have no name.
+
+A list longer than the engine scrolls is read up to there and counted in ``cut``; the scan is kept all the same. A scan
+that is not complete says ``why``, which may name routes: it goes into the report alone, never into a log.
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ import json
 import re
 from pathlib import Path
 
-from screenshots_capture import CONTROL
+from screenshots_capture import CONTROL, short
 
 # Navigation, open and close by identifier, the names a native app's scan knows too. With what the engine marks (the
 # navigation bars, back, close and tabs) it is what a scan may tap; every other control is "not_safe". Nothing is tapped.
@@ -59,12 +62,16 @@ def described(counts) -> str:
             "%(bad_id)d with an identifier that cannot be stored" % counts)
 
 
+def route_name(path: str) -> str:
+    return "/" if path == "index" else f"/{path}"
+
+
 def device_of(screens: list) -> tuple[list, dict]:
     """(the routes of one device, {path: counts}); ``screens``: what the engine wrote, by the path of each picture."""
     routes, counts = {}, {}
     for screen in screens:
         path, _, state = screen["path"].partition("@")
-        name = "/" if path == "index" else f"/{path}"
+        name = route_name(path)
         controls, unreached, counted = screen_of(name, state.replace("@", "-"), screen["positions"])
         route = routes.setdefault(name, {"route": name, "controls": [], "unreached": [], "unnamed": 0})
         if screen.get("title") and "title" not in route:
@@ -78,16 +85,24 @@ def device_of(screens: list) -> tuple[list, dict]:
 
 def write(file: Path, folder: Path, devices: list, finished: list, asked_all: bool) -> None:
     """The file of the devices the engine left in ``folder``. ``complete`` only when the whole app was asked for
-    (``asked_all``), the device's run finished and every screen was drawn and read to its end."""
+    (``asked_all``), the device's run finished and every screen was drawn and read; a cut list does not count."""
     document = {"devices": {}}
     for device in devices:
         try:
             read = json.loads((folder / device).read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            read = {"whole": False, "screens": []}
+            read = {"failed": [], "screens": []}
         routes, counts = device_of(read["screens"])
-        complete = bool(asked_all and device in finished and read["whole"] and routes)
-        document["devices"][device] = {"complete": complete, "routes": routes}
+        why = [] if device in finished else ["the run did not finish"]
+        if read["failed"]:
+            why.append("screens failed: " + ", ".join(route_name(path) for path in read["failed"]))
+        if not asked_all:
+            why.append("not every screen was asked for")
+        if not routes and not why:
+            why.append("no screen was read")
+        cut = sum(1 for screen in read["screens"] if screen.get("cut"))
+        document["devices"][device] = {"complete": not why, "routes": routes, **({"cut": cut} if cut else {}),
+                                       **({"why": short("; ".join(why))} if why else {})}
         total = collections.Counter(named=0, label_only=0, no_name=0, bad_id=0)
         for path, counted in counts.items():
             total.update(counted)

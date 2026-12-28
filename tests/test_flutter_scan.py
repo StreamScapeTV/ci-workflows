@@ -37,13 +37,13 @@ class ScanRuleTests(unittest.TestCase):
         self.assertEqual(counts, {"named": 2, "label_only": 1, "no_name": 1, "bad_id": 1})
 
     def test_the_file_is_the_one_the_job_reads_and_complete_needs_the_whole_app(self):
-        screens = [{"path": "index", "title": "Home", "positions": [[found(1, "add"), found(2)]]},
+        screens = [{"path": "index", "title": "Home", "positions": [[found(1, "add"), found(2)]], "cut": True},
                    {"path": "plants/[id]@empty", "title": None, "positions": [[found(3, "water")]]}]
         with tempfile.TemporaryDirectory() as folder:
             folder, file = Path(folder), Path(folder) / "discovery.json"
-            (folder / "iphone").write_text(json.dumps({"whole": True, "screens": screens}))
 
-            def complete(finished=("iphone",), asked_all=True) -> dict:
+            def complete(finished=("iphone",), asked_all=True, failed=()) -> dict:
+                (folder / "iphone").write_text(json.dumps({"failed": list(failed), "screens": screens}))
                 scan.write(file, folder, ["iphone", "ipad"], list(finished), asked_all)
                 problems: list = []
                 read = capture.read_discovery(file, None, problems)
@@ -51,14 +51,19 @@ class ScanRuleTests(unittest.TestCase):
                 return read
 
             read = complete()
-            self.assertTrue(read["iphone"]["complete"])
+            # A cut list is counted and takes nothing away.
+            self.assertEqual((read["iphone"]["complete"], read["iphone"]["cut"]), (True, 1))
+            self.assertNotIn("why", read["iphone"])
             # A device the engine left nothing of is there, and not complete.
-            self.assertEqual(read["ipad"], {"complete": False, "routes": []})
+            self.assertEqual(read["ipad"], {"complete": False, "routes": [], "why": "the run did not finish"})
             routes = {r["route"]: r for r in read["iphone"]["routes"]}
             self.assertEqual((routes["/"]["title"], routes["/"]["unnamed"]), ("Home", 1))
             self.assertEqual(routes["/plants/[id]"]["controls"], [{"control": "water", "state": "empty", "kind": "ui"}])
-            self.assertFalse(complete(asked_all=False)["iphone"]["complete"])
-            self.assertFalse(complete(finished=())["iphone"]["complete"])
+            self.assertEqual(complete(asked_all=False)["iphone"]["why"], "not every screen was asked for")
+            self.assertEqual(complete(finished=())["iphone"]["why"], "the run did not finish")
+            broken = complete(failed=["index", "plants/[id]@empty"])["iphone"]
+            self.assertEqual((broken["complete"], broken["why"]), (False, "screens failed: /, /plants/[id]@empty"))
+            self.assertEqual(len(complete(failed=["a" * 400])["iphone"]["why"]), 300)
 
 
 if __name__ == "__main__":

@@ -123,7 +123,7 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
   its state as `@<state>`). `do` of an action is `tap`, `long_press`, `type`, `scroll`, `swipe`, `back`, `wait` or `shot`
   (NS-55.8). An action that finds nothing fails its step and is named in the `FAIL` line.
 - `SCREENSHOT_DISCOVERY` (set for a scan, NS-55.12): the script writes this file, `{"devices": {"<device>": {"complete":
-  true, "routes": [{"route", "title", "controls": [{"control", "state", "kind"}], "unreached": [{"control", "why"}], "unnamed"}]}}}`.
+  true, "cut", "why", "routes": [{"route", "title", "controls": [{"control", "state", "kind"}], "unreached": [{"control", "why"}], "unnamed"}]}}}`.
   `unnamed` is a whole number of 0 or more: the controls of the route, over all its states, that have no accessibility
   id to list; 0 when left out. The report carries it only when the script gave it, and a route that several runs scan
   counts once, with the larger number.
@@ -132,6 +132,11 @@ data and writes `OUT_DIR/<device>/<route>.png`: the device is one of `iphone`, `
   tabs, open and close), never one that deletes, sends, pays or signs out, nor one it does not know; it lists such a
   control in `controls` and in `unreached` as `not_safe`. The side navigation is listed at `/` alone. `complete` is true
   when every screen of the device was scanned.
+  `cut` is a whole number of 0 or more (0 when left out): the screens with a list longer than the script scrolls; what was
+  read is kept, and `complete` stays. `why`, only when `complete` is false, is a text of at most 300 characters and may
+  name routes; runs of one job are merged with the larger `cut` and the joined texts. A scan job with a device that is not
+  complete, or that no run reported, still uploads and reports, and then fails with one line per device that names the
+  device and the number of screens, never a route.
 
 **The shared drawing of a Flutter project** (NS-55.2, `scripts/ci/flutter/screenshots/`). The project has only
 `tools/screenshots/app.dart` in its root package, which does not import the engine:
@@ -175,7 +180,7 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
 - `draw.py --list TARGET` runs the same entries with `flutter test`; each only asks `screens` and draws nothing.
 - Light alone unless `SCREENSHOT_APPEARANCES` or a route (`@dark`) says otherwise.
 - **A scan** (`discover`, NS-55.12; `engine/scan.dart`, `scan.py`). Each screen that was drawn is opened once more, in
-  light when it is drawn in both, read from the semantics tree, scrolled (its largest vertical list, at most 15 times; a
+  light when it is drawn in both, read from the semantics tree, scrolled (its largest vertical list, at most 100 times; a
   jump, no gesture) and left with `close(failed: true)`. The pictures are those of a run without a scan. Nothing is
   tapped. `app.dart` needs no change.
   - A control is a button, field, link, slider, switch, box or whatever takes a tap or a long press. Its id is its
@@ -186,8 +191,9 @@ removes the folder. No simulator or emulator, so every target runs on Linux: `an
     `sidenav.*` are the side navigation, listed at `/` alone. Safe (no `not_safe`) are these, `TabBar`, the framework's
     back, close and drawer buttons and the `sidenav.` ids that open something. A side navigation of the app's own
     widgets is known by its `sidenav.` ids alone, else it is listed on every route.
-  - `complete` needs a run of the whole app in which every screen was drawn and read to its end. A screen that cannot be
-    read is a `FAIL <device>/<route>.png: scan: why` line. A run of steps reads nothing.
+  - `complete` needs a run of the whole app in which every screen was drawn and read; a list that goes on after the 100
+    scrolls counts in `cut` and does not take it away. A screen that cannot be read is a `FAIL <device>/<route>.png: scan:
+    why` line. `why` names the screens that failed or says that the run did not finish. A run of steps reads nothing.
 - A shot's name is lower-case words with single `_`; `swipe` takes `direction` and optionally `on`.
 - A route or step that one device does not have is a `left out:` line. One that no device of the run has fails when the
   job names it (`routes`, `steps`, an issue or walk); in `full` and `missing`, where the inventory names it, it is a
