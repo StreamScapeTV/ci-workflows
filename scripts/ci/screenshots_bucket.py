@@ -1,4 +1,4 @@
-"""The bucket of the pictures (Agent State NS-55.5 and 55.14): signed S3 calls, path style, below the two screenshot folders only.
+"""The bucket of the pictures (Agent State NS-55.5 and 55.14): signed S3 calls, path style, below the two screenshot folders and ``store/`` only.
 
 Nothing here prints or raises an address, a bucket name or a key.
 """
@@ -14,6 +14,7 @@ import time
 import urllib.parse
 
 CURRENT, PREVIOUS = "screenshots", "screenshots-previous"
+STORE = "store"  # the pictures of store information (Agent State NS-56.6)
 TRIES = 3
 # The object's own checksum, kept as user metadata: it says without a download whose bytes an object holds.
 SHA_HEADER = "x-amz-meta-sha256"
@@ -62,7 +63,7 @@ class Bucket:
         self.secret = environ["S3_GITHUB_TRANSPORT_SECRET_KEY"].strip()
 
     def path(self, key: str) -> str:
-        if not key.startswith((f"{CURRENT}/", f"{PREVIOUS}/")) or ".." in key.split("/") or "" in key.split("/"):
+        if not key.startswith((f"{CURRENT}/", f"{PREVIOUS}/", f"{STORE}/")) or ".." in key.split("/") or "" in key.split("/"):
             raise UploadError("refused a key outside the screenshot folders")
         return urllib.parse.quote(f"{self.base}/{self.name}/{key}", safe="/-_.~")
 
