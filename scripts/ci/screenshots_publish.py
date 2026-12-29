@@ -233,7 +233,8 @@ class Folder:
                         else name in self.unchanged and not picture.holds(head)):
                     latest = self.read()[0]  # after the HEAD, as in upload: a later job claims before it writes
                     held_by = latest["claims"].get(name)
-                    if not (self.later(held_by) or self.later(latest["pictures"].get(name))) and (not head or self.mine(held_by)):
+                    later = self.later(held_by) or self.later(latest["pictures"].get(name))
+                    if not later and (head is None or self.mine(held_by)):
                         self.write(key, picture, head and head.get("etag"))
                         self.before.pop(name, None)  # what lies in the folder before is not known
                         head = self.bucket.head(key, True)
