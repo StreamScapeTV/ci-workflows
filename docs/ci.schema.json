@@ -180,6 +180,15 @@
           "$ref": "#/$defs/trackedPath"
         }
       }
+    },
+    "walk_lab": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "$ref": "#/$defs/trackedPath"
+        }
+      }
     }
   },
   "$defs": {

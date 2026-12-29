@@ -557,6 +557,23 @@ refused.
   through `ci_yaml.py exec --kind flutter --stage release-check --target T`. Xcode's account signs; the export only writes
   the file. `options.release_check: true` in `CI_OPTIONS_JSON` makes `release.sh` a check here as on GitHub.
 
+## Walk lab
+
+`scripts/ci/<kind>/walk-lab.sh` (flutter, xcode, gradle; NS-54.25) opens the debug app of the checkout for a walk. A project
+configures nothing for it. The client sets `WALK_LAB_TARGET` (`ios`, `android`; one or both), `WALK_LAB_DEVICE` (one per
+target, same order), `WALK_LAB_FILE`, `WALK_LAB_NAME` and `WALK_LAB_PORT`.
+
+- Each target is built with the kind's `build.sh`, but not when nothing changed since the last build in this folder: a change
+  is any committed or uncommitted file except root `*.md`, `docs/`, `.ci/`, `tool/`, `tools/` and tests. The stamps, the
+  logs and the Xcode output lie in `.scratch/walk-lab/`.
+- The app is removed from the device, installed and opened. `WALK_LAB_FILE` gets one line per target with app, target and
+  device. A failure leaves no facts file.
+- `walk_lab.server` in `ci.yaml` names a script of the project that starts a throwaway backend. It runs beside the build
+  with the same variables, and `WALK_LAB_FILE` names a file of its own whose lines follow the app's facts. What it leaves
+  running are containers: a background process ends with the job. If it or the build fails, the other one is ended.
+- Where the server listens on this machine and the target is an emulator, the server script forwards its ports itself:
+  `adb -s "$WALK_LAB_DEVICE" wait-for-device`, then `adb -s "$WALK_LAB_DEVICE" reverse`.
+
 ## Xcode projects in ci.yaml (Agent State NS-50.17, owner 25 Dec 2026, CW#1319)
 
 The kinds `xcode` and `swiftpm` add what they need to the shared steps in the same `ci.yaml`. Every section and key is

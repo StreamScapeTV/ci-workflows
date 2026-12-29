@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The optional ci.yaml of a project (Agent State NS-45.3, NS-50.15, NS-50.17).
+"""The optional ci.yaml of a project (Agent State NS-45.3, NS-50.15, NS-50.17, NS-54.25).
 
     secrets:
       STANDARD_NAME: EXISTING_SECRET_NAME
@@ -14,6 +14,8 @@
       before: PATH
     lint:                     # xcode, swiftpm: swift_format (folders), also (a tracked script run after the linter)
       swift_format: FOLDER FOLDER
+    walk_lab:                 # any app: server (a tracked script that starts the backend of a walk, NS-54.25)
+      server: PATH
 
 It holds names and paths only and is read from the commit that is built (HEAD of the project's checkout). Without the
 file, or for a section or key it does not list, nothing changes. A value of a secret is never printed.
@@ -56,10 +58,10 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # The sections and their keys (release: and test: are flutter's); a path of PATHS names a tracked file of the repository.
 SECTIONS = {"release": ("before_build", "before_upload", "cocoapods", "apple_sdk"), "test": ("also",),
             "xcode": ("folder", "build", "packages", "package_plugins", "build_minutes", "test_seconds"),
-            "build": ("before",), "lint": ("swift_format", "also")}
+            "build": ("before",), "lint": ("swift_format", "also"), "walk_lab": ("server",)}
 LISTS = (("xcode", "build"), ("xcode", "packages"))
 PATHS = (("release", "before_build"), ("release", "before_upload"), ("test", "also"), ("build", "before"),
-         ("lint", "also"))
+         ("lint", "also"), ("walk_lab", "server"))
 SHAPES = {"cocoapods": (re.compile(r"\d+\.\d+\.\d+\Z"), "an exact version, for example 1.16.2"),
           "apple_sdk": (re.compile(r"[1-9]\d*\Z"), "a major version, for example 27")}
 # The section a stage of another kind would skip in silence, and its checks with it.
