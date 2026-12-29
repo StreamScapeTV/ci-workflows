@@ -35,6 +35,11 @@
 #   lint:
 #     swift_format: App Packages
 #     also: tools/module_rules.sh
+#
+# A project with an app whose walks need a backend names the script that starts it (docs/convention-ci.md, "Walk lab"):
+#
+#   walk_lab:
+#     server: tools/walk_server.sh
 secrets:
   # A RevenueCat key that is listed here is also built into a flutter app (--dart-define) by the shared release.
   REVENUECAT_IOS_KEY: EXAMPLE_APP_REVENUECAT_IOS

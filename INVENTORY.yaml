@@ -61,6 +61,10 @@ scripts:
   flutter_release_check_sh: scripts/ci/flutter/release-check.sh
   publish_google_services_sh: scripts/ci/publish/google-services.sh
   test_also_sh: scripts/ci/test-also.sh
+  walk_lab_sh: scripts/ci/walk-lab.sh
+  flutter_walk_lab_sh: scripts/ci/flutter/walk-lab.sh
+  gradle_walk_lab_sh: scripts/ci/gradle/walk-lab.sh
+  xcode_walk_lab_sh: scripts/ci/xcode/walk-lab.sh
   publish_apple_export_sh: scripts/ci/publish/apple-export.sh
   android_upload_key_sh: scripts/ci/publish/android-upload-key.sh
   flutter_test_sh: scripts/ci/flutter/test.sh
