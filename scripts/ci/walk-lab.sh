@@ -82,7 +82,7 @@ trap 'end_group "${build_pid}"; end_group "${server_pid}"' EXIT
 trap 'exit 143' HUP INT TERM
 set -m
 if test "${#changed[@]}" -gt 0; then
-  build ${changed[@]+"${changed[@]}"} > "${work}/build.log" 2>&1 < /dev/null &
+  build "${changed[@]+"${changed[@]}"}" > "${work}/build.log" 2>&1 < /dev/null &
   build_pid=$!
 fi
 if test -n "${server}"; then
