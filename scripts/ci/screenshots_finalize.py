@@ -42,23 +42,13 @@ def moment(value) -> datetime.datetime:
 
 
 class Placing(Folder):
-    """Publishing into the folder of the project, where a run again must not lose the picture before: an object that
-    holds these bytes already is not copied over it. An old entry without a commit time is later when it was drawn
-    after the merge."""
-
-    pictures: dict = {}
+    """Publishing into the folder of the project: an old entry without a commit time is later when it was drawn after
+    the merge."""
 
     def later(self, record) -> bool:
         if isinstance(record, dict) and "committed_at" not in record and record.get("at"):
             return moment(record["at"]) > moment(self.committed_at)
         return super().later(record)
-
-    def publish(self, pictures: dict, removals=lambda _index: []):
-        self.pictures = pictures
-        return super().publish(pictures, removals)
-
-    def keep(self, name: str, old: dict, entry: dict | None) -> bool:
-        return self.pictures[name].holds(old) or super().keep(name, old, entry)
 
 
 class Issue:

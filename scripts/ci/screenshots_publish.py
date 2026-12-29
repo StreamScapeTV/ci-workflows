@@ -7,7 +7,10 @@ a claim for; for each picture it reads the object's ETag, then the index once mo
 at the end it merges its entries into the index of then and takes its claims out. For each picture the later commit wins.
 
 An entry's ``previous`` names what lies in the folder before: the checksum, commit and time of the entry that was there.
-It is there only when that is known: a claim takes it out before anything is copied over the object it names.
+It is there only when that is known: a claim takes it out before anything is copied over the object it names, and
+keeps it in the claim.
+
+A picture with the bytes that lie there already is neither copied nor uploaded; only its entry is written anew.
 
 A job that dies leaves an index that can be read, and its claims. A claim only ever names a commit, so it stops nothing
 but earlier commits: the next job of that commit or a later one takes it over, and its entry repairs the picture.
@@ -60,6 +63,7 @@ class Folder:
         self.commit, self.committed_at, self.token = commit, committed_at, uuid.uuid4().hex
         self.copied: set = set()  # names whose object in the folder before this job wrote over
         self.before: dict = {}  # name to what this job knows of the object it kept there
+        self.unchanged: set = set()  # names whose bytes lay there already
 
     def later(self, record) -> bool:
         """An entry or claim of a later commit. One without a commit time (an old entry) is never later."""
@@ -126,7 +130,9 @@ class Folder:
                     removing.add(name)
                     claim["remove"] = True
                 index["claims"][name] = claim
-                index["pictures"].get(name, {}).pop("previous", None)
+                kept = index["pictures"].get(name, {}).pop("previous", None) or (before or {}).get("previous")
+                if kept:
+                    claim["previous"] = kept
 
         self.change(mutate)
         return claimed, removing, contested
@@ -139,7 +145,8 @@ class Folder:
         return self.bucket.write(key, picture.body, "image/png", etag, {SHA_HEADER: picture.sha256})
 
     def upload(self, name: str, picture: Picture) -> bool:
-        """The old picture to the folder before, the new one into its place. False: a later commit has it now."""
+        """The old picture to the folder before, the new one into its place; nothing is written when the bytes are the
+        same. False: a later commit has it now."""
         key = f"{self.current}/{name}"
         for _ in range(PICTURE_TRIES):
             known = name in self.read()[0]["pictures"]
@@ -147,6 +154,9 @@ class Folder:
             index = self.read()[0]  # after the HEAD: whoever writes later than this changes the ETag
             if not self.holds(index, name):
                 return False
+            if old and picture.holds(old):
+                self.unchanged.add(name)
+                return True
             if old and not self.keep(name, old, index["pictures"].get(name)):
                 continue
             result = self.write(key, picture, old.get("etag") if old else None)
@@ -168,6 +178,15 @@ class Folder:
         if entry and entry.get("sha256") and entry["sha256"] == old.get(SHA_HEADER):
             self.before[name] = {f: entry[f] for f in ("sha256", "commit", "at") if entry.get(f)}
         return True
+
+    def put_back(self, name: str, picture: Picture, entry: dict) -> None:
+        """This job wrote over a later commit whose bytes were the same as before, so that its ETag was too: they are
+        in the folder before."""
+        sha = self.before.get(name, {}).get("sha256")
+        if sha and sha == entry.get("sha256") != picture.sha256:
+            head = self.bucket.head(f"{self.current}/{name}", True)
+            if head and picture.holds(head):
+                self.bucket.copy(f"{self.previous}/{name}", f"{self.current}/{name}", True)
 
     def still_mine(self, index: dict, name: str) -> bool:
         return self.mine(index["claims"].get(name)) and not self.later(index["pictures"].get(name))
@@ -204,20 +223,33 @@ class Folder:
             held = set()  # the entries of this job that say what lies in the folder before
             for name, picture in written.items():
                 if self.later(index["pictures"].get(name)):
+                    self.put_back(name, picture, index["pictures"][name])
                     continue
-                key = f"{self.current}/{name}"
+                key, claim = f"{self.current}/{name}", index["claims"].get(name)
                 head = self.bucket.head(key, True)
-                if head is None and name in contested and not self.later(index["claims"].get(name)):
-                    self.write(key, picture, None)  # the removal of an earlier job came after the write
-                    self.before.pop(name, None)  # what that removal kept is not known
+                if head is None:
+                    # The removal of an earlier job came after the write, or the object that was left as it is is gone.
+                    again = name in contested | self.unchanged and not self.later(claim)
+                else:
+                    # An earlier job wrote over the object that was left as it is: its ETag had not changed.
+                    again = name in self.unchanged and self.mine(claim) and not picture.holds(head)
+                if again:
+                    self.write(key, picture, head and head.get("etag"))
+                    self.before.pop(name, None)  # what lies in the folder before is not known
                     head = self.bucket.head(key, True)
                 # An entry says what the object holds; another job's bytes get that job's entry.
                 if head is not None and picture.holds(head):
                     entry = dict(entries.setdefault(name, self.entry(picture)))
                     # A job that claimed after this one may have written over the folder before.
-                    if name in self.before and self.mine(index["claims"].get(name)):
-                        entry["previous"] = self.before[name]
-                        held.add(name)
+                    if self.mine(claim):
+                        kept = self.before.get(name)
+                        if name in self.unchanged and name not in self.copied and claim.get("previous"):
+                            seen = self.bucket.head(f"{self.previous}/{name}", True)
+                            if seen and seen.get(SHA_HEADER) == claim["previous"]["sha256"]:
+                                kept = claim["previous"]
+                        if kept:
+                            entry["previous"] = kept
+                            held.add(name)
                     index["pictures"][name] = entry
             for name in self.copied - held:
                 index["pictures"].get(name, {}).pop("previous", None)
