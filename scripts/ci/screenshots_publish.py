@@ -266,7 +266,7 @@ class Folder:
 
         self.change(mutate)
 
-    def publish(self, pictures: dict, removals) -> Outcome:
+    def publish(self, pictures: dict, removals=lambda _index: []) -> Outcome:
         """``pictures``: name to Picture. ``removals(index)``: the names that are gone. A picture that fails is named in
         the outcome and the others go on; nothing is removed then."""
         outcome, written, removed = Outcome(), {}, set()

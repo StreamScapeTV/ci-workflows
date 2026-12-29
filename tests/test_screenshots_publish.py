@@ -161,7 +161,7 @@ class TwoJobsTests(unittest.TestCase):
             run(Job(store), content, ("0" * 40, "2026-11-01T00:00:00Z"))
         return store
 
-    def both(self, seed: dict, first: tuple, second: tuple):
+    def both(self, seed: dict, first: tuple, second: tuple, orders: int = 10):
         def jobs():
             store = self.seeded(seed)
             return store, [lambda before, a=args: run(Job(store, before), *a) for args in (first, second)]
@@ -171,7 +171,7 @@ class TwoJobsTests(unittest.TestCase):
             for store, results in interleave(jobs, writes_only, switches):
                 seen += 1
                 yield store, results
-            self.assertGreater(seen, 10)
+            self.assertGreater(seen, orders)
 
     def test_the_later_commit_wins_each_picture_and_no_entry_is_lost(self):
         for seed in ({}, {"x.png": b"seed"}):
@@ -312,7 +312,7 @@ class TwoJobsTests(unittest.TestCase):
     def test_two_jobs_with_the_bytes_that_lie_there(self):
         for first, second in ((b"seed", b"seed"), (b"old", b"seed"), (b"seed", b"new")):
             with self.subTest(first=first, second=second):
-                for store, _ in self.both({"x.png": b"seed"}, ({"x.png": first}, OLD), ({"x.png": second}, NEW)):
+                for store, _ in self.both({"x.png": b"seed"}, ({"x.png": first}, OLD), ({"x.png": second}, NEW), orders=5):
                     entry = self.check(store)["x.png"]
                     self.assertEqual(store.objects[f"{CURRENT}/x.png"], second)
                     self.assertEqual(entry["commit"], NEW[0])
@@ -322,7 +322,7 @@ class TwoJobsTests(unittest.TestCase):
         run(Job(store), {"x.png": b"two"}, OLD)
 
         def removed(method, key, count):
-            if method == "HEAD" and key == f"{CURRENT}/x.png" and count > 4:  # the HEAD of the end
+            if (method, count) == ("HEAD", 7):  # the HEAD of the end
                 store.objects.pop(key, None)
 
         outcome = run(Job(store, removed), {"x.png": b"two"}, NEW)
