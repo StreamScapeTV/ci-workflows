@@ -227,16 +227,16 @@ class Folder:
                     continue
                 key, claim = f"{self.current}/{name}", index["claims"].get(name)
                 head = self.bucket.head(key, True)
-                if head is None:
-                    # The removal of an earlier job came after the write, or the object that was left as it is is gone.
-                    again = name in contested | self.unchanged and not self.later(claim)
-                else:
-                    # An earlier job wrote over the object that was left as it is: its ETag had not changed.
-                    again = name in self.unchanged and self.mine(claim) and not picture.holds(head)
-                if again:
-                    self.write(key, picture, head and head.get("etag"))
-                    self.before.pop(name, None)  # what lies in the folder before is not known
-                    head = self.bucket.head(key, True)
+                # Written again: the removal of an earlier job came after the write, the object that was left as it is
+                # is gone, or an earlier job wrote over it, since its ETag had not changed.
+                if (name in contested | self.unchanged if head is None
+                        else name in self.unchanged and not picture.holds(head)):
+                    latest = self.read()[0]  # after the HEAD, as in upload: a later job claims before it writes
+                    held_by = latest["claims"].get(name)
+                    if not (self.later(held_by) or self.later(latest["pictures"].get(name))) and (not head or self.mine(held_by)):
+                        self.write(key, picture, head and head.get("etag"))
+                        self.before.pop(name, None)  # what lies in the folder before is not known
+                        head = self.bucket.head(key, True)
                 # An entry says what the object holds; another job's bytes get that job's entry.
                 if head is not None and picture.holds(head):
                     entry = dict(entries.setdefault(name, self.entry(picture)))
