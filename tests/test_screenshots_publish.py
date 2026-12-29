@@ -161,7 +161,7 @@ class TwoJobsTests(unittest.TestCase):
             run(Job(store), content, ("0" * 40, "2026-11-01T00:00:00Z"))
         return store
 
-    def both(self, seed: dict, first: tuple, second: tuple):
+    def both(self, seed: dict, first: tuple, second: tuple, orders: int = 10):
         def jobs():
             store = self.seeded(seed)
             return store, [lambda before, a=args: run(Job(store, before), *a) for args in (first, second)]
@@ -171,7 +171,7 @@ class TwoJobsTests(unittest.TestCase):
             for store, results in interleave(jobs, writes_only, switches):
                 seen += 1
                 yield store, results
-            self.assertGreater(seen, 10)
+            self.assertGreater(seen, orders)
 
     def test_the_later_commit_wins_each_picture_and_no_entry_is_lost(self):
         for seed in ({}, {"x.png": b"seed"}):
@@ -273,12 +273,62 @@ class TwoJobsTests(unittest.TestCase):
         store = self.seeded({"x.png": b"one"})
         first = index_of(store)["pictures"]["x.png"]
         self.assertNotIn("previous", first)
-        for body, before in ((b"two", first), (b"two", None)):  # another picture, then the same one again
-            before = before or index_of(store)["pictures"]["x.png"]
-            run(Job(store), {"x.png": body}, OLD)
-            truthful(store)
-            self.assertEqual(index_of(store)["pictures"]["x.png"]["previous"],
-                             {f: before[f] for f in ("sha256", "commit", "at")})
+        run(Job(store), {"x.png": b"two"}, OLD)
+        truthful(store)
+        self.assertEqual(index_of(store)["pictures"]["x.png"]["previous"],
+                         {f: first[f] for f in ("sha256", "commit", "at")})
+
+    def test_a_run_that_changed_nothing_keeps_the_picture_before_and_one_that_did_replaces_it(self):
+        store = self.seeded({"x.png": b"one"})
+        run(Job(store), {"x.png": b"two"}, OLD)
+        before = index_of(store)["pictures"]["x.png"]["previous"]
+        job = Job(store)
+        outcome = run(job, {"x.png": b"two"}, NEW)
+        self.assertEqual((outcome.uploaded, outcome.later), (["x.png"], []))
+        self.assertEqual([(m, k) for m, k in job.sent if m == "PUT" and k != INDEX], [])  # no upload and no copy
+        entry = self.check(store)["x.png"]
+        self.assertEqual((entry["commit"], entry["committed_at"], entry["previous"]), (*NEW, before))
+        self.assertEqual(store.objects[f"{PREVIOUS}/x.png"], b"one")
+        run(Job(store), {"x.png": b"three"}, NEW)
+        self.assertEqual(self.check(store)["x.png"]["previous"]["sha256"], entry["sha256"])
+        self.assertEqual(store.objects[f"{PREVIOUS}/x.png"], b"two")
+
+    def test_the_same_bytes_of_an_earlier_commit_do_not_replace_a_later_entry(self):
+        store = self.seeded({"x.png": b"one"})
+        run(Job(store), {"x.png": b"two"}, NEW)
+        entry = index_of(store)["pictures"]["x.png"]
+        self.assertEqual(run(Job(store), {"x.png": b"two"}, OLD).later, ["x.png"])
+        self.assertEqual(index_of(store)["pictures"]["x.png"], entry)
+
+    def test_a_dead_jobs_claim_does_not_lose_what_lies_in_the_folder_before(self):
+        store = self.seeded({"x.png": b"one"})
+        run(Job(store), {"x.png": b"two"}, OLD)
+        with self.assertRaises(Dead):
+            run(Job(store, dies=4), {"x.png": b"two"}, NEW)  # after its claim
+        self.assertIn("claims", index_of(store))
+        run(Job(store), {"x.png": b"two"}, NEW)
+        self.assertEqual(self.check(store)["x.png"]["previous"]["sha256"], hashlib.sha256(b"one").hexdigest())
+
+    def test_two_jobs_with_the_bytes_that_lie_there(self):
+        for first, second in ((b"seed", b"seed"), (b"old", b"seed"), (b"seed", b"new")):
+            with self.subTest(first=first, second=second):
+                for store, _ in self.both({"x.png": b"seed"}, ({"x.png": first}, OLD), ({"x.png": second}, NEW), orders=5):
+                    entry = self.check(store)["x.png"]
+                    self.assertEqual(store.objects[f"{CURRENT}/x.png"], second)
+                    self.assertEqual(entry["commit"], NEW[0])
+
+    def test_an_object_that_is_removed_before_the_end_of_an_unchanged_run_is_written_again(self):
+        store = self.seeded({"x.png": b"one"})
+        run(Job(store), {"x.png": b"two"}, OLD)
+
+        def removed(method, key, count):
+            if (method, count) == ("HEAD", 7):  # the HEAD of the end
+                store.objects.pop(key, None)
+
+        outcome = run(Job(store, removed), {"x.png": b"two"}, NEW)
+        self.assertEqual(outcome.uploaded, ["x.png"])
+        self.assertEqual(self.check(store)["x.png"]["commit"], NEW[0])
+        self.assertEqual(store.objects[f"{CURRENT}/x.png"], b"two")
 
     def test_a_job_that_dies_or_breaks_off_never_leaves_a_wrong_previous(self):
         for dies in range(1, 40):
