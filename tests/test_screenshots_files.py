@@ -64,8 +64,15 @@ class FilesTests(StandInTest):
         for picture in report[0]["pictures"]:
             self.assertEqual(picture["sha256"], hashlib.sha256(self.server.fake.objects[picture["key"]]).hexdigest())
             self.assertTrue(picture["key"].endswith("__walk.png"))
+            self.assertNotIn("source", picture)  # an Agent State that sends no takes_place refuses it
         self.assertNotIn(SECRET, done.stdout + done.stderr)
         self.assertNotIn(STATE_KEY, done.stdout + done.stderr)
+
+    def test_a_list_that_says_which_take_the_place_is_reported_with_the_source(self):
+        out, _ = self.send([self.item(1, takes_place=True), self.item(2, step=8, takes_place=False)])
+        self.assertEqual([r["ok"] for r in out["results"]], [True, True])
+        self.assertEqual([(p["key"], p["source"]) for p in self.reports()[0]["pictures"]],
+                         [(NAME.replace("__walk", ""), "walk"), (NAME.replace("step-7", "step-8"), "walk")])
 
     def test_an_earlier_build_does_not_replace_a_later_one_and_a_later_one_does(self):
         self.send([self.item(1, PNG + b"new")])

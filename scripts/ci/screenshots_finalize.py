@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import screenshots_names as names_of  # noqa: E402
 import screenshots_upload as upload  # noqa: E402
-from screenshots_publish import Folder, Picture  # noqa: E402
+from screenshots_publish import Folder, Picture, source_of  # noqa: E402
 from screenshots_state import State, StateError  # noqa: E402
 
 
@@ -102,7 +102,8 @@ class Issue:
                 return None
         elif claim and not entry_bytes:
             return None
-        return Picture(body, {fact: facts.get(fact) for fact in upload.FACTS})
+        source = source_of(name, entry if entry.get("commit") == self.job["head"] else claim)
+        return Picture(body, {fact: facts.get(fact) for fact in upload.FACTS}, source)
 
     def place(self, names: list) -> tuple[set, int]:
         """(the names that may go, how many were placed now)."""

@@ -7,7 +7,7 @@
 ``OUT_DIR/<device>/<route>.png`` goes to ``screenshots/<project>/<device>/`` under its name of NS-55.3
 (screenshots_names.picture_name); the picture that was there goes to the same path below
 ``screenshots-previous/`` first, and ``screenshots/<project>/<device>/index.json`` names for each picture the commit and
-its time, when it was uploaded, its sha256 and size and its route, state, step, action and appearance. ``--whole``: the
+its time, when it was uploaded, its sha256 and size, its route, state, step, action, appearance and source. ``--whole``: the
 run drew every screen, so the pictures of screens it did not draw are moved to ``screenshots-previous/``. A device without
 a picture in OUT_DIR is not touched. Other jobs may publish at the same time (screenshots_publish.py): for each picture
 the later commit wins. A picture that cannot be uploaded is named on a ``FAIL`` line and fails the run.
@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import screenshots_names as names  # noqa: E402
 from screenshots_bucket import CURRENT, PREVIOUS, Bucket, UploadError, sign  # noqa: E402,F401
-from screenshots_publish import Folder, Outcome, Picture, now  # noqa: E402
+from screenshots_publish import Folder, Outcome, Picture, now, source_of  # noqa: E402
 
 DEVICES = names.DEVICES
 # One part of a route: a name or a [value], the last one with its state after @ and the shot of a step after a second @.
@@ -122,7 +122,7 @@ def appearance_of(name: str, entry: dict) -> str:
 
 def removals(pictures: dict, before: set, whole: bool, appearances: list | None = None, held=None):
     """What the index of now says is gone: after a run of every screen all it did not draw, else only old names. A
-    walker's picture stays, and so does one of an appearance the run did not draw, and one of an unfinished step
+    walker's picture stays, also one of a passed step, and so does one of an appearance the run did not draw, and one of an unfinished step
     (``held(name, entry)``) unless a new picture replaces it."""
     def gone(index: dict) -> list:
         for name, picture in pictures.items():
@@ -132,7 +132,8 @@ def removals(pictures: dict, before: set, whole: bool, appearances: list | None 
                 raise UploadError(f"one name for two pictures: {name} is in the index with another {', '.join(other)} "
                                   f"({', '.join(str(entry[f]) for f in other)})")
         known = {*index["pictures"], *index["claims"]}
-        kept = {n for n in known if n.endswith("__walk.png") or appearances is not None
+        kept = {n for n in known if source_of(n, index["pictures"].get(n) or index["claims"].get(n)) == "walk"
+                or appearances is not None
                 and appearance_of(n, index["pictures"].get(n) or {}) not in appearances}
         if held:
             kept |= {n for n in known - before if held(n, index["pictures"].get(n) or {})}
@@ -177,7 +178,7 @@ def upload_device(bucket, project: str, device: str, files: dict, commit: str, c
     folder = Folder(bucket, current, previous, {"project": project, "device": device}, commit, committed_at)
     outcome = folder.publish(pictures, removals(pictures, before, whole and not issue, appearances, held))
     done.pictures += [{"key": f"{current}/{n}", "sha256": pictures[n].sha256, "size": len(pictures[n].body),
-                       "device": device, **pictures[n].facts} for n in outcome.uploaded]
+                       "device": device, **pictures[n].facts, "source": pictures[n].source} for n in outcome.uploaded]
     done.failed += [f"{device}/{n}: {why}" for n, why in outcome.failed.items()]
     return outcome
 

@@ -12,6 +12,9 @@ keeps it in the claim.
 
 A picture with the bytes that lie there already is neither copied nor uploaded; only its entry is written anew.
 
+An entry's ``source`` says who took the picture, ``ci`` or ``walk``. A walker's picture without ``__walk`` in its name is
+that of a passed step: when it took its place, the ``__walk`` ones of its step, state, action and appearance are removed.
+
 A job that dies leaves an index that can be read, and its claims. A claim only ever names a commit, so it stops nothing
 but earlier commits: the next job of that commit or a later one takes it over, and its entry repairs the picture.
 """
@@ -34,10 +37,16 @@ def now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def source_of(name: str, record: dict | None) -> str:
+    """Who took the picture of an entry or claim; one that does not say is read from the name."""
+    return (record or {}).get("source") or ("walk" if name.endswith("__walk.png") else "ci")
+
+
 @dataclass
 class Picture:
     body: bytes
     facts: dict  # route, state, step, action, appearance
+    source: str = "ci"
 
     def __post_init__(self) -> None:
         self.sha256 = hashlib.sha256(self.body).hexdigest()
@@ -109,8 +118,21 @@ class Folder:
             time.sleep(random.uniform(0, min(attempt * 0.05, 1.0)))
         raise UploadError(f"{key} keeps changing; not written")
 
-    def claim(self, names: set, removals) -> tuple[set, set, set]:
-        """Claim ``names`` and what ``removals(index)`` gives. Returns the names claimed, those to remove, and those
+    def superseded(self, index: dict, pictures: dict) -> dict:
+        """The ``__walk`` pictures that a passed one of ``pictures`` supersedes: their name to its name."""
+        same, found = ("step", "state", "action", "appearance"), {}
+        for name, picture in pictures.items():
+            if (picture.source != "walk" or name.endswith("__walk.png") or picture.facts.get("step") is None
+                    or self.later(index["pictures"].get(name)) or self.later(index["claims"].get(name))):
+                continue
+            for other, entry in index["pictures"].items():
+                if (other.endswith("__walk.png") and other not in pictures
+                        and all(entry.get(f) == picture.facts.get(f) for f in same)):
+                    found[other] = name
+        return found
+
+    def claim(self, names: dict, removals) -> tuple[set, set, set]:
+        """Claim ``names`` (name to Picture) and what ``removals(index)`` gives. Returns the names claimed, those to remove, and those
         whose claim was that of a removal, which may still delete the object."""
         claimed, removing, contested = set(), set(), set()
 
@@ -124,6 +146,8 @@ class Folder:
                 claim = {"commit": self.commit, "committed_at": self.committed_at, "by": self.token}
                 if name in names:
                     claimed.add(name)
+                    if names[name].source == "walk":
+                        claim["source"] = "walk"  # for an entry that is made of this claim alone
                     if before and before.get("remove") and not self.mine(before):
                         contested.add(name)
                 else:
@@ -213,7 +237,8 @@ class Folder:
     def entry(self, picture: Picture) -> dict:
         at = now()  # "at" is what Agent State reads today
         return {"commit": self.commit, "committed_at": self.committed_at, "at": at, "uploaded": at,
-                "sha256": picture.sha256, "size": len(picture.body), "device": self.head.get("device"), **picture.facts}
+                "sha256": picture.sha256, "size": len(picture.body), "device": self.head.get("device"), **picture.facts,
+                "source": picture.source}
 
     def merge(self, written: dict, removed: set, contested: set, outcome: Outcome) -> None:
         entries = {}  # made once, so a second try writes the same
@@ -270,8 +295,14 @@ class Folder:
     def publish(self, pictures: dict, removals=lambda _index: []) -> Outcome:
         """``pictures``: name to Picture. ``removals(index)``: the names that are gone. A picture that fails is named in
         the outcome and the others go on; nothing is removed then."""
-        outcome, written, removed = Outcome(), {}, set()
-        claimed, removing, contested = self.claim(set(pictures), removals)
+        outcome, written, removed, superseded = Outcome(), {}, set(), {}
+
+        def gone(index):
+            superseded.clear()
+            superseded.update(self.superseded(index, pictures))
+            return sorted({*removals(index), *superseded})
+
+        claimed, removing, contested = self.claim(pictures, gone)
         later = set(pictures) - claimed
         try:
             for name in sorted(claimed):
@@ -282,8 +313,9 @@ class Folder:
                         later.add(name)
                 except UploadError as error:
                     outcome.failed[name] = str(error)
-            if not outcome.failed:
-                for name in sorted(removing):
+            for name in sorted(removing):
+                # A superseded one goes when its passed picture is in place; the others only when nothing failed.
+                if superseded[name] in written if name in superseded else not outcome.failed:
                     self.remove(name)
                     removed.add(name)
         finally:
