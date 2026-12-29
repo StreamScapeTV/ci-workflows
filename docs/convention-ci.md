@@ -95,8 +95,8 @@ before, and the scope `missing` and `discover` are refused. The client hands the
 A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
 steps are all of other targets (a run of every screen still draws what the project's script draws).
 
-A run of every screen moves pictures that are gone to `screenshots-previous/`; it keeps those of walkers and of an
-appearance it did not draw.
+A run of every screen moves pictures that are gone to `screenshots-previous/`; it keeps those of walkers (also of a
+passed step) and of an appearance it did not draw.
 
 **The drawing script** is `TARGET OUT_DIR [ROUTE...]`: the shared one for a Flutter project with
 `tools/screenshots/app.dart` (below), else the project's tracked executable `tools/screenshots.sh`. It draws with made-up
@@ -227,7 +227,8 @@ key and the project's code never gets it (NS-55.5). The project's part is `tools
 **Upload** (`scripts/ci/screenshots_upload.py`): `screenshots/<project>/<device>/<name of NS-55.3>`; the picture that was there
 is first copied to the same path below `screenshots-previous/`; `index.json` of each device names for every picture the
 commit and its time (`commit`, `committed_at`), when it was uploaded (`uploaded`, also `at`), `sha256`, `size`, `route`,
-`state`, `step`, `action`, `device` and `appearance`; an older entry has only `commit` and `at`. A picture that cannot be uploaded is
+`state`, `step`, `action`, `device`, `appearance` and `source` (`ci` or `walk`; without it `ci`, unless the name ends in
+`__walk.png`); an older entry has only `commit` and `at`. A picture that cannot be uploaded is
 named on a `FAIL upload` line and fails the stage; the others are uploaded. No picture is downloaded. A run of every screen that drew all of them also moves the pictures of screens that are gone to
 `screenshots-previous/`. The picture of a step without actions replaces the one of the same device, route, state and
 appearance without a step number, which is moved there too. The project is that of the job (the one read), else `options.project`, else the repository's name. The bucket is the transport
@@ -240,6 +241,12 @@ project's script, and are never printed. **Jobs at the same time** (NS-55.14, `s
 a picture, and takes its notes out at the end. The note of a job that died holds back earlier commits only; the next job of
 that commit or a later one takes it over. There is no conditional delete: a picture that a run of every screen removes in
 the same moment another job writes it is reported and missing again, never named by the index.
+
+**Pictures of walks** (NS-55.3, `screenshots_files.py`): a file with `takes_place: true` (a passed step; Agent State says
+which) takes the name of CI and needs a route; any other gets `__walk`. When a passed picture is in place, the `__walk`
+ones of its step, state, action and appearance move to `screenshots-previous/`, unless they are of a later commit.
+`missing` counts a passed picture like one of CI. The report of such an upload has `source` only for files that sent
+`takes_place`.
 
 **Names of NS-55.3** (`screenshots_names.py`, examples in `tests/fixtures/screenshot_names.json`): the upload gives
 each picture `<route folders>/<route>__<action>[__state-<state>][__step-<number>][__dark].png`, as Agent State does. The

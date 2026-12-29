@@ -129,6 +129,7 @@ class ReadAndReportTests(JobTest):
         self.assertEqual(sorted(report), ["commit", "committed_at", "devices", "pictures", "stock"])
         self.assertEqual(len(report["pictures"]), 6)  # two screens and one shot, on two devices
         for picture in report["pictures"]:
+            self.assertEqual(picture["source"], "ci")
             content = self.server.fake.objects[picture["key"]]
             self.assertEqual((picture["sha256"], picture["size"]), (hashlib.sha256(content).hexdigest(), len(content)))
         self.assertEqual(report["stock"]["devices"], {"ipad": {"light": 3}, "iphone": {"light": 3}})
