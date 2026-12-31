@@ -64,9 +64,9 @@ class Google:
 
 
 class GooglePlayTests(unittest.TestCase):
-    def run_rows(self, google: Google, rows: list, save: bool) -> dict:
+    def run_rows(self, google: Google, rows: list, save: bool, review: bool = False) -> dict:
         with mock.patch.object(google_play, "assertion", return_value="a"):
-            return google_play.GooglePlay("com.example.shop", GOOGLE, google).run(rows, save)
+            return google_play.GooglePlay("com.example.shop", GOOGLE, google).run(rows, save, review)
 
     def did(self, out: dict) -> list:
         return [one["did"] for one in out["rows"]]
@@ -90,6 +90,11 @@ class GooglePlayTests(unittest.TestCase):
         self.assertEqual(google.live["listings"]["en-US"], {"language": "en-US", "title": "Shop", "shortDescription": "New", "video": "keep"})
         self.assertEqual(google.live["listings"]["de-DE"]["fullDescription"], "Text")
         self.assertEqual(google.commits, ["changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW"])
+
+    def test_changes_go_for_review_only_when_asked(self):
+        google = Google()
+        self.assertEqual(self.did(self.run_rows(google, [row("short_description", "New")], True, True)), ["changed"])
+        self.assertEqual(google.commits, ["changesInReviewBehavior=ERROR_IF_IN_REVIEW"])
 
     def test_a_refused_commit_saves_nothing_and_says_why(self):
         google = Google("Google Play answered 400: changes are sent for review automatically")
