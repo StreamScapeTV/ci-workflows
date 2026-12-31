@@ -2,7 +2,7 @@
 
 # The rows of the App Store, read and saved with Fastlane's own library (Agent State NS-56.23). sync.py runs it: standard input is
 # {"app", "save", "rows": [{"field", "language", "value", "write"}]}, the last line printed {"rows": [...], "note"}.
-# It saves into the version that is being prepared and nothing else: it makes no version, submits nothing, touches no review and no price.
+# It saves into the version that is being prepared and nothing else, and adds a language there that Agent State has texts for: it makes no version, submits nothing, touches no review and no price.
 require "json"
 
 # What a row stands in: the localization of the version or of the app information, and the attribute there.
@@ -17,6 +17,7 @@ CATEGORIES = { "Primary" => :primary_category_id, "Secondary" => :secondary_cate
 EDITABLE = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY].freeze
 IN_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW READY_FOR_REVIEW].freeze
 SET_LIMIT = 10
+NOT_USED = "Not used" # the store holds nothing there
 NO_PICTURES = "Agent State holds a text and no pictures for it: upload them with work store picture."
 # Apple publishes some changes of a live version at once (the promotional text), so none is made there.
 LIVE = "It also stands in a version or app information that is not being prepared: nothing is saved there."
@@ -92,8 +93,8 @@ class AppStore
   def places(row)
     field = row["field"]
     found = if VERSION_TEXTS[field]
-              @versions.values.flat_map { |v| texts(v.get_app_store_version_localizations, row, VERSION_TEXTS[field], editable?(v)) }
-            elsif INFO_TEXTS[field] then texts(@info ? @info.get_app_info_localizations : [], row, INFO_TEXTS[field], !@edited.nil?)
+              @versions.values.flat_map { |v| version_texts(v, row, VERSION_TEXTS[field]) }
+            elsif INFO_TEXTS[field] then info_texts(row, INFO_TEXTS[field])
             elsif PICTURES[field] then pictures(row)
             elsif field == "categories" then categories
             elsif field == "review_contact" then details(CONTACT.values)
@@ -103,6 +104,26 @@ class AppStore
     raise Refused, "The App Store has no place for it yet: no version, or not this language." if found.empty?
 
     found
+  end
+
+  # A language that the store does not have yet is added with its first text.
+  def version_texts(version, row, attribute)
+    found = texts(version.get_app_store_version_localizations, row, attribute, editable?(version))
+    return found if found.any? || !editable?(version) || row["language"].to_s.empty?
+
+    [Place.new(nil, true, ->(value) { version.create_app_store_version_localization(attributes: { locale: row["language"], attribute => value }) })]
+  end
+
+  # Apple takes a new language of the app information only with its name.
+  def info_texts(row, attribute)
+    found = texts(@info ? @info.get_app_info_localizations : [], row, attribute, !@edited.nil?)
+    return found if found.any? || @edited.nil? || row["language"].to_s.empty?
+
+    [Place.new(nil, true, lambda { |value|
+      raise Refused, "This language needs its name first." unless attribute == :name
+
+      @edited.create_app_info_localization(attributes: { locale: row["language"], name: value })
+    })]
   end
 
   def texts(localizations, row, attribute, open)
@@ -165,6 +186,7 @@ class AppStore
   def wanted(row)
     value = row["value"]
     return nil if value.nil?
+    return "" if value == NOT_USED && (VERSION_TEXTS[row["field"]] || INFO_TEXTS[row["field"]])
 
     case row["field"]
     when *PICTURES.keys then value.is_a?(Array) ? value.map { |p| p["md5"] } : raise(Refused, NO_PICTURES)

@@ -55,7 +55,7 @@ def did(rows) = rows.map { |r| r["did"] }
 
 contact = "First name: A\nLast name: B\nEmail: a@example.invalid\nPhone: +1"
 rows = [row("name", "Shop"), row("description", "New"), row("keywords", "x", write: false), row("review_contact", contact, language: ""),
-        row("categories", "Primary: Health & Fitness.", language: ""), row("price", "free", language: ""), row("description", "Neu", language: "de-DE"),
+        row("categories", "Primary: Health & Fitness.", language: ""), row("price", "free", language: ""), row("screenshots_ipad_13", [], language: "de-DE"),
         row("screenshots_iphone_6_9", [{ "md5" => "md5 of new", "path" => "new" }, { "md5" => "md5 of old1", "path" => "old1" }]), row("subtitle", nil)]
 
 app, text, shots, info = shop("PREPARE_FOR_SUBMISSION")
@@ -97,3 +97,18 @@ rows = [row("review_notes", "Notes", language: ""), row("screenshots_iphone_6_9"
 check("no review details, no pictures", did(AppStore.new(app).run(rows, false)), %w[would_change cannot])
 AppStore.new(app).run(rows, true)
 check("the review details are made", made, { notes: "Notes" })
+
+# A language the store does not have: added with its first text, the app information with its name.
+class Languages < Thing
+  def create_app_store_version_localization(attributes:) = held[:get_app_store_version_localizations] << Thing.new(description: nil, keywords: nil, **attributes)
+  def create_app_info_localization(attributes:) = held[:get_app_info_localizations] << Thing.new(subtitle: nil, **attributes)
+end
+app, = shop("PREPARE_FOR_SUBMISSION")
+app.held[:get_app_store_versions] = [Languages.new(**app.get_app_store_versions.first.held)]
+app.held[:fetch_edit_app_info] = Languages.new(**app.fetch_edit_app_info.held)
+rows = [row("name", "Laden", language: "de-DE"), row("subtitle", "Klein", language: "de-DE"), row("description", "Neu", language: "de-DE"),
+        row("keywords", "korb", language: "de-DE"), row("subtitle", "Petit", language: "fr-FR"), row("support_url", "Not used")]
+check("new languages shown", did(AppStore.new(app).run(rows, false)), %w[would_change would_change would_change would_change would_change same])
+check("new languages saved", did(AppStore.new(app).run(rows, true)), %w[changed changed changed changed cannot same])
+made = app.get_app_store_versions.first.get_app_store_version_localizations.last
+check("one localization with both texts", [made.locale, made.description, made.keywords], %w[de-DE Neu korb])
