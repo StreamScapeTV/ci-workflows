@@ -2,7 +2,7 @@
 
 # The rows of the App Store, read and saved with Fastlane's own library (Agent State NS-56.23). sync.py runs it: standard input is
 # {"app", "save", "rows": [{"field", "language", "value", "write"}]}, the last line printed {"rows": [...], "note"}.
-# It saves into the version that is being prepared and nothing else: it makes no version, submits nothing, touches no review and no price.
+# It saves into the version that is being prepared and nothing else, and adds a language there that Agent State has texts for: it makes no version, submits nothing, touches no review and no price.
 require "json"
 
 # What a row stands in: the localization of the version or of the app information, and the attribute there.
@@ -17,9 +17,18 @@ CATEGORIES = { "Primary" => :primary_category_id, "Secondary" => :secondary_cate
 EDITABLE = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY].freeze
 IN_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW READY_FOR_REVIEW].freeze
 SET_LIMIT = 10
+NOT_USED = "Not used" # the store holds nothing there
 NO_PICTURES = "Agent State holds a text and no pictures for it: upload them with work store picture."
 # Apple publishes some changes of a live version at once (the promotional text), so none is made there.
 LIVE = "It also stands in a version or app information that is not being prepared: nothing is saved there."
+
+# What is sold: how Apple's API names it, its texts and the link from a text back to it. Only a product that Apple is not looking at is changed.
+Sold = Struct.new(:texts, :list, :link, :link_type)
+SOLD = { group: Sold.new("subscriptionGroupLocalizations", "v1/subscriptionGroups", "subscriptionGroup", "subscriptionGroups"),
+         subscription: Sold.new("subscriptionLocalizations", "v1/subscriptions", "subscription", "subscriptions"),
+         purchase: Sold.new("inAppPurchaseLocalizations", "v2/inAppPurchases", "inAppPurchaseV2", "inAppPurchases") }.freeze
+SOLD_OPEN = [nil, "MISSING_METADATA", "PREPARE_FOR_SUBMISSION", "READY_TO_SUBMIT", "DEVELOPER_ACTION_NEEDED", "DEVELOPER_REJECTED", "REJECTED"].freeze
+SOLD_FORM = "Write one line for each: product id | name | description, and for a subscription group: its reference name | name."
 
 class Refused < StandardError; end
 
@@ -29,8 +38,9 @@ def in_short(error) = error.message.split.join(" ")[0, 400]
 Place = Struct.new(:now, :open, :save)
 
 class AppStore
-  def initialize(app)
+  def initialize(app, api = nil)
     @app = app
+    @api = api
     versions = app.get_app_store_versions
     @in_review = versions.any? { |v| IN_REVIEW.include?(v.app_version_state) }
     @versions = versions.group_by(&:platform).transform_values do |all|
@@ -51,7 +61,7 @@ class AppStore
     return seen unless save
 
     seen.zip(rows).each { |one, row| write(one, row) if one["did"] == "would_change" }
-    after = AppStore.new(@app)
+    after = AppStore.new(@app, @api)
     seen.zip(rows).map { |one, row| one["did"] == "changed" ? read_back(after.look(row)) : one }
   end
 
@@ -92,17 +102,68 @@ class AppStore
   def places(row)
     field = row["field"]
     found = if VERSION_TEXTS[field]
-              @versions.values.flat_map { |v| texts(v.get_app_store_version_localizations, row, VERSION_TEXTS[field], editable?(v)) }
-            elsif INFO_TEXTS[field] then texts(@info ? @info.get_app_info_localizations : [], row, INFO_TEXTS[field], !@edited.nil?)
+              @versions.values.flat_map { |v| version_texts(v, row, VERSION_TEXTS[field]) }
+            elsif INFO_TEXTS[field] then info_texts(row, INFO_TEXTS[field])
             elsif PICTURES[field] then pictures(row)
             elsif field == "categories" then categories
             elsif field == "review_contact" then details(CONTACT.values)
             elsif field == "review_notes" then details([:notes])
+            elsif field == "purchase_texts" then purchases(row)
             else raise Refused, "Not written by this program: an agent in the browser, or the owner."
             end
     raise Refused, "The App Store has no place for it yet: no version, or not this language." if found.empty?
 
     found
+  end
+
+  # The names and descriptions of what is sold, in the language of the row.
+  def purchases(row)
+    wanted(row).map do |key, texts|
+      kind, one = sold[key] || raise(Refused, "The App Store sells no #{key}.")
+      way = SOLD[kind]
+      held = data("#{way.list}/#{one['id']}/#{way.texts}").find { |t| t.dig("attributes", "locale") == row["language"] }
+      Place.new({ key => held && held["attributes"].slice(*texts.keys) }, SOLD_OPEN.include?(one.dig("attributes", "state")),
+                ->(_) { save_sold(way, one["id"], held, row["language"], texts) })
+    end
+  end
+
+  def save_sold(way, id, held, locale, texts)
+    return @api.patch("v1/#{way.texts}/#{held['id']}", { data: { type: way.texts, id: held["id"], attributes: texts } }) if held
+
+    @api.post("v1/#{way.texts}", { data: { type: way.texts, attributes: { locale: locale, **texts.transform_keys(&:to_sym) },
+                                           relationships: { way.link => { data: { type: way.link_type, id: id } } } } })
+  end
+
+  def sold
+    @sold ||= begin
+      groups = data("v1/apps/#{@app.id}/subscriptionGroups")
+      subscriptions = groups.flat_map { |g| data("v1/subscriptionGroups/#{g['id']}/subscriptions") }
+      { group: groups, subscription: subscriptions, purchase: data("v1/apps/#{@app.id}/inAppPurchasesV2") }.flat_map do |kind, all|
+        all.map { |x| [x["attributes"][kind == :group ? "referenceName" : "productId"], [kind, x]] }
+      end.to_h
+    end
+  end
+
+  def data(path) = @api.get(path, { limit: 50 }).body["data"]
+
+  # A language that the store does not have yet is added with its first text.
+  def version_texts(version, row, attribute)
+    found = texts(version.get_app_store_version_localizations, row, attribute, editable?(version))
+    return found if found.any? || !editable?(version) || row["language"].to_s.empty?
+
+    [Place.new(nil, true, ->(value) { version.create_app_store_version_localization(attributes: { locale: row["language"], attribute => value }) })]
+  end
+
+  # Apple takes a new language of the app information only with its name.
+  def info_texts(row, attribute)
+    found = texts(@info ? @info.get_app_info_localizations : [], row, attribute, !@edited.nil?)
+    return found if found.any? || @edited.nil? || row["language"].to_s.empty?
+
+    [Place.new(nil, true, lambda { |value|
+      raise Refused, "This language needs its name first." unless attribute == :name
+
+      @edited.create_app_info_localization(attributes: { locale: row["language"], name: value })
+    })]
   end
 
   def texts(localizations, row, attribute, open)
@@ -165,12 +226,14 @@ class AppStore
   def wanted(row)
     value = row["value"]
     return nil if value.nil?
+    return "" if value == NOT_USED && (VERSION_TEXTS[row["field"]] || INFO_TEXTS[row["field"]])
 
     case row["field"]
     when *PICTURES.keys then value.is_a?(Array) ? value.map { |p| p["md5"] } : raise(Refused, NO_PICTURES)
     when "review_notes" then { notes: value }
     when "review_contact" then contact(value)
     when "categories" then category_ids(value)
+    when "purchase_texts" then sold_texts(value)
     else value
     end
   end
@@ -180,6 +243,15 @@ class AppStore
     return said.slice(*CONTACT.values) if CONTACT.values.all? { |a| !said[a].to_s.empty? }
 
     raise Refused, "Write it as four lines: First name: ..., Last name: ..., Email: ..., Phone: ..."
+  end
+
+  def sold_texts(text)
+    text.lines.map(&:strip).reject(&:empty?).to_h do |line|
+      key, *texts = line.split("|").map(&:strip)
+      raise Refused, SOLD_FORM unless [1, 2].include?(texts.size) && !texts.first.empty?
+
+      [key, %w[name description].zip(texts).to_h.compact]
+    end
   end
 
   def category_ids(text)
@@ -194,6 +266,7 @@ class AppStore
 
   # A part the wanted value does not name (no secondary category) is left as it is.
   def same?(now, want)
+    return now.all? { |k, held| plain(held) == plain(want[k]) } if want.is_a?(Hash) && want.values.first.is_a?(Hash)
     return want.all? { |k, v| plain(now[k]) == plain(v) } if want.is_a?(Hash)
 
     want.is_a?(Array) ? now == want : plain(now) == plain(want)
@@ -211,6 +284,7 @@ class AppStore
            when "review_contact" then CONTACT.filter_map { |k, a| "#{k}: #{now[a]}" if now[a] }.join("\n")
            when "categories"
              CATEGORIES.filter_map { |k, a| "#{k}: #{now[a].split('_').map(&:capitalize).join(' ')}." if now[a] }.join(" ")
+           when "purchase_texts" then now.map { |k, t| [k, *t&.values].join(" | ") if t }.compact.join("\n")
            else now
            end
     text.to_s.empty? ? nil : text
@@ -225,7 +299,7 @@ if $PROGRAM_NAME == __FILE__
       issuer_id: ENV.fetch("APP_STORE_CONNECT_ISSUER_ID"), key: ENV.fetch("APP_STORE_CONNECT_API_KEY_P8_BASE64"),
       is_key_content_base64: true, in_house: false)
     app = Spaceship::ConnectAPI::App.find(asked["app"]) or abort("the App Store has no app #{asked['app']}")
-    store = AppStore.new(app)
+    store = AppStore.new(app, Spaceship::ConnectAPI.client.tunes_request_client)
     puts JSON.generate({ "rows" => store.run(asked["rows"], asked["save"]), "note" => store.note })
   rescue StandardError => e
     abort(in_short(e))

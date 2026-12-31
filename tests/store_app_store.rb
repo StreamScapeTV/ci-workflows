@@ -55,7 +55,7 @@ def did(rows) = rows.map { |r| r["did"] }
 
 contact = "First name: A\nLast name: B\nEmail: a@example.invalid\nPhone: +1"
 rows = [row("name", "Shop"), row("description", "New"), row("keywords", "x", write: false), row("review_contact", contact, language: ""),
-        row("categories", "Primary: Health & Fitness.", language: ""), row("price", "free", language: ""), row("description", "Neu", language: "de-DE"),
+        row("categories", "Primary: Health & Fitness.", language: ""), row("price", "free", language: ""), row("screenshots_ipad_13", [], language: "de-DE"),
         row("screenshots_iphone_6_9", [{ "md5" => "md5 of new", "path" => "new" }, { "md5" => "md5 of old1", "path" => "old1" }]), row("subtitle", nil)]
 
 app, text, shots, info = shop("PREPARE_FOR_SUBMISSION")
@@ -97,3 +97,50 @@ rows = [row("review_notes", "Notes", language: ""), row("screenshots_iphone_6_9"
 check("no review details, no pictures", did(AppStore.new(app).run(rows, false)), %w[would_change cannot])
 AppStore.new(app).run(rows, true)
 check("the review details are made", made, { notes: "Notes" })
+
+# A language the store does not have: added with its first text, the app information with its name.
+class Languages < Thing
+  def create_app_store_version_localization(attributes:) = held[:get_app_store_version_localizations] << Thing.new(description: nil, keywords: nil, **attributes)
+  def create_app_info_localization(attributes:) = held[:get_app_info_localizations] << Thing.new(subtitle: nil, **attributes)
+end
+app, = shop("PREPARE_FOR_SUBMISSION")
+app.held[:get_app_store_versions] = [Languages.new(**app.get_app_store_versions.first.held)]
+app.held[:fetch_edit_app_info] = Languages.new(**app.fetch_edit_app_info.held)
+rows = [row("name", "Laden", language: "de-DE"), row("subtitle", "Klein", language: "de-DE"), row("description", "Neu", language: "de-DE"),
+        row("keywords", "korb", language: "de-DE"), row("subtitle", "Petit", language: "fr-FR"), row("support_url", "Not used")]
+check("new languages shown", did(AppStore.new(app).run(rows, false)), %w[would_change would_change would_change would_change would_change same])
+check("new languages saved", did(AppStore.new(app).run(rows, true)), %w[changed changed changed changed cannot same])
+made = app.get_app_store_versions.first.get_app_store_version_localizations.last
+check("one localization with both texts", [made.locale, made.description, made.keywords], %w[de-DE Neu korb])
+
+# What is sold: a language is added or changed with its texts, a product that Apple reviews is left alone.
+class Api
+  attr_reader :sent
+
+  def initialize(held) = (@held, @sent = held, [])
+  def get(path, _) = Struct.new(:body).new({ "data" => @held.fetch(path, []) })
+
+  def post(path, body)
+    @sent << [path, body[:data][:relationships].values.first[:data][:id]]
+    list = body[:data][:relationships].values.first[:data].then { |to| "#{to[:type] == 'inAppPurchases' ? 'v2' : 'v1'}/#{to[:type]}/#{to[:id]}/#{path[3..]}" }
+    (@held[list] ||= []) << { "id" => "new", "attributes" => body[:data][:attributes].transform_keys(&:to_s) }
+  end
+
+  def patch(path, body)
+    @sent << [path, body[:data][:id]]
+    @held.values.flatten.find { |x| x["id"] == body[:data][:id] }["attributes"].merge!(body[:data][:attributes])
+  end
+end
+def item(id, **attributes) = { "id" => id, "attributes" => attributes.transform_keys(&:to_s) }
+app, = shop("PREPARE_FOR_SUBMISSION")
+app.held[:id] = "1"
+api = Api.new({ "v1/apps/1/subscriptionGroups" => [item("g", referenceName: "Pro group")],
+                "v1/subscriptionGroups/g/subscriptions" => [item("s", productId: "yearly", state: "READY_TO_SUBMIT")],
+                "v1/subscriptions/s/subscriptionLocalizations" => [item("t", locale: "de-DE", name: "Pro", description: "Alt")],
+                "v1/apps/1/inAppPurchasesV2" => [item("p", productId: "forever", state: "READY_TO_SUBMIT"), item("q", productId: "old", state: "IN_REVIEW")] })
+rows = [row("purchase_texts", "Pro group | Pro\nyearly | Pro | Neu\nforever | Pro | Einmal", language: "de-DE"),
+        row("purchase_texts", "old | Pro | Neu", language: "de-DE"), row("purchase_texts", "none | Pro | Neu", language: "de-DE")]
+check("what is sold, shown", did(AppStore.new(app, api).run(rows, false)), %w[would_change cannot cannot])
+check("nothing sent", api.sent, [])
+check("what is sold, saved", did(AppStore.new(app, api).run(rows, true)), %w[changed cannot cannot])
+check("each text at its product", api.sent, [["v1/subscriptionGroupLocalizations", "g"], ["v1/subscriptionLocalizations/t", "t"], ["v1/inAppPurchaseLocalizations", "p"]])
