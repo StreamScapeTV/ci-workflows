@@ -46,6 +46,9 @@ ALLOWED += REVENUECAT_NAMES
 # The Directus license key of the tests (owner, 24 Dec 2026).
 SOURCES["DIRECTUS_LICENSE_KEY"] = "DIRECTUS_LICENSE_KEY"
 ALLOWED.append("DIRECTUS_LICENSE_KEY")
+# Sentry's organization token (owner, 31 Dec 2026, CW#1349); a new one replaces the old one.
+SOURCES["SENTRY_AUTH_TOKEN"] = "SENTRY_AUTH_TOKEN"
+ALLOWED.append("SENTRY_AUTH_TOKEN")
 # The S3 transport names of the screenshots (owner, 25 Dec 2026, ASS#887); their steps never replace a set value.
 TRANSPORT_NAMES = ["S3_ENDPOINT", "S3_BUCKET", "S3_GITHUB_TRANSPORT_ACCESS_KEY", "S3_GITHUB_TRANSPORT_SECRET_KEY"]
 SOURCES.update({n: n for n in TRANSPORT_NAMES})
