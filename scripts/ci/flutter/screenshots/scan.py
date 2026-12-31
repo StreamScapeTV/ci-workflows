@@ -15,6 +15,7 @@ import json
 import re
 from pathlib import Path
 
+import screenshots_names as names
 from screenshots_capture import CONTROL, short
 
 # Navigation, open and close by identifier, the names a native app's scan knows too. With what the engine marks (the
@@ -62,17 +63,12 @@ def described(counts) -> str:
             "%(bad_id)d with an identifier that cannot be stored" % counts)
 
 
-def route_name(path: str) -> str:
-    return "/" if path == "index" else f"/{path}"
-
-
 def device_of(screens: list) -> tuple[list, dict]:
     """(the routes of one device, {path: counts}); ``screens``: what the engine wrote, by the path of each picture."""
     routes, counts = {}, {}
     for screen in screens:
-        path, _, state = screen["path"].partition("@")
-        name = route_name(path)
-        controls, unreached, counted = screen_of(name, state.replace("@", "-"), screen["positions"])
+        name, words = names.split(screen["path"])
+        controls, unreached, counted = screen_of(name, "-".join(words), screen["positions"])
         route = routes.setdefault(name, {"route": name, "controls": [], "unreached": [], "unnamed": 0})
         if screen.get("title") and "title" not in route:
             route["title"] = screen["title"]
@@ -95,7 +91,7 @@ def write(file: Path, folder: Path, devices: list, finished: list, asked_all: bo
         routes, counts = device_of(read["screens"])
         why = [] if device in finished else ["the run did not finish"]
         if read["failed"]:
-            why.append("screens failed: " + ", ".join(route_name(path) for path in read["failed"]))
+            why.append("screens failed: " + ", ".join("@".join([names.split(path)[0], *names.split(path)[1]]) for path in read["failed"]))
         if not asked_all:
             why.append("not every screen was asked for")
         if not routes and not why:

@@ -45,8 +45,6 @@ from screenshots_bucket import CURRENT, PREVIOUS, Bucket, UploadError, sign  # n
 from screenshots_publish import Folder, Outcome, Picture, now, source_of  # noqa: E402
 
 DEVICES = names.DEVICES
-# One part of a route: a name or a [value], the last one with its state after @ and the shot of a step after a second @.
-PART = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]+~-]+(@[A-Za-z0-9_-]+){0,2}")
 NAME = re.compile(r"(?!\.)[A-Za-z0-9_.-]+")
 ISSUE = re.compile(r"(?!\.)[A-Za-z0-9_.#-]{1,64}")
 FACTS = ("route", "state", "step", "action", "appearance")
@@ -60,17 +58,12 @@ class Uploaded:
     failed: list = field(default_factory=list)
 
 
-def safe_picture(route: str) -> bool:
-    parts = route.split("/")
-    return route.endswith(".png") and all(PART.fullmatch(p) for p in [*parts[:-1], parts[-1][:-4]])
-
-
 def pictures_of(folder: Path) -> dict:
     """The pictures of one device: route file to local file. A name that is no route fails."""
     found = {}
     for file in sorted(folder.rglob("*.png")):
         route = file.relative_to(folder).as_posix()
-        if file.is_symlink() or not safe_picture(route):
+        if file.is_symlink() or not names.is_picture(route):
             raise UploadError(f"{folder.name}/{route} is not the path of a route")
         found[route] = file
     return found
@@ -117,7 +110,7 @@ def named(device: str, files: dict, steps: list, previous: str, appearances: lis
 
 
 def appearance_of(name: str, entry: dict) -> str:
-    return entry.get("appearance") or ("dark" if "@dark" in name or "__dark" in name else "light")
+    return entry.get("appearance") or names.facts_in(name, {})["appearance"]
 
 
 def removals(pictures: dict, before: set, whole: bool, appearances: list | None = None, held=None):
@@ -137,7 +130,7 @@ def removals(pictures: dict, before: set, whole: bool, appearances: list | None 
                 and appearance_of(n, index["pictures"].get(n) or {}) not in appearances}
         if held:
             kept |= {n for n in known - before if held(n, index["pictures"].get(n) or {})}
-        return sorted(n for n in ((known - kept) if whole else known & before) if n not in pictures and safe_picture(n))
+        return sorted(n for n in ((known - kept) if whole else known & before) if n not in pictures and names.is_picture(n))
     return gone
 
 

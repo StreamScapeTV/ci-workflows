@@ -28,6 +28,7 @@ from urllib.request import url2pathname
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent))
+import screenshots_names as names  # noqa: E402
 from screenshots_scope import TARGET_DEVICES  # noqa: E402
 sys.path.insert(0, str(HERE))
 import scan  # noqa: E402
@@ -215,8 +216,8 @@ def screens_listed(found: dict) -> list:
             screens.setdefault(path, []).append(device)
     listed = []
     for path, devices in screens.items():
-        route, _, state = path.partition("@")
-        listed.append({"route": "/" if route == "index" else f"/{route}", "state": state or None, "devices": devices})
+        route, words = names.split(path)
+        listed.append({"route": route, "state": "@".join(words) or None, "devices": devices})
     return listed
 
 

@@ -42,9 +42,18 @@ class NameTests(unittest.TestCase):
         self.assertEqual(shows("index.png"), [("/", None, None, "page", "light")])
         self.assertEqual(shows("accounts/[id]@dark.png"), [("/accounts/[id]", None, None, "page", "dark")])
         self.assertEqual(shows("accounts@empty@412-menu-open.png"), [("/accounts", "empty", 412, "menu-open", "light")])
+        long = "settings/full-version@free@4478-end@dark.png"  # a dark picture of a step on a screen with a state
+        self.assertEqual(shows(long), [("/settings/full-version", "free", 4478, "end", "dark")])
+        self.assertTrue(names.is_picture(long))
         steps = [{"step": 1, "route": "/a"}, {"step": 2, "route": "/a", "actions": [{"do": "wait"}]},
                  {"step": 3, "route": "/a", "actions": [{"do": "shot", "name": "x"}]}, {"step": 4, "route": "/b"}]
         self.assertEqual([p[2] for p in shows("a.png", steps)], [1, 2])
+
+    def test_a_name_may_have_any_number_of_words_and_no_unsafe_character(self):
+        for file in ("index.png", "a/[id]@b.png", "a@one@two@7-x@dark.png", "a/b/a_b__page__dark.png"):
+            self.assertTrue(names.is_picture(file), file)
+        for file in (".png", "/a.png", "a", "../a.png", "a/.b.png", "a//b.png", "a@.png", "@a.png", "a@x/b.png", "a@b c.png", "a@..%2f.png"):
+            self.assertFalse(names.is_picture(file), file)
 
 
 if __name__ == "__main__":
