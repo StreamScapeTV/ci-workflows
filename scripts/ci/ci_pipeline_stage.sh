@@ -48,6 +48,7 @@ run_stage() {
     "${script}"
   ) >> "${log}" 2>&1
   code=$?
+  exit_code="${code}"
   # A register of secrets that cannot be read means the log is not sent: the stage did not pass (NS-37.12).
   if test -n "${CI_LOG_SECRETS_FILE:-}"; then python3 "${central}/scripts/ci/log_redact.py" check >> "${log}" 2>&1 || code=1; fi
   case "${code}" in 0) echo passed ;; 78) echo skipped ;; *) echo failed ;; esac > "${result}.tmp"
@@ -63,7 +64,19 @@ image_build() {
   if test "${CI_IMAGE_BUILD}" = success; then echo passed; else echo failed; fi > "${result}"
 }
 
+# A failed stage whose report has no error line gets one (NS-37.9), so that every kind and tool names its failure. A release
+# writes no report lines.
+name_failure() {
+  local file="${work}/report-${stage}.log"
+  test "${stage}" != release && test "$(cat "${result}")" = failed || return 0
+  ! grep -qs '^level=error ' "${file}" || return 0
+  CI_REPORT_FILE="${file}" python3 "${central}/scripts/ci/report_lines.py" line error \
+    "${stage} failed${exit_code:+ with exit ${exit_code}}; see the log" || true
+}
+
 rm -f "${result}"
+exit_code=""
 if [[ "${stage}" = build && "${CI_IMAGE_BUILD:-}" =~ ^(success|failure)$ ]]; then image_build; else run_stage; fi
+name_failure
 report "$(cat "${result}")"
 exit 0

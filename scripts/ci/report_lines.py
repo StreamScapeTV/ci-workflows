@@ -3,6 +3,7 @@
 
     report_lines.py <format> <report>... [--tool NAME] [--strict]
     report_lines.py line <error|warn> [--rule R | --test T] [--file F] [--line N] <message>
+    report_lines.py failed <tool> <name> <message>      a script without a report of its own failed: one failed test
 
 Formats: junit, trx, xcresult, sarif, eslint, jest (Vitest too), flutter-test, dart-analyze, dart-format,
 dotnet-format, android-lint, swift-format. Every report given is part of one report: one logfmt line per failed test, error and
@@ -130,6 +131,10 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("--test")
     one.add_argument("--file")
     one.add_argument("--line", type=int)
+    failed = sub.add_parser("failed", help="a failed script, counted as one failed test")
+    failed.add_argument("tool", help="the name in the last line")
+    failed.add_argument("name", help="the name of the failed test")
+    failed.add_argument("message")
     for name in READERS:
         read = sub.add_parser(name)
         read.add_argument("reports", nargs="*")
@@ -139,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     args.root = checkout_root()
     if args.format == "line":
         write([line_of(finding(args.level, args.message, args.test, args.rule, inside(args.file, args.root), args.line))])
+        return 0
+    if args.format == "failed":
+        write([line_of(finding("error", args.message, args.name)),
+               f"level=info report={quoted(args.tool, NAME_CHARS)} errors=1 warnings=0 tests=1 passed=0 failed=1 skipped=0"])
         return 0
     lines, code = report(args)
     write(lines)
