@@ -77,6 +77,11 @@ class PublishTestflight(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout)
                 self.assertIn(answer, result.stdout)
 
+    def test_a_failed_text_for_testers_does_not_fail_the_upload(self):
+        result = self.upload("Runner.ipa")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(result.stdout.index("--upload-app"), result.stdout.index("WARNING: What to Test is not set"))
+
     def test_no_file_says_so(self):
         result = self.upload(None)
         self.assertEqual(result.returncode, 2)

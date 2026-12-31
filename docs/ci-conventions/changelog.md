@@ -45,8 +45,10 @@ The step is `continue-on-error`, always exits 0 and prints one `changelog: ... n
 
 Nothing is changed and no notes are written in those cases. The release goes on with the plain `Release <tag>` tag message.
 
-## Not done here
+## TestFlight "What to Test" (owner, 31 Dec 2026)
 
-TestFlight "What to Test" is not set by this step: `scripts/ci/publish/testflight.sh` only uploads, and App Store Connect
-accepts `whatsNew` only after it has processed the build. A later step can read the notes from the tag message or
-`changelog.py notes`.
+Not from `CHANGELOG.md`: it is the text of the release in Agent State (`notes`, required when a release is requested), which
+reaches the job in `CI_OPTIONS_JSON`. After an upload to TestFlight (flutter and xcode, on GitHub and on a Mac)
+`scripts/ci/publish/testflight_notes.py` writes it to the build in the app's primary language and reads it back. It waits up
+to 30 minutes for App Store Connect to list the build and never fails a release: without notes, without the App Store Connect
+key or when Apple refuses, the log has one line that starts with `WARNING: What to Test is not set`.

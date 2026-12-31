@@ -82,6 +82,7 @@ scripts:
   publish_registry_sh: scripts/ci/publish/registry.sh
   publish_cloudflare_sh: scripts/ci/publish/cloudflare.sh
   publish_testflight_sh: scripts/ci/publish/testflight.sh
+  publish_testflight_notes: scripts/ci/publish/testflight_notes.py
   python_build_sh: scripts/ci/python/build.sh
   python_lint_sh: scripts/ci/python/lint.sh
   python_test_sh: scripts/ci/python/test.sh

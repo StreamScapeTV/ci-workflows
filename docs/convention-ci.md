@@ -414,7 +414,8 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 - **On a machine** (not a GitHub runner, `GITHUB_ACTIONS` not `true`) Apple releases use only the account Xcode is signed
   in to, never an `APP_STORE_CONNECT_*` key, even when the job is given one: the archive is signed with
   `-allowProvisioningUpdates` (`xcode/release.sh`, `flutter/archive-apple.sh`) and `publish/testflight.sh` uploads it
-  (`-exportArchive`, `destination` `upload`). On GitHub the key is required, as before.
+  (`-exportArchive`, `destination` `upload`). On GitHub the key is required, as before. The one use of the key on a machine is
+  the text of "What to Test" after the upload (`publish/testflight_notes.py`, [changelog](ci-conventions/changelog.md)).
 - **An xcode project needs no `.ci/` script for the scheme or the destination** (`scripts/ci/xcode-common.sh`, sourced by
   `build.sh`, `test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
   `*.xcodeproj` (several: the step fails and names them). Tests run on `options.destination`, else macOS for the macOS
