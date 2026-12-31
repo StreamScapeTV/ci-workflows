@@ -59,17 +59,14 @@ class Store:
 
 
 class TestflightNotes(unittest.TestCase):
-    def fill(self, store, files, kind="ios", key=True):
+    def fill(self, store, text="New", kind="ios", key=True):
         """The one line printed at the end; the step always passes."""
         with tempfile.TemporaryDirectory() as temporary, contextlib.chdir(temporary):
-            for name, text in files.items():
-                Path(name).parent.mkdir(parents=True, exist_ok=True)
-                Path(name).write_text(text, encoding="utf-8")
             archive = Path("out/Runner.xcarchive")
             archive.mkdir(parents=True)
             (archive / "Info.plist").write_bytes(plistlib.dumps({"ApplicationProperties": {
                 "CFBundleIdentifier": BUNDLE, "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45"}}))
-            env = {"CI_OUT": "out", "CI_ALTOOL_TYPE": kind, "CI_EXPORT_OPTIONS": f"{kind}/ExportOptions.plist"}
+            env = {"CI_OUT": "out", "CI_ALTOOL_TYPE": kind, "CI_OPTIONS_JSON": json.dumps({"stages": ["release"], "notes": text})}
             clock = iter(range(0, 10 ** 6, notes.POLL_SECONDS))
             token = mock.patch.object(notes.apple, "token", lambda folder: "jwt") if key else contextlib.nullcontext()
             printed = io.StringIO()
@@ -81,42 +78,42 @@ class TestflightNotes(unittest.TestCase):
                 self.assertEqual(notes.main(), 0)
             return printed.getvalue().splitlines()[-1]
 
-    def test_the_text_of_each_language_is_set_and_an_older_one_replaced(self):
-        store = Store(rows=[("en-US", None), ("de-DE", "alt")])
-        line = self.fill(store, {"ios/fastlane/metadata/en-US/release_notes.txt": "New\n- one\n",
-                                 "ios/fastlane/metadata/de-DE/release_notes.txt": "Neu",
-                                 "ios/fastlane/metadata/nl-NL/release_notes.txt": "Nieuw",
-                                 "CHANGELOG.md": "## [1.2.3] - 2026-12-31\n- not this\n"})
-        self.assertEqual(store.rows, {"en-US": "New\n- one", "de-DE": "Neu", "nl-NL": "Nieuw"})
-        self.assertIn("1.2.3 (45) is set and read back: de-DE, en-US, nl-NL", line)
+    def test_the_notes_of_the_release_are_set_in_the_primary_language_only(self):
+        for name, rows in (("an empty text", [("en-US", None), ("de-DE", "alt")]), ("an older text", [("en-US", "Old"), ("de-DE", "alt")]),
+                           ("no text at all", [("de-DE", "alt")])):
+            with self.subTest(name):
+                store = Store(rows=rows)
+                line = self.fill(store, "New\n- “one”\n")
+                self.assertEqual(store.rows, {"en-US": "New\n- “one”", "de-DE": "alt"})
+                self.assertIn("1.2.3 (45) is set and read back: en-US", line)
 
-    def test_without_a_file_the_changelog_section_is_set_in_the_primary_language(self):
+    def test_a_mac_build_is_found_as_one(self):
         store = Store(platform="MAC_OS")
-        self.fill(store, {"CHANGELOG.md": "## [Unreleased]\n- later\n\n## [1.2.3] - 2026-12-31\n- this\n\n## [1.0.0]\n- old\n"}, kind="macos")
-        self.assertEqual(store.rows, {"en-US": "- this"})
+        self.fill(store, kind="macos")
+        self.assertEqual(store.rows, {"en-US": "New"})
 
     def test_it_waits_for_the_build_to_be_listed(self):
         store = Store(listed_after=5)
-        self.fill(store, {"ios/fastlane/metadata/en-US/release_notes.txt": "New"})
+        self.fill(store)
         self.assertEqual(store.rows, {"en-US": "New"})
 
     def test_a_repeated_release_writes_nothing_new(self):
         store = Store(rows=[("en-US", "New")])
-        line = self.fill(store, {"ios/fastlane/metadata/en-US/release_notes.txt": "New\n"})
+        line = self.fill(store, "New\n")
         self.assertEqual(store.writes, [])
         self.assertIn("is set and read back", line)
 
     def test_whatever_goes_wrong_is_a_warning_and_the_release_passes(self):
-        text = {"ios/fastlane/metadata/en-US/release_notes.txt": "New"}
-        cases = [("no text", Store(), {}, True, "release_notes.txt"),
-                 ("too long", Store(), {k: "x" * 4001 for k in text}, True, "4001 characters"),
-                 ("never listed", Store(listed_after=10 ** 6), text, True, "after 30 minutes"),
-                 ("refused", Store(refuse=403), text, True, "HTTP 403"),
-                 ("Apple is down", Store(refuse=503), text, True, "HTTP 503"),
-                 ("no key", Store(), text, False, "API key")]
-        for name, store, files, key, reason in cases:
+        cases = [("no text", Store(), None, True, "no release notes"),
+                 ("blank text", Store(), " \n", True, "no release notes"),
+                 ("too long", Store(), "x" * 4001, True, "4001 characters"),
+                 ("never listed", Store(listed_after=10 ** 6), "New", True, "after 30 minutes"),
+                 ("refused", Store(refuse=403), "New", True, "HTTP 403"),
+                 ("Apple is down", Store(refuse=503), "New", True, "HTTP 503"),
+                 ("no key", Store(), "New", False, "API key")]
+        for name, store, text, key, reason in cases:
             with self.subTest(name):
-                line = self.fill(store, files, key=key)
+                line = self.fill(store, text, key=key)
                 self.assertTrue(line.startswith("WARNING: What to Test is not set"), line)
                 self.assertIn(reason, line)
                 self.assertEqual(store.rows, {})

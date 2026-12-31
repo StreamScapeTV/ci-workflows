@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Fill "What to Test" of the TestFlight build that testflight.sh has just uploaded (CW#1339).
 
-The text of each language is `fastlane/metadata/<locale>/release_notes.txt` beside the export options (`ios/`, `macos/`,
-or the folder of an xcode project). Without such a file it is the version's section of CHANGELOG.md, in the app's primary
-language. App Store Connect takes the text as soon as it lists the build, so this waits for that, writes and reads back.
+The text is the release's notes of Agent State, which come with the job (`notes` of CI_OPTIONS_JSON); it goes into the app's
+primary language. App Store Connect takes it as soon as it lists the build, so this waits for that, writes and reads back.
 
 It never fails a release: whatever goes wrong is one WARNING line and exit 0. The App Store Connect key is used for this
-text only. Env: CI_OUT, CI_EXPORT_OPTIONS, CI_ALTOOL_TYPE, APP_STORE_CONNECT_*.
+text only. Env: CI_OUT, CI_OPTIONS_JSON, CI_ALTOOL_TYPE, APP_STORE_CONNECT_*.
 """
 from __future__ import annotations
 
@@ -14,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import plistlib
-import subprocess
 import sys
 import tempfile
 import time
@@ -23,7 +21,6 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import apple_manual_signing as apple  # noqa: E402
-import changelog  # noqa: E402
 
 PLATFORMS = {"ios": "IOS", "macos": "MAC_OS", "appletvos": "TV_OS"}
 MAX_TEXT = 4000  # App Store Connect's limit
@@ -55,20 +52,13 @@ def uploaded_build(out: Path) -> tuple[str, str, str]:
     return info["CFBundleIdentifier"], info["CFBundleShortVersionString"], info["CFBundleVersion"]
 
 
-def texts(folder: Path, root: Path, version: str) -> dict[str, str]:
-    """Locale -> text; the key "" stands for the app's primary language."""
-    found = {path.parent.name: path.read_text(encoding="utf-8").strip()
-             for path in sorted(folder.glob("fastlane/metadata/*/release_notes.txt"))}
-    found = {locale: text for locale, text in found.items() if text}
-    if not found:
-        try:
-            found = {"": changelog.notes(root / "CHANGELOG.md", version).strip()}
-        except changelog.NoOp as reason:
-            raise NotSet(f"no fastlane/metadata/<locale>/release_notes.txt, and changelog: {reason}")
-    for locale, text in found.items():
-        if len(text) > MAX_TEXT:
-            raise NotSet(f"the {locale or 'changelog'} text has {len(text)} characters, App Store Connect takes {MAX_TEXT}")
-    return found
+def release_notes() -> str:
+    text = str(json.loads(os.environ.get("CI_OPTIONS_JSON") or "{}").get("notes") or "").strip()
+    if not text:
+        raise NotSet("the job has no release notes")
+    if len(text) > MAX_TEXT:
+        raise NotSet(f"the release notes have {len(text)} characters, App Store Connect takes {MAX_TEXT}")
+    return text
 
 
 def call(method: str, path: str, body: dict | None = None) -> dict:
@@ -81,7 +71,8 @@ def call(method: str, path: str, body: dict | None = None) -> dict:
     raise (NotSet if status in (401, 403) else NotYet)(what)
 
 
-def set_texts(bundle: str, version: str, number: str, platform: str, wanted: dict[str, str]) -> list[str]:
+def set_text(bundle: str, version: str, number: str, platform: str, text: str) -> str:
+    """Write the text and read it back; the language it is in."""
     app = next((a for a in call("GET", "apps?" + urlencode({"filter[bundleId]": bundle}))["data"]
                 if a["attributes"]["bundleId"] == bundle), None)
     if app is None:
@@ -91,42 +82,40 @@ def set_texts(bundle: str, version: str, number: str, platform: str, wanted: dic
         "filter[preReleaseVersion.platform]": platform, "limit": 1}))["data"]
     if not builds:
         raise NotYet("App Store Connect does not list the build")
-    build = builds[0]["id"]
-    wanted = {locale or app["attributes"]["primaryLocale"]: text for locale, text in wanted.items()}
+    build, locale = builds[0]["id"], app["attributes"]["primaryLocale"]
 
-    def current() -> dict[str, dict]:
-        return {row["attributes"]["locale"]: row for row in call("GET", f"builds/{build}/betaBuildLocalizations")["data"]}
+    def current() -> dict | None:
+        rows = call("GET", f"builds/{build}/betaBuildLocalizations")["data"]
+        return next((row for row in rows if row["attributes"]["locale"] == locale), None)
 
-    def missing(rows: dict[str, dict]) -> list[str]:
-        return [locale for locale, text in wanted.items()
-                if locale not in rows or (rows[locale]["attributes"]["whatsNew"] or "").strip() != text]
+    def holds(row: dict | None) -> bool:
+        return row is not None and (row["attributes"]["whatsNew"] or "").strip() == text
 
-    rows = current()
-    for locale in missing(rows):
-        data = {"type": "betaBuildLocalizations", "attributes": {"whatsNew": wanted[locale]}}
-        if locale in rows:
-            data["id"] = rows[locale]["id"]
-            call("PATCH", f"betaBuildLocalizations/{data['id']}", {"data": data})
-        else:
-            data["attributes"]["locale"] = locale
-            data["relationships"] = {"build": {"data": {"type": "builds", "id": build}}}
-            call("POST", "betaBuildLocalizations", {"data": data})
-    if left := missing(current()):
-        raise NotYet(f"App Store Connect does not show the written text of {', '.join(left)}")
-    return sorted(wanted)
+    row = current()
+    if holds(row):
+        return locale
+    data = {"type": "betaBuildLocalizations", "attributes": {"whatsNew": text}}
+    if row:
+        data["id"] = row["id"]
+        call("PATCH", f"betaBuildLocalizations/{row['id']}", {"data": data})
+    else:
+        data["attributes"]["locale"] = locale
+        data["relationships"] = {"build": {"data": {"type": "builds", "id": build}}}
+        call("POST", "betaBuildLocalizations", {"data": data})
+    if not holds(current()):
+        raise NotYet(f"App Store Connect does not show the written text ({locale})")
+    return locale
 
 
 def run() -> str:
+    text = release_notes()
     bundle, version, number = uploaded_build(Path(os.environ["CI_OUT"]))
-    folder = Path(os.environ.get("CI_EXPORT_OPTIONS") or "ExportOptions.plist").parent
-    root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip() or ".")
-    wanted = texts(folder, root, version)
     platform = PLATFORMS[os.environ.get("CI_ALTOOL_TYPE") or "ios"]
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
         try:
-            locales = set_texts(bundle, version, number, platform, wanted)
-            return f"What to Test of {version} ({number}) is set and read back: {', '.join(locales)}"
+            locale = set_text(bundle, version, number, platform, text)
+            return f"What to Test of {version} ({number}) is set and read back: {locale}"
         except NotYet as reason:
             if time.monotonic() >= deadline:
                 raise NotSet(f"{reason}, after {WAIT_SECONDS // 60} minutes")
