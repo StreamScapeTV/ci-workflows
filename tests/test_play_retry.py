@@ -68,6 +68,12 @@ class PlayTests(unittest.TestCase):
         self.assertIn("uploaded version code 42 to internal", result.stdout)
         self.assertEqual(log[-3:], ["POST bundles", "PUT internal", COMMIT])
 
+    def test_a_build_with_another_version_code_is_put_on_no_track(self):
+        result, log = self.play(CI_BUILD_NUMBER="43")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("took version code 42, asked for was 43", result.stderr)
+        self.assertEqual(log[-1], "POST bundles")
+
     def test_the_exact_repeat_passes_without_an_upload(self):
         for args, code in (((), 0), (("--check",), 10)):
             result, log = self.play(*args, tracks=[release("internal", "completed"), release("beta", "completed")])

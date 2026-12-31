@@ -76,7 +76,11 @@ test "${mode}" != --check || exit 0
 aab="$(ls "${CI_OUT}"/dist/*.aab)"
 reply="$(call -X POST -H 'Content-Type: application/octet-stream' --data-binary "@${aab}" \
   "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${CI_PACKAGE_NAME}/edits/${edit}/bundles?uploadType=media")"
-code="$(jq -r .versionCode <<<"${reply}")"
+code="$(jq -r '.versionCode // "none"' <<<"${reply}" 2>/dev/null || echo unreadable)"
+if test "${code}" != "${CI_BUILD_NUMBER}"; then  # the edit is not committed, so Google keeps nothing of it
+  echo "Google Play took version code ${code}, asked for was ${CI_BUILD_NUMBER}: nothing was put on ${track}" >&2
+  exit 1
+fi
 call -X PUT -H 'Content-Type: application/json' "${api}/${edit}/tracks/${track}" \
   -d "$(jq -nc --arg name "${CI_VERSION}" --arg code "${code}" '{releases: [{name: $name, versionCodes: [$code], status: "completed"}]}')" >/dev/null
 # Google's default here cancels a running review and sends every waiting change
