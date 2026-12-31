@@ -21,7 +21,7 @@ class Picture < Thing
   def delete! = held[:from].delete(self)
 end
 
-class Set < Thing
+class PictureSet < Thing
   def upload_screenshot(path:, wait_for_processing:)
     raise "wait" unless wait_for_processing
 
@@ -40,7 +40,7 @@ end
 def shop(state)
   shots = []
   2.times { |n| shots << Picture.new(id: "old#{n}", source_file_checksum: "md5 of old#{n}", from: shots) }
-  set = Set.new(screenshot_display_type: "APP_IPHONE_67", app_screenshots: shots)
+  set = PictureSet.new(screenshot_display_type: "APP_IPHONE_67", app_screenshots: shots)
   text = Thing.new(locale: "en-US", description: "Old", keywords: "cart", support_url: nil, get_app_screenshot_sets: [set])
   detail = Thing.new(notes: "Notes", contact_first_name: "A", contact_last_name: "B", contact_email: "a@example.invalid", contact_phone: "+1")
   version = Thing.new(platform: "IOS", app_version_state: state, created_date: "2026", get_app_store_version_localizations: [text],
