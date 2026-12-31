@@ -3,25 +3,29 @@
 # The rows of the App Store, read and saved with Fastlane's own library (Agent State NS-56.23). sync.py runs it: standard input is
 # {"app", "save", "rows": [{"field", "language", "value", "write"}]}, the last line printed {"rows": [...], "note"}.
 # It saves into the version that is being prepared and nothing else: it makes no version, submits nothing, touches no review and no price.
-require "digest"
 require "json"
 
 # What a row stands in: the localization of the version or of the app information, and the attribute there.
-VERSION_TEXTS = { "description" => :description, "promotional_text" => :promotional_text, "keywords" => :keywords, "whats_new" => :whats_new,
-                  "support_url" => :support_url, "marketing_url" => :marketing_url }.freeze
+VERSION_TEXTS = { "description" => :description, "promotional_text" => :promotional_text, "keywords" => :keywords,
+                  "whats_new" => :whats_new, "support_url" => :support_url, "marketing_url" => :marketing_url }.freeze
 INFO_TEXTS = { "name" => :name, "subtitle" => :subtitle, "privacy_url" => :privacy_policy_url }.freeze
 PICTURES = { "screenshots_iphone_6_9" => %w[IOS APP_IPHONE_67], "screenshots_ipad_13" => %w[IOS APP_IPAD_PRO_3GEN_129],
              "screenshots_mac" => %w[MAC_OS APP_DESKTOP] }.freeze
-CONTACT = { "First name" => :contact_first_name, "Last name" => :contact_last_name, "Email" => :contact_email, "Phone" => :contact_phone }.freeze
+CONTACT = { "First name" => :contact_first_name, "Last name" => :contact_last_name,
+            "Email" => :contact_email, "Phone" => :contact_phone }.freeze
 CATEGORIES = { "Primary" => :primary_category_id, "Secondary" => :secondary_category_id }.freeze
 EDITABLE = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY].freeze
 IN_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW READY_FOR_REVIEW].freeze
 SET_LIMIT = 10
+# Apple publishes some changes of a live version at once (the promotional text), so none is made there.
+LIVE = "It also stands in a version or app information that is not being prepared: nothing is saved there."
 
 class Refused < StandardError; end
 
-# One place in the store that holds a row: what it holds, and how another value is saved there.
-Place = Struct.new(:now, :save)
+def in_short(error) = error.message.split.join(" ")[0, 400]
+
+# One place in the store that holds a row: what it holds, whether it may be changed, and how another value is saved there.
+Place = Struct.new(:now, :open, :save)
 
 class AppStore
   def initialize(app)
@@ -31,7 +35,8 @@ class AppStore
     @versions = versions.group_by(&:platform).transform_values do |all|
       all.find { |v| editable?(v) } || all.max_by { |v| v.created_date.to_s }
     end
-    @info = app.fetch_edit_app_info || app.fetch_live_app_info
+    @edited = app.fetch_edit_app_info
+    @info = @edited || app.fetch_live_app_info
   end
 
   def note
@@ -55,7 +60,8 @@ class AppStore
     places = places(row)
     other = places.find { |p| !same?(p.now, want) }
     did = if want.nil? then "read" elsif other.nil? then "same" elsif row["write"] then "would_change" else "read" end
-    did, why = "cannot", note if did == "would_change" && note
+    why = note || (LIVE if places.any? { |p| !p.open && !same?(p.now, want) }) if did == "would_change"
+    did = "cannot" if why
     about(row).merge("did" => did, "why" => why, "live" => did == "same" ? nil : said(row, (other || places.first).now)).compact
   rescue Refused => e
     about(row).merge("did" => "cannot", "why" => e.message)
@@ -76,14 +82,17 @@ class AppStore
     want = wanted(row)
     places(row).each { |p| p.save.call(want) unless same?(p.now, want) }
     one["did"] = "changed"
+  rescue Refused => e
+    one.merge!("did" => "cannot", "why" => e.message)
   rescue StandardError => e
-    one.merge!("did" => "cannot", "why" => "Apple: #{e.message.lines.map(&:strip).reject(&:empty?).join(' ')[0, 400]}")
+    one.merge!("did" => "cannot", "why" => "Apple: #{in_short(e)}")
   end
 
   def places(row)
     field = row["field"]
-    found = if VERSION_TEXTS[field] then texts(@versions.values.flat_map(&:get_app_store_version_localizations), row, VERSION_TEXTS[field])
-            elsif INFO_TEXTS[field] then texts(@info ? @info.get_app_info_localizations : [], row, INFO_TEXTS[field])
+    found = if VERSION_TEXTS[field]
+              @versions.values.flat_map { |v| texts(v.get_app_store_version_localizations, row, VERSION_TEXTS[field], editable?(v)) }
+            elsif INFO_TEXTS[field] then texts(@info ? @info.get_app_info_localizations : [], row, INFO_TEXTS[field], !@edited.nil?)
             elsif PICTURES[field] then pictures(row)
             elsif field == "categories" then categories
             elsif field == "review_contact" then details(CONTACT.values)
@@ -95,16 +104,16 @@ class AppStore
     found
   end
 
-  def texts(localizations, row, attribute)
+  def texts(localizations, row, attribute, open)
     chosen = row["language"].to_s.empty? ? localizations : localizations.select { |l| l.locale == row["language"] }
-    chosen.map { |l| Place.new(l.public_send(attribute), ->(value) { l.update(attributes: { attribute => value }) }) }
+    chosen.map { |l| Place.new(l.public_send(attribute), open, ->(value) { l.update(attributes: { attribute => value }) }) }
   end
 
   def details(attributes)
     @versions.values.map do |version|
       detail = version.fetch_app_store_review_detail
       now = attributes.to_h { |a| [a, detail&.public_send(a)] }
-      Place.new(now, lambda { |value|
+      Place.new(now, editable?(version), lambda { |value|
         detail ? detail.update(attributes: value) : version.create_app_store_review_detail(attributes: value)
       })
     end
@@ -114,7 +123,7 @@ class AppStore
     return [] unless @info
 
     now = { primary_category_id: @info.primary_category&.id, secondary_category_id: @info.secondary_category&.id }
-    [Place.new(now, ->(value) { @info.update_categories(category_id_map: value) })]
+    [Place.new(now, !@edited.nil?, ->(value) { @info.update_categories(category_id_map: value) })]
   end
 
   def pictures(row)
@@ -123,7 +132,7 @@ class AppStore
     version.get_app_store_version_localizations.select { |l| l.locale == row["language"] }.map do |l|
       set = l.get_app_screenshot_sets.find { |s| s.screenshot_display_type == type }
       now = (set&.app_screenshots || []).map(&:source_file_checksum)
-      Place.new(now, ->(_) { save_pictures(l, set, type, row["value"]) })
+      Place.new(now, editable?(version), ->(_) { save_pictures(l, set, type, row["value"]) })
     end
   end
 
@@ -192,7 +201,8 @@ class AppStore
            when *PICTURES.keys then now.empty? ? "" : "#{now.size} pictures, not the wanted ones"
            when "review_notes" then now[:notes]
            when "review_contact" then CONTACT.filter_map { |k, a| "#{k}: #{now[a]}" if now[a] }.join("\n")
-           when "categories" then CATEGORIES.filter_map { |k, a| "#{k}: #{now[a].split('_').map(&:capitalize).join(' ')}." if now[a] }.join(" ")
+           when "categories"
+             CATEGORIES.filter_map { |k, a| "#{k}: #{now[a].split('_').map(&:capitalize).join(' ')}." if now[a] }.join(" ")
            else now
            end
     text.to_s.empty? ? nil : text
@@ -201,10 +211,15 @@ end
 
 if $PROGRAM_NAME == __FILE__
   require "spaceship"
-  asked = JSON.parse($stdin.read)
-  Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(key_id: ENV.fetch("APP_STORE_CONNECT_KEY_ID"),
-    issuer_id: ENV.fetch("APP_STORE_CONNECT_ISSUER_ID"), key: ENV.fetch("APP_STORE_CONNECT_API_KEY_P8_BASE64"), is_key_content_base64: true, in_house: false)
-  app = Spaceship::ConnectAPI::App.find(asked["app"]) or abort("the App Store has no app #{asked['app']}")
-  store = AppStore.new(app)
-  puts JSON.generate({ "rows" => store.run(asked["rows"], asked["save"]), "note" => store.note })
+  begin
+    asked = JSON.parse($stdin.read)
+    Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(key_id: ENV.fetch("APP_STORE_CONNECT_KEY_ID"),
+      issuer_id: ENV.fetch("APP_STORE_CONNECT_ISSUER_ID"), key: ENV.fetch("APP_STORE_CONNECT_API_KEY_P8_BASE64"),
+      is_key_content_base64: true, in_house: false)
+    app = Spaceship::ConnectAPI::App.find(asked["app"]) or abort("the App Store has no app #{asked['app']}")
+    store = AppStore.new(app)
+    puts JSON.generate({ "rows" => store.run(asked["rows"], asked["save"]), "note" => store.note })
+  rescue StandardError => e
+    abort(in_short(e))
+  end
 end

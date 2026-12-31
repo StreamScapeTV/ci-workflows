@@ -78,3 +78,11 @@ check("the category", info.primary_category.id, "HEALTH_AND_FITNESS")
   check("#{state}: why", store.note.match?(/review is running|No version/), true)
 end
 check("a contact that cannot be read", AppStore.new(app).look(row("review_contact", "Call us", language: ""))["did"], "cannot")
+
+# iOS is being prepared and the Mac version is live: a text that stands in both is saved in neither, as Apple may publish it at once.
+app, text, = shop("PREPARE_FOR_SUBMISSION")
+mac = Thing.new(locale: "en-US", description: "Old")
+live = Thing.new(platform: "MAC_OS", app_version_state: "READY_FOR_DISTRIBUTION", created_date: "2025", get_app_store_version_localizations: [mac])
+app.held[:get_app_store_versions] << live
+one = AppStore.new(app).run([row("description", "New")], true)[0]
+check("a live version beside it", [one["did"], one["why"], text.updates, mac.updates], ["cannot", LIVE, 0, 0])
