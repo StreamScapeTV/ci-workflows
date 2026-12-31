@@ -1,0 +1,4 @@
+# Fastlane for the store connector (sync.py), installed into a cache of its own at the locked versions.
+source "https://rubygems.org"
+
+gem "fastlane", "2.243.1"
