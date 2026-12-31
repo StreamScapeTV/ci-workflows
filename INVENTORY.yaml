@@ -129,5 +129,8 @@ scripts:
   screenshots_capture: scripts/ci/screenshots_capture.py
   screenshots_state: scripts/ci/screenshots_state.py
   store_files: scripts/ci/store_files.py
+  store_sync: scripts/ci/store/sync.py
+  store_google_play: scripts/ci/store/google_play.py
+  store_app_store: scripts/ci/store/app_store.rb
   flutter_screenshots_draw: scripts/ci/flutter/screenshots/draw.py
   flutter_screenshots_engine: scripts/ci/flutter/screenshots/engine/engine.dart
