@@ -7,9 +7,9 @@ For the client of Agent State, which runs it with the keys of the store in this 
 
 The last line printed is ``{"rows": [{"field", "language", "did", "why"?, "live"?}], "note"?}``. did: ``same`` (the store has
 the wanted value), ``would_change``, ``changed`` (saved, and read back), ``read`` (not to be written) or ``cannot``. It never
-submits, publishes, cancels a review, accepts an agreement or changes a price; Google Play
-gets changes for review only with ``review``. Google Play is our own
-code (google_play.py), the App Store is Fastlane (app_store.rb), installed at its locked versions on first use.
+submits, publishes, cancels a review, accepts an agreement or changes a price; only with ``review`` are the changes sent to
+Google Play for review. Google Play is our own code (google_play.py), the App Store is Fastlane (app_store.rb), installed at
+its locked versions on first use.
 """
 from __future__ import annotations
 
