@@ -86,3 +86,14 @@ live = Thing.new(platform: "MAC_OS", app_version_state: "READY_FOR_DISTRIBUTION"
 app.held[:get_app_store_versions] << live
 one = AppStore.new(app).run([row("description", "New")], true)[0]
 check("a live version beside it", [one["did"], one["why"], text.updates, mac.updates], ["cannot", LIVE, 0, 0])
+
+# A version without review details yet (Fastlane raises), and a picture row that holds a text.
+app, = shop("PREPARE_FOR_SUBMISSION")
+version = app.get_app_store_versions.first
+version.define_singleton_method(:fetch_app_store_review_detail) { raise "No data" }
+made = nil
+version.define_singleton_method(:create_app_store_review_detail) { |attributes:| made = attributes }
+rows = [row("review_notes", "Notes", language: ""), row("screenshots_iphone_6_9", "store/a.png")]
+check("no review details, no pictures", did(AppStore.new(app).run(rows, false)), %w[would_change cannot])
+AppStore.new(app).run(rows, true)
+check("the review details are made", made, { notes: "Notes" })

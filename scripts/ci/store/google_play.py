@@ -21,6 +21,7 @@ TEXTS = {"name": "title", "short_description": "shortDescription", "description"
 PICTURES = {"icon": "icon", "feature_graphic": "featureGraphic", "screenshots_phone": "phoneScreenshots",
             "screenshots_tablet_7": "sevenInchScreenshots", "screenshots_tablet_10": "tenInchScreenshots"}
 COMMIT = "changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+NO_PICTURES = "Agent State holds a text and no pictures for it: upload them with work store picture."
 BY_HAND = "Google has no way for a program: an agent in the browser, or the owner."
 
 
@@ -110,6 +111,8 @@ class GooglePlay:
             now = held.get(row["language"], {}).get(TEXTS[field])
         elif field == "marketing_url":
             now = details.get("contactWebsite")
+        elif field in PICTURES and isinstance(want, str):
+            return {**about, "did": "cannot", "why": NO_PICTURES}
         elif field in PICTURES:
             language = row["language"] or details.get("defaultLanguage", "")
             images = self.call("GET", self.pictures(edit, language, field)).get("images", []) if language in held else []

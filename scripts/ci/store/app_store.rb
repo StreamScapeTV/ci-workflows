@@ -17,6 +17,7 @@ CATEGORIES = { "Primary" => :primary_category_id, "Secondary" => :secondary_cate
 EDITABLE = %w[PREPARE_FOR_SUBMISSION DEVELOPER_REJECTED REJECTED METADATA_REJECTED INVALID_BINARY].freeze
 IN_REVIEW = %w[WAITING_FOR_REVIEW IN_REVIEW READY_FOR_REVIEW].freeze
 SET_LIMIT = 10
+NO_PICTURES = "Agent State holds a text and no pictures for it: upload them with work store picture."
 # Apple publishes some changes of a live version at once (the promotional text), so none is made there.
 LIVE = "It also stands in a version or app information that is not being prepared: nothing is saved there."
 
@@ -111,12 +112,19 @@ class AppStore
 
   def details(attributes)
     @versions.values.map do |version|
-      detail = version.fetch_app_store_review_detail
+      detail = review_detail(version)
       now = attributes.to_h { |a| [a, detail&.public_send(a)] }
       Place.new(now, editable?(version), lambda { |value|
         detail ? detail.update(attributes: value) : version.create_app_store_review_detail(attributes: value)
       })
     end
+  end
+
+  # Fastlane raises "No data" for a version that has no review details yet.
+  def review_detail(version)
+    version.fetch_app_store_review_detail
+  rescue RuntimeError => e
+    e.message == "No data" ? nil : raise
   end
 
   def categories
@@ -159,7 +167,7 @@ class AppStore
     return nil if value.nil?
 
     case row["field"]
-    when *PICTURES.keys then value.map { |p| p["md5"] }
+    when *PICTURES.keys then value.is_a?(Array) ? value.map { |p| p["md5"] } : raise(Refused, NO_PICTURES)
     when "review_notes" then { notes: value }
     when "review_contact" then contact(value)
     when "categories" then category_ids(value)
