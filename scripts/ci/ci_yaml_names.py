@@ -15,6 +15,8 @@ PLAY = [(("flutter",), ("android",), None), (("gradle",), None, None)]
 UPLOAD_KEY = [(("flutter",), ("android",), None)]
 REGISTRY = [(("flutter",), ("windows", "linux"), None), (("node", "python", "dotnet"), None, None)]
 CLOUDFLARE = [(("flutter",), ("web",), None)]
+# Debug symbols of a store build (publish/sentry-symbols.sh).
+SENTRY = [(("flutter",), ("ios", "macos", "android"), None), (("xcode",), None, None)]
 DOCKERHUB = [(("node", "python", "dotnet"), None, None)]
 GOOGLE_SERVICES = [(("flutter",), ("android",), None)]
 # Signing certificates: GitHub's runners only, a Mac has its own keychain.
@@ -35,10 +37,13 @@ RELEASE = {
     "CLOUDFLARE_API_TOKEN": CLOUDFLARE, "CLOUDFLARE_ACCOUNT_ID": CLOUDFLARE,
     "DOCKERHUB_USERNAME": DOCKERHUB, "DOCKERHUB_READ_TOKEN": DOCKERHUB,
     "ANDROID_GOOGLE_SERVICES_JSON_BASE64": GOOGLE_SERVICES,
+    "SENTRY_AUTH_TOKEN": SENTRY,
 }
-# What can upload to a store: a release hook and a release check never get these (NS-50.15, NS-50.16).
+# What can upload to a store or to Sentry: a release hook and a release check never get these (NS-50.15, NS-50.16).
 STORE_CREDENTIALS = ("APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_API_KEY_P8_BASE64",
-                     "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64")
+                     "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64", "SENTRY_AUTH_TOKEN")
+# A mapped one that is empty fails nothing.
+OPTIONAL = ("SENTRY_AUTH_TOKEN",)
 TEST = ("DIRECTUS_LICENSE_KEY",)
 STANDARD = frozenset(RELEASE) | frozenset(TEST)
 # The one list of standard names whose value is built INTO a flutter app, and for which targets: only when ci.yaml maps

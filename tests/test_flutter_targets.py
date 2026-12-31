@@ -97,7 +97,7 @@ class Sandbox:
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
         for name in ("apple_signing_keychain.py", "log_redact.py", "report-common.sh", "report_lines.py", "report_readers.py",
                      "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py",
-                     "release_artifact.py",
+                     "release_artifact.py", "quality-tools.sh",
                      "test-also.sh"):
             shutil.copy(ROOT / "scripts/ci" / name, self.scripts)
         (self.scripts / "apple_manual_signing.py").write_text(SIGNING_STUB)

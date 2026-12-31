@@ -200,6 +200,8 @@ run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
         required: false
       DIRECTUS_LICENSE_KEY:
         required: false
+      SENTRY_AUTH_TOKEN:
+        required: false
 
 permissions:
   contents: read
@@ -493,6 +495,7 @@ jobs:
           CI_SECRET_APP_STORE_CONNECT_KEY_ID: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] || '' }}
           CI_SECRET_APP_STORE_CONNECT_ISSUER_ID: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] || '' }}
           CI_SECRET_APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] || '' }}
+          CI_SECRET_SENTRY_AUTH_TOKEN: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').SENTRY_AUTH_TOKEN || 'SENTRY_AUTH_TOKEN'] || '' }}
           CI_SECRET_APPLE_TEAM_ID: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] || '' }}
           CI_SECRET_APPLE_DISTRIBUTION_P12_BASE64: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_BASE64 || 'APPLE_DISTRIBUTION_P12_BASE64'] || '' }}
           CI_SECRET_APPLE_DISTRIBUTION_P12_PASSWORD: ${{ contains(inputs.stages, 'release') && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_DISTRIBUTION_P12_PASSWORD || 'APPLE_DISTRIBUTION_P12_PASSWORD'] || '' }}
@@ -777,6 +780,7 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_KEY_ID || 'APP_STORE_CONNECT_KEY_ID'] || '' }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_ISSUER_ID || 'APP_STORE_CONNECT_ISSUER_ID'] || '' }}
           APP_STORE_CONNECT_API_KEY_P8_BASE64: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APP_STORE_CONNECT_API_KEY_P8_BASE64 || 'APP_STORE_CONNECT_API_KEY_P8_BASE64'] || '' }}
+          SENTRY_AUTH_TOKEN: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'android' || env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos' || (inputs.kind == 'xcode' && env.RELEASE_UPLOAD == 'true' && steps.release_plan.outputs.old != 'true')) && env.RELEASE_CHECK != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').SENTRY_AUTH_TOKEN || 'SENTRY_AUTH_TOKEN'] || '' }}
           APPLE_TEAM_ID: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'ios' || env.FLUTTER_TARGET == 'macos') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').APPLE_TEAM_ID || 'APPLE_TEAM_ID'] || '' }}
           PACKAGE_REGISTRY: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && (fromJSON(inputs.options).package_registry || vars.PACKAGE_REGISTRY) || '' }}
           REGISTRY_USERNAME: ${{ env.RELEASE_KEYS == 'true' && (env.FLUTTER_TARGET == 'windows' || env.FLUTTER_TARGET == 'linux') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REGISTRY_USERNAME || 'FORGEJO_REGISTRY_USERNAME'] || '' }}

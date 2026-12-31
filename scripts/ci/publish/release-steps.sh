@@ -30,6 +30,7 @@ load_release_settings() {
   hook_before_upload="$(ci_yaml get release.before_upload)"
   cocoapods="$(ci_yaml get release.cocoapods)"
   apple_sdk="$(ci_yaml get release.apple_sdk)"
+  sentry_project="$(ci_yaml get release.sentry_project)"
   store_names="$(ci_yaml store)"
 }
 
@@ -79,6 +80,11 @@ build_android() {
     (source "${p}/google-services.sh"; flutter build appbundle "${v[@]}")
     cp build/app/outputs/bundle/release/*.aab "${d}/"
   )
+  # the unstripped native libraries, kept in CI_OUT like the file for the publish part
+  rm -rf -- "${CI_OUT:?}/symbols"
+  if test -n "${sentry_project}" && test -d build/app/intermediates/merged_native_libs; then
+    cp -R build/app/intermediates/merged_native_libs "${CI_OUT}/symbols" || echo "WARNING: the native symbols could not be kept"
+  fi
   artifact record --path "$(find "${d}" -maxdepth 1 -name '*.aab' | sort | head -n 1)"
 }
 
@@ -88,7 +94,9 @@ publish_android() {
     (source "${p}/android-upload-key.sh"; before_upload "${file}")
   fi
   # a release check ended inside the subshell
-  test -n "${CI_RELEASE_CHECK:-}" || bash "${p}/play.sh"
+  test -z "${CI_RELEASE_CHECK:-}" || return 0
+  bash "${p}/play.sh"
+  bash "${p}/sentry-symbols.sh" "${CI_OUT}/symbols"
 }
 
 require_apple_sdk() {
@@ -182,6 +190,7 @@ publish_apple() {
     before_upload "${exported}" "${CI_OUT}/Runner.xcarchive"
   fi
   bash "${p}/testflight.sh"
+  bash "${p}/sentry-symbols.sh" "${CI_OUT}/Runner.xcarchive/dSYMs"
 }
 
 # The registry holds one file per version, so a build number is part of the version there.

@@ -46,6 +46,7 @@ xcode_hook() {
   (
     cd "${xcode_root}" || exit 1
     export CI_REPORT_TOOL="${report_program}" CI_REPORT_FILE="${report_to}"
+    unset SENTRY_AUTH_TOKEN
     if test -x "${script}"; then "./${script}"; else bash "./${script}"; fi
   ) || code=$?
   test "${code}" = 0 || { echo "$1 (${script}) failed with exit ${code}" >&2; return 1; }
