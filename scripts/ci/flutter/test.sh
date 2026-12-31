@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Flutter unit and widget tests on the Dart VM (no app build).
+# shellcheck disable=SC2154  # report_to and report_program come from report-common.sh
 set -euo pipefail
 . "$(dirname "$0")/../report-common.sh"
 flutter pub get
