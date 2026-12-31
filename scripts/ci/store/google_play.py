@@ -1,7 +1,8 @@
 """The rows of Google Play, read and saved through Google's publishing API (Agent State NS-56.23).
 
 Everything is saved in one edit: Google takes all of it or nothing. The edit is committed so that Google refuses it when a
-review is running, and when it would send the changes for review by itself; then nothing is saved.
+review is running, and when it would send the changes for review by itself; then nothing is saved. Only with ``review``, which
+the owner allows, they are sent for review; publishing them stays the owner's step while managed publishing is on.
 """
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ TOKEN = "https://oauth2.googleapis.com/token"
 TEXTS = {"name": "title", "short_description": "shortDescription", "description": "fullDescription"}
 PICTURES = {"icon": "icon", "feature_graphic": "featureGraphic", "screenshots_phone": "phoneScreenshots",
             "screenshots_tablet_7": "sevenInchScreenshots", "screenshots_tablet_10": "tenInchScreenshots"}
-COMMIT = "changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+COMMIT = "changesInReviewBehavior=ERROR_IF_IN_REVIEW"
+DRAFT = f"changesNotSentForReview=true&{COMMIT}"
 NO_PICTURES = "Agent State holds a text and no pictures for it: upload them with work store picture."
 BY_HAND = "Google has no way for a program: an agent in the browser, or the owner."
 
@@ -73,14 +75,14 @@ class GooglePlay:
         data = json.dumps(body).encode() if isinstance(body, dict) else body
         return self.sender(method, f"{API}{base}{self.app}{path}", data, {"Authorization": f"Bearer {self.token}", "Content-Type": kind})
 
-    def run(self, rows: list, save: bool) -> dict:
+    def run(self, rows: list, save: bool, review: bool = False) -> dict:
         seen = self.read(rows)
         todo = [row for row, one in zip(rows, seen) if one["did"] == "would_change"]
         if not save or not todo:
             return {"rows": seen, "note": None}
         why = None
         try:
-            self.save(todo)
+            self.save(todo, review)
         except Refused as error:
             why = f"{error}. Nothing was saved."
         # what Google holds now says whether it was saved, also when its answer was lost
@@ -128,11 +130,11 @@ class GooglePlay:
     def pictures(edit: str, language: str, field: str) -> str:
         return f"{edit}/listings/{urllib.parse.quote(language)}/{PICTURES[field]}"
 
-    def save(self, rows: list) -> None:
+    def save(self, rows: list, review: bool) -> None:
         edit = f"/{self.call('POST', '', {})['id']}"
         try:
             self.fill(edit, rows)
-            self.call("POST", f"{edit}:commit?{COMMIT}")
+            self.call("POST", f"{edit}:commit?{COMMIT if review else DRAFT}")
         except Refused:
             try:
                 self.call("DELETE", edit)
@@ -168,4 +170,4 @@ def plain(text: str | None) -> str:
 
 def run(asked: dict, environ) -> dict:
     account = json.loads(base64.b64decode("".join(environ["GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64"].split())))
-    return GooglePlay(asked["app"], account).run(asked["rows"], asked["save"])
+    return GooglePlay(asked["app"], account).run(asked["rows"], asked["save"], asked.get("review", False))

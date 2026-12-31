@@ -2,13 +2,14 @@
 """Read the store information of a project in a store, and save there what Agent State wants (NS-56.23): sync.py -
 
 For the client of Agent State, which runs it with the keys of the store in this process alone. Standard input is
-``{"store", "app", "save", "rows": [{"field", "language", "value", "write"}]}``: ``value`` is a text, a list of pictures
+``{"store", "app", "save", "review"?, "rows": [{"field", "language", "value", "write"}]}``: ``value`` is a text, a list of pictures
 (``{"file", "sha256", "url"}``) or null; only a row with ``write`` may be saved, and nothing is without ``save``.
 
 The last line printed is ``{"rows": [{"field", "language", "did", "why"?, "live"?}], "note"?}``. did: ``same`` (the store has
 the wanted value), ``would_change``, ``changed`` (saved, and read back), ``read`` (not to be written) or ``cannot``. It never
-submits, publishes, sends for review, cancels a review, accepts an agreement or changes a price. Google Play is our own
-code (google_play.py), the App Store is Fastlane (app_store.rb), installed at its locked versions on first use.
+submits, publishes, cancels a review, accepts an agreement or changes a price; only with ``review`` are the changes sent to
+Google Play for review. Google Play is our own code (google_play.py), the App Store is Fastlane (app_store.rb), installed at
+its locked versions on first use.
 """
 from __future__ import annotations
 
