@@ -236,6 +236,21 @@ class TestAlsoTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("test.also (tools/also.sh) failed", result.stderr)
 
+    def test_its_failure_is_in_the_report_as_failed_and_it_can_report_itself(self):
+        own = '#!/usr/bin/env bash\n"${CI_REPORT_TOOL}" line error "own finding"\nexit "${STUB_ALSO:-0}"\n'
+        box = Project("test:\n  also: tools/also.sh\n", files={"tools/also.sh": own})
+        report = box.root / "report"
+        result, _ = box.release("android", "test", CI_REPORT_FILE=str(report), STUB_ALSO="1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        lines = report.read_text().splitlines()
+        self.assertIn('level=error msg="own finding"', lines)
+        self.assertIn('level=error test="test.also (tools/also.sh)" msg="test.also (tools/also.sh) failed with exit 1"', lines)
+        self.assertEqual(lines[-1], 'level=info report="test.also" errors=1 warnings=0 tests=1 passed=0 failed=1 skipped=0')
+        report.unlink()
+        result, _ = box.release("android", "test", CI_REPORT_FILE=str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('report="test.also"', report.read_text())
+
     def test_it_does_not_run_after_failed_or_selected_tests(self):
         box = Project("test:\n  also: tools/also.sh\n", files={"tools/also.sh": self.ALSO})
         (box.bin / "flutter").write_text('#!/bin/sh\ntest "$1" != test || exit 7\n')
