@@ -6,7 +6,13 @@
 # On a GitHub runner (GITHUB_ACTIONS=true): the ipa (iOS) or pkg (macOS, CI_ALTOOL_TYPE=macos) in CI_OUT/dist is uploaded
 # with the key, unless App Store Connect already has that version and build number (then it passes, "already released").
 # A pkg's version is read from the archive. Env: APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_API_KEY_P8_BASE64 (.p8, base64).
+# After the upload, or when the build is there already, testflight_notes.py fills "What to Test"; it never fails the release.
 set -euo pipefail
+if test "${1:-}" != upload; then
+  bash "$0" upload
+  python3 "$(dirname "$0")/testflight_notes.py" || echo "WARNING: What to Test is not set, fill it in App Store Connect"
+  exit 0
+fi
 if test "${GITHUB_ACTIONS:-}" != true; then
   upload="$(mktemp -d)"; trap 'rm -rf "${upload}"' EXIT
   code=0
