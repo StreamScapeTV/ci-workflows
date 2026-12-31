@@ -57,11 +57,29 @@ class PublishTestflight(unittest.TestCase):
         self.assertNotIn("altool", result.stdout)
 
     def test_a_version_and_build_the_store_has_passes_without_an_upload(self):
-        curl = 'echo \'{"data":[{"id":"1"}]}\''
-        result = self.upload("Runner.ipa", curl=curl)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("already released, not uploaded again", result.stdout)
-        self.assertNotIn("--upload-app", result.stdout)
+        for state in ("VALID", "PROCESSING"):
+            with self.subTest(state):
+                result = self.builds('echo \'{"data":[{"id":"1","attributes":{"processingState":"%s"}}]}\'' % state)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("already released, not uploaded again", result.stdout)
+                self.assertNotIn("--upload-app", result.stdout)
+
+    def builds(self, answer: str, apps: str = 'echo \'{"data":[{"id":"1"}]}\'') -> subprocess.CompletedProcess:
+        return self.upload("Runner.ipa", curl=f'case "$*" in *"apps?filter"*) {apps} ;; *) {answer} ;; esac')
+
+    def test_a_lookup_that_gives_no_clear_answer_or_a_refused_build_is_never_released(self):
+        none = 'echo \'{"data":[]}\''
+        refused = 'echo \'{"data":[{"id":"1","attributes":{"processingState":"INVALID"}}]}\''
+        cases = [("exit 22", {}, "could not be asked"), ("echo '<html>'", {}, "cannot be read"),
+                 ("echo '{}'", {}, "cannot be read"), (refused, {}, "not usable (INVALID)"),
+                 (none, {"apps": "exit 22"}, "could not be asked"), (none, {"apps": none}, "has no app")]
+        for answer, apps, why in cases:
+            with self.subTest(why, answer=answer):
+                result = self.builds(answer, **apps)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(why, result.stderr)
+                self.assertNotIn("already released", result.stdout)
+                self.assertNotIn("--upload-app", result.stdout)
 
     def test_on_a_machine_only_apples_answer_naming_this_build_is_a_repeat(self):
         plutil = 'case "$*" in *ShortVersion*) echo 1.4.0 ;; *Version*) echo 42 ;; esac'

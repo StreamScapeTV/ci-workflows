@@ -53,9 +53,22 @@ esac
 bundle="$(plutil -extract CFBundleIdentifier raw "${keys}/Info.plist")"
 short="$(plutil -extract CFBundleShortVersionString raw "${keys}/Info.plist")"
 build="$(plutil -extract CFBundleVersion raw "${keys}/Info.plist")"
-app="$(asc "apps?filter[bundleId]=${bundle}" | jq -r '.data[0].id')"
-if test "$(asc "builds?filter[app]=${app}&filter[version]=${build}&filter[preReleaseVersion.version]=${short}&limit=1" | jq '.data | length')" != 0; then
-  echo "${bundle} ${short} (${build}) is already on App Store Connect: already released, not uploaded again"; exit 0
-fi
+# rows <request> <jq filter>: the filter's text for an answer with a list; a failed request or any other answer ends the script (CW#1342).
+rows() {
+  local answer
+  answer="$(asc "$1")" || { echo "App Store Connect could not be asked (${1%%\?*}): nothing was uploaded" >&2; return 1; }
+  jq -er "if (.data | type) == \"array\" then $2 else empty end" <<<"${answer}" 2>/dev/null ||
+    { echo "App Store Connect gave an answer that cannot be read (${1%%\?*}): nothing was uploaded" >&2; return 1; }
+}
+app="$(rows "apps?filter[bundleId]=${bundle}" '.data[0].id // "none"')"
+test "${app}" != none || { echo "App Store Connect has no app ${bundle}: create it there first" >&2; exit 1; }
+platform=IOS; test "${CI_ALTOOL_TYPE:-ios}" != macos || platform=MAC_OS
+state="$(rows "builds?filter[app]=${app}&filter[version]=${build}&filter[preReleaseVersion.version]=${short}&filter[preReleaseVersion.platform]=${platform}&limit=1" \
+  'if .data == [] then "none" else .data[0].attributes.processingState // "unknown" end')"
+case "${state}" in
+  none) ;;
+  VALID | PROCESSING) echo "${bundle} ${short} (${build}) is already on App Store Connect (${state}): already released, not uploaded again"; exit 0 ;;
+  *) echo "${bundle} ${short} (${build}) is on App Store Connect but not usable (${state}): release a new build number" >&2; exit 1 ;;
+esac
 API_PRIVATE_KEYS_DIR="${keys}" xcrun altool --upload-app --type "${CI_ALTOOL_TYPE:-ios}" --file "${ipa}" \
   --apiKey "${APP_STORE_CONNECT_KEY_ID}" --apiIssuer "${APP_STORE_CONNECT_ISSUER_ID}"
