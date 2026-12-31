@@ -49,7 +49,7 @@ class Unfinished:
 
     def holds(self, name: str, entry: dict) -> bool:
         """Whether a picture of the bucket is one of an unfinished step, which a whole run does not move away."""
-        facts = entry if "route" in entry else names.facts_of(name) or names.described(name, [])[0]
+        facts = names.facts_in(name, entry)
         if facts.get("step") is not None:
             return facts["step"] in self.numbers
         return (facts.get("action") or "page") == "page" and (facts.get("route"), facts.get("state") or None) in self.places

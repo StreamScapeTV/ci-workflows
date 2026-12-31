@@ -16,6 +16,7 @@ MAX_FILE, MAX_KEY, MAX_ROUTE, CUT = 240, 1024, 512, 24
 ROUTE = re.compile(r"/|(/(?!\.)[A-Za-z0-9_.\[\]+-]+)+")
 SHOT = re.compile(r"[a-z0-9]+(_[a-z0-9]+)*")
 STATE = re.compile(r"[A-Za-z0-9_-]+")
+FOLDER = re.compile(r"(?!\.)[A-Za-z0-9_.\[\]+~-]+")
 # "@412-menu" behind a route of the project's script: the shot of a step.
 STEP_SHOT = re.compile(r"([0-9]+)-([A-Za-z0-9_-]+)")
 
@@ -78,33 +79,59 @@ def check_key(key: str, route: str) -> None:
         raise ValueError(f"the key of a picture of {route} is over {MAX_KEY} bytes")
 
 
+def split(written: str) -> tuple[str, list]:
+    """``<path>[@<word>]...``, as a step, the project's script or a file has it: the route and the words behind it, however
+    many. The one place that takes such a name apart."""
+    path, *words = written.split("@")
+    path = path.removeprefix("/")
+    return "/" if path in ("", "index") else f"/{path}", words
+
+
+def read(written: str) -> dict:
+    """What such a name says: a word is a step with its shot, an appearance, or else a state."""
+    route, words = split(written)
+    facts = {"route": route, "state": None, "step": None, "action": "page", "appearance": "light"}
+    states = []
+    for word in words:
+        if match := STEP_SHOT.fullmatch(word):
+            facts["step"], facts["action"] = int(match[1]), match[2]
+        elif word in ("light", "dark"):
+            facts["appearance"] = word
+        else:
+            states.append(word)
+    return {**facts, "state": "-".join(states) or None}
+
+
+def written(route: str, state: str | None) -> str:
+    """A route with its state, as ``split`` reads it."""
+    return f"{route}@{state}" if state else route
+
+
+def is_picture(file: str) -> bool:
+    """Whether the path of a file below its device's folder is the name of a picture; it becomes a key of the bucket."""
+    route, words = split(file.removesuffix(".png"))
+    return (file.endswith(".png") and FOLDER.match(file) is not None and all(STATE.fullmatch(w) for w in words)
+            and (route == "/" or all(FOLDER.fullmatch(part) for part in route[1:].split("/"))))
+
+
+def facts_in(name: str, entry: dict) -> dict:
+    """The facts of a picture of an index: its entry's, else what its name says."""
+    return entry if "route" in entry else facts_of(name) or read(name.removesuffix(".png"))
+
+
 def step_place(step: dict) -> tuple:
     """The route and state of a step, whose written route may carry them behind "@"."""
-    route, *suffixes = str(step.get("route")).split("@")
-    return route, step.get("state") or "-".join(s for s in suffixes if s not in ("light", "dark")) or None
+    facts = read(str(step.get("route")))
+    return facts["route"], step.get("state") or facts["state"]
 
 
 def described(file: str, steps: list, device: str | None = None) -> list[dict]:
     """What the picture ``<route>[@<state>][@<step>-<shot>].png`` of the project's script shows: route, state, step,
     action and appearance. A picture of a step without shots takes its number from ``steps`` (CI_OPTIONS_JSON); several
     such steps of one route give one entry each."""
-    parts = file.removesuffix(".png").split("/")
-    last, *suffixes = parts[-1].split("@")
-    route = "/" + "/".join([*parts[:-1], last])
-    if route == "/index":
-        route = "/"
-    picture = {"route": route, "state": None, "step": None, "action": "page", "appearance": "light"}
-    states = []
-    for suffix in suffixes:
-        if match := STEP_SHOT.fullmatch(suffix):
-            picture["step"], picture["action"] = int(match[1]), match[2]
-        elif suffix in ("light", "dark"):
-            picture["appearance"] = suffix
-        else:
-            states.append(suffix)
-    picture["state"] = "-".join(states) or None
+    picture = read(file.removesuffix(".png"))
     if picture["step"] is None:
-        numbers = [s["step"] for s in steps if step_place(s) == (route, picture["state"]) and isinstance(s.get("step"), int)
+        numbers = [s["step"] for s in steps if step_place(s) == (picture["route"], picture["state"]) and isinstance(s.get("step"), int)
                    and s.get("device") in (None, "", device or s.get("device"))
                    and not any(a.get("do") == "shot" for a in s.get("actions") or [])]
         if numbers:

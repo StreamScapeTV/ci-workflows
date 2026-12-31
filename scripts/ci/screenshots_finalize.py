@@ -175,7 +175,7 @@ class Issue:
 
     def finalize(self) -> tuple[int, int]:
         """(placed, removed)."""
-        names = sorted(n for n in {*self.index["pictures"], *self.index["claims"]} if upload.safe_picture(n))
+        names = sorted(n for n in {*self.index["pictures"], *self.index["claims"]} if names_of.is_picture(n))
         wanted = [n for n in names if self.candidate(n)]
         ready, placed = self.place(wanted) if wanted else (set(), 0)
         gone = set()

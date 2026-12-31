@@ -138,7 +138,7 @@ class UploadTests(StandInTest):
     def test_the_pictures_of_an_issue_never_replace_those_of_the_integration_branch(self):
         self.run_upload({"iphone/accounts.png": b"main"})
         shot = "iphone/accounts@412-menu_open.png"
-        self.assertTrue(upload.safe_picture("accounts@dark@412-menu-open.png"))
+        self.assertTrue(upload.names.is_picture("accounts@dark@412-menu-open.png"))
         for content in (b"one", b"two"):
             upload.upload(self.out({shot: content}), "example", LATER, True, self.env, "EX#7", TIMES[LATER])
         folder = "screenshots/example/issues/EX#7/iphone"

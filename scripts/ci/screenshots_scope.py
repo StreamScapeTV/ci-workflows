@@ -66,7 +66,7 @@ class Job:
         self.scope = o.get("scope") or ("steps" if listed else "routes" if self.routes else "full")
         if self.scope not in SCOPES:
             raise Refused(f"unknown scope: {self.scope}")
-        self.routes = [r for r in self.routes if "/" + r.split("@")[0].lstrip("/") not in gone]
+        self.routes = [r for r in self.routes if names.split(r)[0] not in gone]
         self.discover = o.get("discover") is True
         source = self.inventory if self.inventory is not None else o
         self.appearances = list(source.get("appearances") or []) or None
@@ -109,7 +109,7 @@ class Job:
 
 def step_entry(step: dict) -> dict:
     """A step of the inventory as the script gets it in SCREENSHOT_STEPS."""
-    route = step["route"] + (f"@{step['state']}" if step.get("state") else "")
+    route = names.written(step["route"], step.get("state"))
     entry = {name: step[name] for name in ("step", "state", "device", "control", "actions") if step.get(name)}
     return {**entry, "route": route}
 
@@ -174,7 +174,7 @@ def facts_of(entries: dict) -> list[dict]:
     for name, entry in entries.items():
         if name.endswith("__walk.png"):
             continue
-        facts = entry if "route" in entry else names.described(name, [])[0]
+        facts = names.facts_in(name, entry)
         found.append({"route": facts.get("route"), "state": facts.get("state") or None, "step": facts.get("step"),
                       "action": facts.get("action") or "page", "appearance": facts.get("appearance") or "light"})
     return found
@@ -208,7 +208,7 @@ def screens_of(job: Job, device: str) -> dict:
              if device in devices and route not in named}
     for screen in job.listed or []:
         if device in screen["devices"]:
-            written = screen["route"] + (f"@{screen['state']}" if screen["state"] else "")
+            written = names.written(screen["route"], screen["state"])
             found[written] = place_of(screen["route"], screen["state"])
     return found
 
