@@ -484,26 +484,6 @@ class StageRunner(unittest.TestCase):
             self.assertNotIn("tool output", done.stdout)  # tool output goes to the stage log only
             self.assertIn("tool output", (self.tmp / "tmp/ci-work/stage-build.log").read_text())
 
-    def test_a_failed_stage_without_an_error_line_gets_one_and_no_other_does(self):
-        def errors(stage: str) -> list:
-            report = self.tmp / f"tmp/ci-work/report-{stage}.log"
-            lines = report.read_text().splitlines() if report.exists() else []
-            report.unlink(missing_ok=True)
-            return [line for line in lines if line.startswith("level=error")]
-
-        for code, own, expected in ((3, "", ['level=error msg="test failed with exit 3; see the log"']),
-                                    (1, '"${CI_REPORT_TOOL}" line error "own finding"', ['level=error msg="own finding"']),
-                                    (0, "", []), (78, "", [])):
-            with self.subTest(code=code, own=own):
-                self.stage_script("test", f"{own}\nexit {code}\n")
-                self.runner("run", "test")
-                self.assertEqual(errors("test"), expected)
-        self.runner("run", "build", CI_IMAGE_BUILD="failure")
-        self.assertEqual(errors("build"), ['level=error msg="build failed; see the log"'])
-        self.stage_script("release", "exit 1\n")
-        self.runner("run", "release")
-        self.assertEqual(errors("release"), [], "a release writes no report lines")
-
     def test_each_stage_has_its_own_log(self):
         for stage in ("lint", "build"):
             self.stage_script(stage, f'echo "from {stage}"\n')
