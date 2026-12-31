@@ -27,4 +27,5 @@ publish_xcode() {
   cd "${xcode_root:?}" || exit; xcode_enter_release
   guard_unpublished
   bash "${p}/testflight.sh"
+  bash "${p}/sentry-symbols.sh" "${a}/dSYMs"
 }

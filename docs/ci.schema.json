@@ -83,6 +83,9 @@
         },
         "REVENUECAT_IOS_KEY": {
           "$ref": "#/$defs/secretName"
+        },
+        "SENTRY_AUTH_TOKEN": {
+          "$ref": "#/$defs/secretName"
         }
       }
     },
@@ -105,6 +108,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "The lowest major version of Xcode and the platform SDK"
+        },
+        "sentry_project": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "description": "flutter (android, ios, macos) and xcode: the Sentry project that gets the debug symbols of a release"
         }
       }
     },

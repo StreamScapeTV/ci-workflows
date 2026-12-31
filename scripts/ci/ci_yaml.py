@@ -3,7 +3,8 @@
 
     secrets:
       STANDARD_NAME: EXISTING_SECRET_NAME
-    release:                  # flutter: before_build, before_upload (tracked scripts), cocoapods, apple_sdk
+    release:                  # flutter: before_build, before_upload (tracked scripts), cocoapods, apple_sdk, sentry_project
+                              # (xcode: sentry_project only)
       before_build: PATH
     test:                     # flutter: also (a tracked script run after the tests passed)
       also: PATH
@@ -50,20 +51,22 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_yaml_xcode  # noqa: E402
-from ci_yaml_names import (BUILT_IN, CI_ONLY_NAMES, CI_ONLY_PREFIXES, STANDARD, STORE_CREDENTIALS,  # noqa: E402
+from ci_yaml_names import (BUILT_IN, CI_ONLY_NAMES, CI_ONLY_PREFIXES, OPTIONAL, STANDARD, STORE_CREDENTIALS,  # noqa: E402
                            CiYamlError, needed)
 
 FILE = "ci.yaml"
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-# The sections and their keys (release: and test: are flutter's); a path of PATHS names a tracked file of the repository.
-SECTIONS = {"release": ("before_build", "before_upload", "cocoapods", "apple_sdk"), "test": ("also",),
+# The sections and their keys (release: and test: are flutter's, release.sentry_project also xcode's).
+# A path of PATHS names a tracked file of the repository.
+SECTIONS = {"release": ("before_build", "before_upload", "cocoapods", "apple_sdk", "sentry_project"), "test": ("also",),
             "xcode": ("folder", "build", "packages", "package_plugins", "build_minutes", "test_seconds"),
             "build": ("before",), "lint": ("swift_format", "also"), "walk_lab": ("server",)}
 LISTS = (("xcode", "build"), ("xcode", "packages"))
 PATHS = (("release", "before_build"), ("release", "before_upload"), ("test", "also"), ("build", "before"),
          ("lint", "also"), ("walk_lab", "server"))
 SHAPES = {"cocoapods": (re.compile(r"\d+\.\d+\.\d+\Z"), "an exact version, for example 1.16.2"),
-          "apple_sdk": (re.compile(r"[1-9]\d*\Z"), "a major version, for example 27")}
+          "apple_sdk": (re.compile(r"[1-9]\d*\Z"), "a major version, for example 27"),
+          "sentry_project": (re.compile(r"[a-z0-9][a-z0-9_-]*\Z"), "the slug of a Sentry project, for example my-app")}
 # The section a stage of another kind would skip in silence, and its checks with it.
 STAGE_SECTIONS = {"lint": ("lint",), "build": ("xcode", "build"), "test": ("test", "xcode"),
                   "release": ("release", "xcode"), "release-check": ("release", "xcode")}
@@ -236,7 +239,7 @@ def mapping_of(folder: str) -> dict:
 
 
 def store_names(mapping: dict) -> list:
-    """The variables that hold a store credential: the standard ones and the secrets mapped to them."""
+    """The variables that hold a store or Sentry upload credential: the standard ones and the secrets mapped to them."""
     names = [*STORE_CREDENTIALS, "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON"]
     return names + [mapping[name] for name in STORE_CREDENTIALS if name in mapping and mapping[name] not in names]
 
@@ -244,7 +247,7 @@ def store_names(mapping: dict) -> list:
 def missing(mapping: dict, env: dict, kind: str, stage: str, target: str, github: bool) -> list:
     return [f"{FILE}: {name} is mapped to {secret}, which is missing or empty"
             for name, secret in sorted(mapping.items())
-            if needed(name, kind, stage, target, github) and not env.get(name)]
+            if name not in OPTIONAL and needed(name, kind, stage, target, github) and not env.get(name)]
 
 
 def defines(mapping: dict, env: dict, target: str) -> list:
@@ -295,6 +298,8 @@ def arguments(argv: list) -> argparse.Namespace:
 def _refuse_other_kinds(document: dict, kind: str, stage: str) -> None:
     """A section on a project of another kind would be skipped in silence, and its checks with it."""
     for section in STAGE_SECTIONS.get(stage, ()):
+        if section == "release" and kind == "xcode" and set(document[section]) <= {"sentry_project"}:
+            continue
         if kind and kind not in KINDS[section] and document[section]:
             article = "an" if KINDS[section][0] == "xcode" else "a"
             kinds = " or ".join(KINDS[section])
