@@ -17,9 +17,8 @@ test -n "${SENTRY_AUTH_TOKEN:-}" || warn "there is no SENTRY_AUTH_TOKEN"
 printf '%s' "${SENTRY_AUTH_TOKEN}" | python3 "${here}/../log_redact.py" register || warn "the token cannot be masked"
 for folder in "$@"; do test -d "${folder}" || warn "there is no folder ${folder}"; done
 # the pinned sentry-cli of quality-tools.tsv, into the job's own folder
-CI_QUALITY_TOOLS_DIR="${CI_OUT:?}/tools"
 . "${here}/../quality-tools.sh"
-quality_tool_install sentry-cli || warn "sentry-cli could not be installed"
+CI_QUALITY_TOOLS_DIR="${CI_OUT:?}/tools" quality_tool_install sentry-cli || warn "sentry-cli could not be installed"
 # run in CI_OUT, so no .sentryclirc of the project is read
 (cd "${CI_OUT}" && SENTRY_URL=https://de.sentry.io sentry-cli debug-files upload --org streamscapetv --project "${project}" --no-sources "$@") ||
   warn "the upload failed"
