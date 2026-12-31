@@ -488,7 +488,7 @@ upload-key repository list.
   `APPLE_{DISTRIBUTION,DEVELOPMENT,INSTALLER}_P12_{BASE64,PASSWORD}` (GitHub only: a Mac signs with its own keychain),
   `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`, `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`,
   `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD`, `REVENUECAT_IOS_KEY`, `REVENUECAT_ANDROID_KEY`,
-  `ANDROID_GOOGLE_SERVICES_JSON_BASE64` (android; below), `REGISTRY_USERNAME`,
+  `ANDROID_GOOGLE_SERVICES_JSON_BASE64` (android; below), `SENTRY_AUTH_TOKEN` (optional; below), `REGISTRY_USERNAME`,
   `REGISTRY_WRITE_TOKEN` (the publishing account; on GitHub the setup still reads private dependencies with CI's own read
   account), `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `DOCKERHUB_USERNAME`, `DOCKERHUB_READ_TOKEN`.
 - **Keys built into a flutter app:** `REVENUECAT_ANDROID_KEY` (android) and `REVENUECAT_IOS_KEY` (ios, macos) are built
@@ -512,7 +512,8 @@ upload-key repository list.
 ## An app's own checks in the shared release (Agent State NS-50.15, owner 25 Dec 2026, CW#1318)
 
 A flutter project adds them in the same `ci.yaml`; every key is optional, and without one nothing changes. A section on a
-project of another kind, an unknown key, a path outside the repository or a file that is not tracked fails at the start.
+project of another kind (an xcode project may have `release.sentry_project`, nothing else of `release:`), an unknown
+key, a path outside the repository or a file that is not tracked fails at the start.
 
 ```yaml
 release:
@@ -581,6 +582,21 @@ target, same order), `WALK_LAB_FILE`, `WALK_LAB_NAME` and `WALK_LAB_PORT`.
   running are containers: a background process ends with the job. If it or the build fails, the other one is ended.
 - Where the server listens on this machine and the target is an emulator, the server script forwards its ports itself:
   `adb -s "$WALK_LAB_DEVICE" wait-for-device`, then `adb -s "$WALK_LAB_DEVICE" reverse`.
+
+## Debug symbols in Sentry (CW#1349)
+
+```yaml
+release:
+  sentry_project: PROJECT   # xcode, and flutter android, ios, macos
+```
+
+With it, `publish/sentry-symbols.sh` runs after a successful upload to the store and sends to that project of the Sentry
+organization `streamscapetv` (`https://de.sentry.io`) the dSYMs of the archive (xcode, ios, macos) or the unstripped
+native libraries of the build (android). No source code is sent. `sentry-cli` is the pinned one of
+`quality-tools.tsv`, fetched into `CI_OUT/tools`. The standard secret `SENTRY_AUTH_TOKEN` (an organization token that may
+only upload debug symbols; a secret of ci-workflows, in a machine's job the vault's) goes to the release step only,
+never to a release check or a hook. A missing token or a failed upload is a `WARNING:` line that names the project and
+version, never a failed release. Without the setting nothing about Sentry runs.
 
 ## Xcode projects in ci.yaml (Agent State NS-50.17, owner 25 Dec 2026, CW#1319)
 
