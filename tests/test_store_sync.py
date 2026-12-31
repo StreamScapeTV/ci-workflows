@@ -74,8 +74,8 @@ class GooglePlayTests(unittest.TestCase):
     def test_a_run_without_saving_only_shows(self):
         google = Google()
         out = self.run_rows(google, [row("name", "Shop \r\n"), row("short_description", "New"), row("privacy_url", "https://x", ""),
-                                     row("description", None)], False)
-        self.assertEqual(self.did(out), ["same", "would_change", "cannot", "read"])
+                                     row("description", None), row("icon", "store/icon.png", "")], False)
+        self.assertEqual(self.did(out), ["same", "would_change", "cannot", "read", "cannot"])
         self.assertEqual(out["rows"][1]["live"], "Old")
         self.assertEqual(google.commits, [])
 
