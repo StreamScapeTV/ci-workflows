@@ -246,6 +246,13 @@ if test -e broken; then echo "FAIL android-phone/accounts.png: Not on screen"; e
         self.assertEqual(self.server.fake.objects["screenshots/example/android-phone/settings/settings__page.png"], b"picture")
         self.assertNotIn(SECRET, done.stdout + done.stderr)
 
+    def test_a_stage_that_does_not_end_is_stopped_at_its_limit_and_fails(self):
+        source = self.checkout("#!/usr/bin/env bash\necho drawing\nsleep 40 &\nsleep 40\n")
+        done = self.stage(source, SCREENSHOTS_LIMIT_SECONDS="3")
+        self.assertEqual(done.returncode, 124, done.stdout + done.stderr)
+        self.assertIn("drawing", done.stdout)
+        self.assertIn("the screenshots stage exceeded its limit of 3 seconds", self.report.read_text())
+
     def test_a_bucket_that_takes_nothing_fails_before_anything_is_drawn(self):
         self.server.fake.refuse = "AccessDenied"
         done = self.stage(self.checkout(self.PROJECT))

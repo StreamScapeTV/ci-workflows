@@ -81,6 +81,9 @@ alone, so Agent State keeps the numbers of the others. A job of an issue (`scree
 before, and the scope `missing` and `discover` are refused. The client hands the key to a script that names
 `AGENT_STATE_KEY`, which each `<kind>/screenshots.sh` does.
 
+**Time limit.** The stage (not on Windows) ends after 150 minutes with exit 124 and a report line that names the last
+line of output; everything it started is stopped.
+
 **What is drawn** (`scripts/ci/screenshots_scope.py`) follows `options.scope`, `devices`, `appearances` and
 `discover`. A target draws its own devices alone (`ios`: `iphone`, `ipad`; `android`: `android-phone`,
 `android-tablet`; `macos`, `windows`, `linux`, `web`: itself); pictures of another device or appearance are not uploaded.
