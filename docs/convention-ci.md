@@ -603,8 +603,50 @@ target, same order), `WALK_LAB_FILE`, `WALK_LAB_NAME` and `WALK_LAB_PORT`.
 - `walk_lab.server` in `ci.yaml` names a script of the project that starts a throwaway backend. It runs beside the build
   with the same variables, and `WALK_LAB_FILE` names a file of its own whose lines follow the app's facts. What it leaves
   running are containers: a background process ends with the job. If it or the build fails, the other one is ended.
-- Where the server listens on this machine and the target is an emulator, the server script forwards its ports itself:
+- A project with `test_server` (below) needs no `walk_lab.server`: its server is started beside the build, and each of
+  its named ports is forwarded to an emulator (`adb reverse`).
+- With `walk_lab.server`, where the server listens on this machine and the target is an emulator, the server script forwards its ports itself:
   `adb -s "$WALK_LAB_DEVICE" wait-for-device`, then `adb -s "$WALK_LAB_DEVICE" reverse`.
+
+## Test server (Agent State NS-25.9)
+
+A project of any kind describes its throwaway backend once, in `test_server` of `ci.yaml`. The client's job `test-server`
+and the walk lab start it with the same module, `scripts/ci/test_server.py`.
+
+| Key | Value |
+|---|---|
+| `compose` or `start` | Exactly one: a tracked compose file, or a tracked script for what compose cannot do. |
+| `profiles` | Compose profiles (a list). |
+| `ports` | A name for each port the app or a tool calls (a list), the app's first. |
+| `ready` | A path of the first port. The server is up when it answers. Without it the health checks of compose count. |
+| `seed` | A tracked script that fills the data. Run again, it brings the data back to the start. |
+| `sign_in` | The test sign-in as text. Invented values only. |
+| `notes` | A tracked text file with what else a walker must know. |
+| `needs` | `kvm` |
+| `variants` | A list, one line each: `NAME: profile PROFILE, KEY=VALUE, not filled`. |
+
+- A variant that names profiles has those in place of `profiles`. `KEY=VALUE` is set for compose and the scripts. `not
+  filled` skips `seed`. Commas with a space separate the parts.
+- The compose file and the scripts get `TEST_SERVER_PORT_<NAME>` (`-` becomes `_`), `TEST_SERVER_URL` (the first port on
+  localhost) and `COMPOSE_PROJECT_NAME`.
+- The compose file publishes `"127.0.0.1:${TEST_SERVER_PORT_API:-}:8080"`. A fixed host port or a `container_name` is
+  refused. `ci_yaml.py check` and `start` read the file with `docker compose config`, or as text where that is not to be
+  had.
+- A start script puts its containers in the compose project `COMPOSE_PROJECT_NAME` (compose does; else the label
+  `com.docker.compose.project`), so a failed start can remove them.
+- A sign-in that only a script knows (a key it made): it writes the lines to `TEST_SERVER_SIGN_IN_FILE`.
+
+The caller gives `COMPOSE_PROJECT_NAME`, `TEST_SERVER_FIRST_PORT` (the ports are numbered from it), `TEST_SERVER_FACTS` (a
+file) and, for a variant, `TEST_SERVER_VARIANT`, and runs in the project's checkout:
+
+- `test_server.py describe`: the section as JSON, `{}` without one.
+- `test_server.py start`: `docker compose up -d --build --wait` or the start script, then `ready`, then `seed`, then the
+  facts. A step that fails (`start`, `ready`, `seed`) is named with its last lines and the log of the unhealthy container,
+  and the compose project is removed with its volumes. Run again, it starts what is missing and fills again.
+- `test_server.py reset`: runs `seed` again and starts nothing.
+
+The facts (at most 4000 characters) name each port, the sign-in, how to bring the data back, the variants, then `notes`.
+`ready` waits at most 600 seconds (`TEST_SERVER_READY_SECONDS`).
 
 ## Debug symbols in Sentry (CW#1349)
 
