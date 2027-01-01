@@ -96,7 +96,7 @@ class Sandbox:
         shutil.copytree(ROOT / "scripts/ci/flutter", self.scripts / "flutter")
         shutil.copytree(ROOT / "scripts/ci/publish", self.scripts / "publish")
         for name in ("apple_signing_keychain.py", "log_redact.py", "report-common.sh", "report_lines.py", "report_readers.py",
-                     "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py",
+                     "quality_runs.py", "quality_sarif.py", "ci_yaml.py", "ci_yaml_names.py", "ci_yaml_xcode.py", "ci_yaml_test_server.py",
                      "release_artifact.py", "quality-tools.sh",
                      "test-also.sh"):
             shutil.copy(ROOT / "scripts/ci" / name, self.scripts)

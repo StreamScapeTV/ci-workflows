@@ -267,7 +267,7 @@ class Reader(unittest.TestCase):
         page = (ROOT / "docs/ci.example.yaml").read_text()
         block = [line[4:] for line in page.splitlines() if line.startswith("#   ")]
         start = block.index("xcode:")
-        parsed = ci_yaml.parse("\n".join(block[start:]))
+        parsed = ci_yaml.parse("\n".join(block[start:block.index("test_server:")]))  # a second file: not beside walk_lab
         self.assertEqual(parsed["xcode"]["packages"], ["Packages/Modules/*"])
 
 

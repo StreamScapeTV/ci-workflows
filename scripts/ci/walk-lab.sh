@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The lab of a walk (Agent State NS-54.25), sourced by scripts/ci/<kind>/walk-lab.sh and run in the project's checkout: build
-# the app with the kind's build.sh, start the server of ci.yaml walk_lab.server beside it, install the app fresh, open it.
+# the app with the kind's build.sh, start the server of ci.yaml (test_server, or walk_lab.server) beside it, install the app
+# fresh, open it.
 # Gets WALK_LAB_FILE (the facts), _TARGET and _DEVICE (space-separated, in the same order), _NAME and _PORT (the server's).
 # The sourcing script sets `kind` (its folder) and walk_lab_app <target>: the debug app(s) that build.sh left, and 2 for a
 # target the kind has no app for.
@@ -55,6 +56,15 @@ build() {
 }
 
 serve() {
+  if test -n "${standard}"; then  # test_server (NS-25.9): the same server the client's job test-server starts
+    export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-${WALK_LAB_NAME:?}}" TEST_SERVER_VARIANT=
+    export TEST_SERVER_FIRST_PORT="${WALK_LAB_PORT:?}" TEST_SERVER_FACTS="${work}/server-facts"
+    test -n "${TEST_SERVER_RESET:-}" || printf -v TEST_SERVER_RESET \
+      'COMPOSE_PROJECT_NAME=%q TEST_SERVER_FIRST_PORT=%q TEST_SERVER_FACTS=%q python3 %q reset --dir %q' \
+      "${COMPOSE_PROJECT_NAME}" "${TEST_SERVER_FIRST_PORT}" "${TEST_SERVER_FACTS}" "${here}/test_server.py" "${PWD}"
+    export TEST_SERVER_RESET
+    exec python3 "${here}/test_server.py" start
+  fi
   export WALK_LAB_FILE="${work}/server-facts"
   if test -x "${server}"; then "./${server}"; else bash "./${server}"; fi
 }
@@ -63,6 +73,12 @@ for target in ${targets[@]+"${targets[@]}"}; do
   walk_lab_app "${target}" > /dev/null || fail "no app for target ${target}"
 done
 server="$(python3 "${here}/ci_yaml.py" get walk_lab.server)"
+standard="$(python3 "${here}/ci_yaml.py" get test_server.compose)$(python3 "${here}/ci_yaml.py" get test_server.start)"
+ports=0  # the named ports of test_server, numbered from WALK_LAB_PORT
+if test -n "${standard}"; then
+  server=test_server
+  ports="$(python3 "${here}/ci_yaml.py" get test_server.ports | grep -c . || true)"
+fi
 
 now="$(stamp)"
 changed=()
@@ -128,6 +144,10 @@ open_app() {
   else
     id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["applicationId"])' "$(dirname "$2")/output-metadata.json")"
     booted "$3"
+    local port
+    for ((port = ${WALK_LAB_PORT:-0}; port < ${WALK_LAB_PORT:-0} + ports; port++)); do
+      adb -s "$3" reverse "tcp:${port}" "tcp:${port}" > /dev/null || fail "port ${port} not forwarded to emulator $3"
+    done
     adb -s "$3" uninstall "${id}" > /dev/null 2>&1 || true  # not installed; a failed removal fails the install
     adb -s "$3" install "$2" > /dev/null || fail "not installed on emulator $3"
     component="$(adb -s "$3" shell cmd package resolve-activity --brief -a android.intent.action.MAIN \

@@ -43,6 +43,25 @@
 #
 #   walk_lab:
 #     server: tools/walk_server.sh
+#
+# A project of any kind with a backend describes its throwaway test server (docs/convention-ci.md, "Test server"). It
+# replaces walk_lab.server; a file with both is refused:
+#
+#   test_server:
+#     compose: lab/compose.yaml                       # or start: tools/test_server_start.sh
+#     profiles:
+#       - helpers
+#     ports:
+#       - api                                         # the app's port first: TEST_SERVER_PORT_API
+#       - mail
+#     ready: /health
+#     seed: tools/test_server_seed.sh
+#     sign_in: admin@example.com / local-test-password
+#     notes: docs/test-server.md
+#     needs: kvm
+#     variants:
+#       - sso: AUTH_PROVIDERS=sso, not filled
+#       - cluster: profile helpers, profile cluster
 secrets:
   # A RevenueCat key that is listed here is also built into a flutter app (--dart-define) by the shared release.
   REVENUECAT_IOS_KEY: EXAMPLE_APP_REVENUECAT_IOS

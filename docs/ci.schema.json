@@ -197,6 +197,68 @@
           "$ref": "#/$defs/trackedPath"
         }
       }
+    },
+    "test_server": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": ["compose"]
+        },
+        {
+          "required": ["start"]
+        }
+      ],
+      "properties": {
+        "compose": {
+          "$ref": "#/$defs/trackedPath"
+        },
+        "start": {
+          "$ref": "#/$defs/trackedPath"
+        },
+        "profiles": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "ports": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "description": "One name per port, the app's first; each gets TEST_SERVER_PORT_<NAME>"
+        },
+        "ready": {
+          "type": "string",
+          "pattern": "^/[^ ]*$",
+          "description": "A path of the first port that answers when the server is up"
+        },
+        "seed": {
+          "$ref": "#/$defs/trackedPath"
+        },
+        "sign_in": {
+          "type": "string",
+          "description": "The test sign-in as text, invented values only"
+        },
+        "notes": {
+          "$ref": "#/$defs/trackedPath"
+        },
+        "needs": {
+          "const": "kvm"
+        },
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": ["string", "object"],
+            "description": "NAME: profile PROFILE, KEY=VALUE, not filled"
+          }
+        }
+      }
     }
   },
   "$defs": {

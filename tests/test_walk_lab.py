@@ -148,6 +148,20 @@ class WalkLabTest(unittest.TestCase):
             "App dev.example.app (android), installed fresh and open on device emulator-5554",
             "Server: http://127.0.0.1:20700"])
 
+    def test_the_test_server_is_started_and_its_ports_are_forwarded_to_the_emulator(self) -> None:
+        box = Box(self)
+        box.executable(box.log.parent / "bin/docker", '#!/usr/bin/env bash\necho "docker $*" >> "${STUB_LOG}"\n')
+        box.write("compose.yaml", "services: {}\n")
+        box.write("ci.yaml", "test_server:\n  compose: compose.yaml\n  ports:\n    - api\n    - mail\n")
+        box.commit()
+        self.assert_passed(box.run())
+        self.assertIn("docker compose -p lab-7 -f compose.yaml up -d --build --wait", box.calls("docker "))
+        self.assertEqual([line.split(" ", 3)[3] for line in box.calls("adb ") if " reverse " in line],
+                         ["reverse tcp:20700 tcp:20700", "reverse tcp:20701 tcp:20701"])
+        facts = box.facts.read_text().splitlines()
+        self.assertEqual(facts[:3], ["App dev.example.app (android), installed fresh and open on device emulator-5554",
+                                     "api: localhost:20700", "mail: localhost:20701"])
+
     def test_it_builds_again_only_when_a_source_of_the_app_changed(self) -> None:
         box = Box(self)
         self.assert_passed(box.run())

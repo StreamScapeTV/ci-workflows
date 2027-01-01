@@ -17,6 +17,8 @@
       swift_format: FOLDER FOLDER
     walk_lab:                 # any app: server (a tracked script that starts the backend of a walk, NS-54.25)
       server: PATH
+    test_server:              # any kind: the throwaway backend (NS-25.9, ci_yaml_test_server.py, test_server.py)
+      compose: PATH           # or start: PATH; profiles, ports, ready, seed, sign_in, notes, needs, variants
 
 It holds names and paths only and is read from the commit that is built (HEAD of the project's checkout). Without the
 file, or for a section or key it does not list, nothing changes. A value of a secret is never printed.
@@ -29,7 +31,8 @@ file, or for a section or key it does not list, nothing changes. A value of a se
         a machine's job: set each mapped standard variable from the named job secret, check, then run COMMAND.
         CI_YAML_JOB_SECRETS holds the names of the secrets the job was handed.
     ci_yaml.py get SECTION.KEY [--dir D]            the value of a key, a list one per line, empty without one
-    ci_yaml.py check --kind K --stage S [--dir D]   fail for a file that cannot be read or a section of another kind
+    ci_yaml.py check --kind K --stage S [--dir D]   fail for a file that cannot be read, a section of another kind, or a
+        test_server compose file with a fixed host port or container_name
     ci_yaml.py folder [--dir D]                     where the Xcode project lies ("." for the root)
     ci_yaml.py builds [--configuration C] [--dir D]   the builds of xcode.build, "CONFIGURATION<tab>DESTINATION"
     ci_yaml.py store [--dir D]                      the variables that hold a store's upload credential, one per line
@@ -50,6 +53,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci_yaml_test_server  # noqa: E402
 import ci_yaml_xcode  # noqa: E402
 from ci_yaml_names import (BUILT_IN, CI_ONLY_NAMES, CI_ONLY_PREFIXES, OPTIONAL, STANDARD, STORE_CREDENTIALS,  # noqa: E402
                            CiYamlError, needed)
@@ -60,10 +64,11 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 # A path of PATHS names a tracked file of the repository.
 SECTIONS = {"release": ("before_build", "before_upload", "cocoapods", "apple_sdk", "sentry_project"), "test": ("also",),
             "xcode": ("folder", "build", "packages", "package_plugins", "build_minutes", "test_seconds"),
-            "build": ("before",), "lint": ("swift_format", "also"), "walk_lab": ("server",)}
-LISTS = (("xcode", "build"), ("xcode", "packages"))
+            "build": ("before",), "lint": ("swift_format", "also"), "walk_lab": ("server",),
+            "test_server": ci_yaml_test_server.KEYS}
+LISTS = (("xcode", "build"), ("xcode", "packages"), *(("test_server", key) for key in ci_yaml_test_server.LISTS))
 PATHS = (("release", "before_build"), ("release", "before_upload"), ("test", "also"), ("build", "before"),
-         ("lint", "also"), ("walk_lab", "server"))
+         ("lint", "also"), ("walk_lab", "server"), *(("test_server", key) for key in ci_yaml_test_server.PATHS))
 SHAPES = {"cocoapods": (re.compile(r"\d+\.\d+\.\d+\Z"), "an exact version, for example 1.16.2"),
           "apple_sdk": (re.compile(r"[1-9]\d*\Z"), "a major version, for example 27"),
           "sentry_project": (re.compile(r"[a-z0-9][a-z0-9_-]*\Z"), "the slug of a Sentry project, for example my-app")}
@@ -150,20 +155,26 @@ class _Parser:
                 raise CiYamlError(f"{where}: {section}.{key} needs {wanted}")
             settings[key] = value
         else:
-            settings[key] = ci_yaml_xcode.checked(section, key, value, where)
+            settings[key] = _checked(section, key, value, where)
 
     def _item(self, depth: int, text: str, where: str) -> None:
         entries, section, key, _ = self.items
         self.depth = depth if self.depth is None else self.depth
         if depth != self.depth:
             raise CiYamlError(f"{where} cannot be read: wrong indentation")
-        entries.append(ci_yaml_xcode.checked(section, key, _scalar(text), where))
+        entries.append(_checked(section, key, _scalar(text), where))
 
     def close(self) -> None:
         if self.items and not self.items[0]:
             _, section, key, where = self.items
             raise CiYamlError(f"{where}: {section}.{key} needs at least one '- ENTRY' below it")
         self.items = None
+
+
+def _checked(section: str, key: str, value: str, where: str) -> str:
+    if section == "test_server":
+        return ci_yaml_test_server.checked(key, value, where)
+    return ci_yaml_xcode.checked(section, key, value, where)
 
 
 def parse(text: str) -> dict:
@@ -174,6 +185,8 @@ def parse(text: str) -> dict:
         if said:
             parser.line(*said, f"{FILE} line {number}")
     parser.close()
+    if "test_server" in parser.seen:
+        ci_yaml_test_server.complete(parser.document)
     return parser.document
 
 
@@ -332,7 +345,10 @@ def _print(args: argparse.Namespace, document: dict) -> int | None:
         value = document[section].get(key, "")
         print("\n".join(value) if isinstance(value, list) else value)
     elif args.action == "check":
-        pass
+        root = _git(args.dir, "rev-parse", "--show-toplevel").stdout.decode().strip() or args.dir
+        how = ci_yaml_test_server.check_compose(root, document["test_server"])
+        if how:
+            print(f"{FILE}: {how}", file=sys.stderr)
     elif args.action in ("folder", "builds"):
         _xcode(args, document)
     else:
