@@ -35,6 +35,7 @@ import scan  # noqa: E402
 
 SUPPORTS = "missing routes steps devices appearances list discover"
 APP = Path("tools/screenshots/app.dart")
+CJK_FAMILY = "Noto Sans CJK"  # what an app names in its fontFamilyFallback; engine/devices.dart loads it
 FOLDER = Path(".dart_tool/screenshots")
 ENTRY = """// @dart=3.10
 import '../../tools/screenshots/app.dart' as app;
@@ -92,14 +93,29 @@ def run_printing(command: list, environ: dict, stream=None) -> tuple[int, bool]:
     return process.returncode, failed
 
 
-def unmet(marks: Path, devices: list, routes: list, appearances: list) -> tuple[list, list, list]:
-    """(broken runs, routes and steps no device of the run has, what a device left out), from the marks the engine
-    left."""
+def read_steps(file: str) -> list:
+    return json.loads(Path(file).read_text(encoding="utf-8")) if file else []
+
+
+def elsewhere(steps: list, devices: list) -> set:
+    """The numbers of the steps that are for none of these devices, by what they name (``isFor`` of the engine)."""
+    def here(step: dict) -> bool:
+        device, target = step.get("device"), step.get("target")
+        return any(device in (None, own) and (target is None or own in TARGET_DEVICES.get(target, (target,)))
+                   for own in devices)
+
+    return {str(s.get("step")) for s in steps} - {str(s.get("step")) for s in steps if here(s)}
+
+
+def unmet(marks: Path, devices: list, routes: list, appearances: list, steps: list) -> tuple[list, list, list]:
+    """(broken runs, routes and steps no device of the run has, what a device or the run left out), from the marks the
+    engine left."""
     failed = [f"{device}: the run ended before every screen was drawn" for device in devices
               if not (marks / device).exists()]
     absent, left = [], []
-    asked = [(f"step {name}", f"drew-{name}", "no screen of this run has its route, or its device is not in the run")
-             for name in sorted(file.name.removeprefix("asked-") for file in marks.glob("asked-*"))]
+    numbers, other = sorted(file.name.removeprefix("asked-") for file in marks.glob("asked-*")), elsewhere(steps, devices)
+    left += [f"step {name}: it is for no device of this run" for name in numbers if name in other]
+    asked = [(f"step {name}", f"drew-{name}", "no screen of this run has its route") for name in numbers if name not in other]
     asked += [(route, f"route-{number}", "no screen has this route") for number, route in enumerate(routes)]
     for what, mark, why in asked:
         without = [device for device in devices if not (marks / f"{mark}@{device}").exists()]
@@ -141,6 +157,23 @@ def current(project: Path, flutter: str) -> bool:
 def environment_of(environ) -> dict:
     """The same clock and language on every machine."""
     return {**environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "TZ": "UTC"}
+
+
+def cjk_font(environ) -> str:
+    """The pinned CJK font (quality-tools.tsv) for a project whose Dart code names it, so others wait for no download;
+    empty when none names it or it cannot be fetched (the characters then fail their screens)."""
+    files = (file for folder in ("lib", "packages") for file in Path(folder).rglob("*.dart"))
+    if not any(CJK_FAMILY in file.read_text(encoding="utf-8", errors="replace") for file in files):
+        return ""
+    if os.name == "nt":  # else bash answers with a path of its own that Windows cannot open
+        environ = {"CI_QUALITY_TOOLS_DIR": (Path.home() / ".cache/ci-quality-tools").as_posix(), **environ}
+    installer = HERE.parent.parent / "quality-tools.sh"
+    done = subprocess.run(["bash", installer.as_posix(), "install", "noto-cjk-font"], env=environ, capture_output=True,
+                          text=True)
+    if not done.stdout.strip():
+        print(f"screenshots: the CJK font was not fetched: {done.stderr.strip()}", flush=True)
+        return ""
+    return f"{done.stdout.strip()}/noto-cjk-font"
 
 
 def screen_of(step: dict) -> str:
@@ -188,7 +221,7 @@ def earlier(folder: Path, device: str, routes: list, steps: list, appearances: l
 
 def remove_earlier(out: Path, devices: list, routes: list, steps_file: str, appearances: list):
     """Before anything can fail: a run that never draws leaves no old picture where it should have drawn."""
-    steps = json.loads(Path(steps_file).read_text(encoding="utf-8")) if steps_file else []
+    steps = read_steps(steps_file)
     if steps_file and not steps:
         return
     for device in devices:
@@ -251,14 +284,16 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
     discovery = environ.get("SCREENSHOT_DISCOVERY")
     with tempfile.TemporaryDirectory() as marks, tempfile.TemporaryDirectory() as read:
         environment = {**environment_of(environ), "SHOT_OUT": str(out.resolve()),
-                       "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks}
+                       "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks,
+                       "SHOT_CJK_FONT": cjk_font(environ)}
         if discovery:
             environment["SHOT_SCAN"] = read
         try:
             code, failed = run_flutter(write_engine(devices), environment, environ.get("SHOT_PARALLEL") or "2")
         finally:
             shutil.rmtree(FOLDER, ignore_errors=True)
-        missed, absent, left = unmet(Path(marks), devices, [] if steps else routes, appearances)
+        missed, absent, left = unmet(Path(marks), devices, [] if steps else routes, appearances,
+                                     read_steps(steps))
         if discovery:
             finished = [device for device in devices if Path(marks, device).exists()]
             scan.write(Path(discovery), Path(read), devices, finished, asked_all=not steps and not routes)

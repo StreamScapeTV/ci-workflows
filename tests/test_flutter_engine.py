@@ -124,6 +124,12 @@ class EngineTests(unittest.TestCase):
         self.assertNotEqual(narrow["monospace"], wide["monospace"])
         self.assertEqual(narrow["Menlo"], narrow["monospace"])
 
+    def test_a_character_no_font_of_the_text_has_fails_and_the_named_cjk_font_draws_it(self):
+        done, pictures = self.draw("macos", "/words", "/words@wide", GARDEN_SCREENS="/words /words@wide")
+        self.assertEqual(self.failures(done), ["FAIL macos/words.png"], done.stdout + done.stderr)
+        self.assertIn('no font of its text has "植物カタ"', done.stdout)
+        self.assertEqual(sorted(pictures), ["macos/words@wide.png"])
+
     def scan(self, target: str, *routes: str, **env):
         file = Path(tempfile.mkdtemp(dir=self.work)) / "discovery.json"
         done, pictures = self.draw(target, *routes, SCREENSHOT_DISCOVERY=str(file),
@@ -309,9 +315,10 @@ class EngineTests(unittest.TestCase):
         done, _ = self.draw("ios", "/tablet")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("left out: /tablet on iphone", done.stdout)
-        steps = [{"step": 9, "route": "/plants", "device": "ipad"}]
+        steps = [{"step": 9, "route": "/plants", "device": "ipad"}, {"step": 10, "route": "/gone", "device": "iphone"}]
         done, _ = self.draw("ios", steps=steps, SCREENSHOT_DEVICES="iphone")
-        self.assertEqual(self.failures(done), ["FAIL step 9"], done.stdout)
+        self.assertEqual(self.failures(done), ["FAIL step 10"], done.stdout)
+        self.assertIn("left out: step 9", done.stdout)
 
 
 if __name__ == "__main__":

@@ -64,6 +64,16 @@ class GardenApp extends StatelessWidget {
           family: name.split('/').last,
           wide: wide,
         ),
+        // Chinese and Japanese words; the state names the font that has them.
+        '/words' => Scaffold(
+          body: Text(
+            'Plant 植物 カタ',
+            style: TextStyle(
+              fontFamily: 'Roboto',
+              fontFamilyFallback: wide ? const ['Noto Sans CJK'] : null,
+            ),
+          ),
+        ),
         _ => Scaffold(appBar: AppBar(title: const Text('One plant'))),
       },
     ),

@@ -165,8 +165,8 @@ const _monoFamilies = [
   'RobotoMono',
 ];
 
-/// Every family that has a font after [loadFonts].
-final loadedFamilies = <String>{};
+/// Every family that has a font after [loadFonts], with its files.
+final loadedFonts = <String, List<ByteData>>{};
 
 /// The files of the SDK's [folder] whose name starts with [prefix].
 List<ByteData> _sdkFonts(String folder, String prefix) {
@@ -186,9 +186,11 @@ List<ByteData> _sdkFonts(String folder, String prefix) {
 
 Future<void> _load(String family, Iterable<Future<ByteData>> fonts) async {
   if (fonts.isEmpty) return;
-  loadedFamilies.add(family);
+  final files = loadedFonts[family] = await Future.wait(fonts);
   final loader = FontLoader(family);
-  fonts.forEach(loader.addFont);
+  for (final file in files) {
+    loader.addFont(Future.value(file));
+  }
   await loader.load();
 }
 
@@ -213,8 +215,14 @@ Future<void> loadFonts() async {
   );
   // A family the app ships itself stays as the app has it.
   for (final family in _monoFamilies) {
-    if (loadedFamilies.contains(family)) continue;
+    if (loadedFonts.containsKey(family)) continue;
     await _load(family, mono.map(Future.value));
+  }
+  // Only a text that names it in its fontFamilyFallback draws with it.
+  final cjk = Platform.environment['SHOT_CJK_FONT'] ?? '';
+  if (cjk.isNotEmpty && !loadedFonts.containsKey('Noto Sans CJK')) {
+    final file = File(cjk).readAsBytesSync().buffer.asByteData();
+    await _load('Noto Sans CJK', [Future.value(file)]);
   }
 }
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""One xcodebuild call under ci.yaml xcode.build_minutes (Agent State NS-50.17).
+"""One command under a time limit: an xcodebuild call (ci.yaml xcode.build_minutes, Agent State NS-50.17) or the
+screenshots stage.
 
-    time_limit.py --seconds N [--report FILE] -- COMMAND...
+    time_limit.py --seconds N [--name WHAT] [--report FILE] [--keep-stderr] -- COMMAND...
 
 The output is copied as it comes. The command gets a process group of its own, so that all it started can be stopped. A
 command still running after N seconds is stopped: SIGTERM to the group, then SIGKILL once the group had GRACE seconds; the
@@ -76,13 +77,13 @@ class Output:
 
 
 class Call:
-    def __init__(self, command: list, seconds: int) -> None:
+    def __init__(self, command: list, seconds: int, keep_stderr: bool = False) -> None:
         self.cancelled, self.expired = 0, False
         self.kill_at = None  # when the group is killed, once it was asked to stop
         self.killed = False
         for sign in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(sign, self._cancel)
-        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=None if keep_stderr else subprocess.STDOUT,
                                         start_new_session=True)
         self.limit = time.monotonic() + seconds
 
@@ -123,17 +124,19 @@ class Call:
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(prog="time_limit.py")
     parser.add_argument("--seconds", type=int, required=True)
+    parser.add_argument("--name", default="xcodebuild")
     parser.add_argument("--report", default="")
+    parser.add_argument("--keep-stderr", action="store_true")
     split = argv.index("--")
     args = parser.parse_args(argv[:split])
-    call = Call(argv[split + 1:], args.seconds)
+    call = Call(argv[split + 1:], args.seconds, args.keep_stderr)
     output = call.run()
     if call.cancelled:
         return 128 + call.cancelled
     code = call.process.returncode
     if not call.expired:
         return code if code >= 0 else 128 - code
-    message = (f"xcodebuild exceeded its limit of {args.seconds} seconds; last test started: {output.test}; "
+    message = (f"{args.name} exceeded its limit of {args.seconds} seconds; last test started: {output.test}; "
                f"last output: {output.last}")
     print(f"error: {message}", file=sys.stderr, flush=True)
     if args.report:

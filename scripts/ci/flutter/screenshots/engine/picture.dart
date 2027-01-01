@@ -229,12 +229,7 @@ class Drawing {
   /// What would make a picture wrong.
   void _check(Tried tried, String name) {
     if (tried.first case final error?) throw StateError(error);
-    if (missingFamilies(tester) case final missing when missing.isNotEmpty) {
-      throw StateError(
-        'there is no font for the family "${missing.join('", "')}": its text '
-        'would be drawn as boxes',
-      );
-    }
+    if (missingFont(tester) case final why?) throw StateError(why);
     if (tester.binding.hasScheduledFrame) {
       say('     $device/$name.png: taken while it moves (animations off)');
     }

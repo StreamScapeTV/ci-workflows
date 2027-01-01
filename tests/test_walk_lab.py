@@ -33,6 +33,10 @@ case "${tool} $*" in
     while test $# -gt 0; do test "$1" != -derivedDataPath || dd="$2"; shift; done
     app "${dd}/Build/Products/Debug-iphonesimulator/Demo.app" ;;
   *"getprop sys.boot_completed") echo 1 ;;
+  *"am get-started-user-state 0")
+    # the user stays locked for the first STUB_LOCKED questions
+    if test "$(grep -c 'am get-started-user-state' "${STUB_LOG}")" -gt "${STUB_LOCKED:-0}"; then echo RUNNING_UNLOCKED
+    else echo RUNNING_LOCKED; fi ;;
   *"resolve-activity"*) echo "dev.example.app/.MainActivity" ;;
   *"am start"*) echo "Status: ok" ;;
 esac
@@ -116,6 +120,24 @@ class WalkLabTest(unittest.TestCase):
                                  "shell am start -W -n dev.example.app/.MainActivity"])
         self.assertEqual(box.facts.read_text(),
                          "App dev.example.app (android), installed fresh and open on device emulator-5554\n")
+
+    def test_the_app_is_installed_and_opened_only_once_the_user_is_unlocked(self) -> None:
+        box = Box(self)
+        self.assert_passed(box.run(STUB_LOCKED="2"))
+        device = [line.split(" ", 3)[3] for line in box.calls("adb ")]
+        asked = [number for number, step in enumerate(device) if step.startswith("shell am get-started-user-state")]
+        self.assertEqual(len(asked), 3)
+        self.assertLess(asked[-1], device.index("install build/app/outputs/apk/debug/app-debug.apk"))
+
+    def test_a_user_that_stays_locked_fails_and_nothing_is_installed(self) -> None:
+        box = Box(self)
+        # the 600 seconds pass at once
+        box.executable(box.log.parent / "bin/sleep", "#!/bin/sh\n")
+        result = box.run(STUB_LOCKED="100000")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("emulator emulator-5554 did not start or stayed locked", result.stderr)
+        self.assertEqual([line for line in box.calls("adb ") if " install " in line or "am start" in line], [])
+        self.assertFalse(box.facts.exists())
 
     def test_the_facts_of_the_server_follow_those_of_the_app(self) -> None:
         box = Box(self)

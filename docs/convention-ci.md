@@ -81,6 +81,9 @@ alone, so Agent State keeps the numbers of the others. A job of an issue (`scree
 before, and the scope `missing` and `discover` are refused. The client hands the key to a script that names
 `AGENT_STATE_KEY`, which each `<kind>/screenshots.sh` does.
 
+**Time limit.** The stage (not on Windows) ends after 150 minutes with exit 124 and a report line that names the last
+line of output; everything it started is stopped.
+
 **What is drawn** (`scripts/ci/screenshots_scope.py`) follows `options.scope`, `devices`, `appearances` and
 `discover`. A target draws its own devices alone (`ios`: `iphone`, `ipad`; `android`: `android-phone`,
 `android-tablet`; `macos`, `windows`, `linux`, `web`: itself); pictures of another device or appearance are not uploaded.
@@ -94,6 +97,7 @@ before, and the scope `missing` and `discover` are refused. The client hands the
 
 A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
 steps are all of other targets (a run of every screen still draws what the project's script draws).
+The shared drawing leaves out, with one line `left out:`, a step whose `device` or `target` fits none of the run's devices.
 
 A run of every screen moves pictures that are gone to `screenshots-previous/`; it keeps those of walkers (also of a
 passed step) and of an appearance it did not draw.
@@ -155,6 +159,12 @@ Future<void> open(WidgetTester tester, String screen);
 /// After the pictures. Throws if the screen was wrong or still loading. failed: discard the data.
 Future<void> close(WidgetTester tester, {required bool failed});
 ```
+
+**Fonts.** `flutter test` draws a box for what the fonts of a text do not have, and uses no loaded font by itself. A
+screen with a family nobody loaded, or a character no font of its style has, fails and names them. For Chinese, Japanese
+and Korean text the app names `Noto Sans CJK` in its `fontFamilyFallback`; the drawing fetches that font (pinned in
+`quality-tools.tsv`, SIL OFL 1.1, cached) only for a project whose Dart code under `lib/` or `packages/` names it. A
+device of the app itself passes over a family it does not have.
 
 `draw.py` copies the engine to `.dart_tool/screenshots/`, writes one entry per device, runs `flutter test` on them and
 removes the folder. No simulator or emulator, so every target runs on Linux: `android`, `ios`, `macos`, `windows`, `linux`
@@ -289,13 +299,21 @@ the project has its configuration:
 
 Every analyzer reads only the repository's **tracked files**, never agent worktrees under `.worktrees/` or another
 git-ignored path, so a run in a project folder that holds agent worktrees reports the project alone.
-`quality-common.sh` keeps the one list (`git ls-files`; `quality_run_tracked` passes it): lizard and PMD CPD read it, vulture, SwiftLint
+`quality-common.sh` keeps the one list (`git ls-files`; `quality_run_tracked` passes it): vulture, SwiftLint
 (`--force-exclude`), detekt and dependency-cruiser are given the tracked files of their languages, and `dart analyze` the
 top-level folders that hold tracked Dart files (so the `analysis_options.yaml` excludes still apply). A tool that walks
 the folder skips the git-ignored paths: ESLint by `--ignore-pattern` from the same helper, ruff, knip and osv-scanner
 by themselves. A
 finding a tool still reports in a project file that is not tracked (custom_lint takes no paths) is dropped when the
 SARIF files are written.
+
+**lizard and PMD CPD measure app code alone** (CW#1340): a long list of test cases is no defect, and a picture is no
+source. Left out, in every kind, by `QUALITY_TEST_PATHS` of `quality-common.sh`: folders `test`, `tests`,
+`integration_test`, `test_driver`, `test_kit`, `fixtures`, `testFixtures`, `__tests__`, `__mocks__`, `*Tests` and
+`androidTest` (also `common`, `jvm`, `ios`, `unit`, `instrumented`), and files `test_*.py`, `conftest.py`,
+`*_test.{dart,go,py}`, `*.test.*` and `*.spec.*` of JavaScript and TypeScript. lizard reads only source endings. The
+compiler and lint checks and osv-scanner go on reading everything. A secret scanner, should one come back, uses the
+same list for fixtures.
 
 Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
 as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.
