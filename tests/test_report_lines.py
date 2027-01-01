@@ -332,6 +332,25 @@ class StageScripts(Checkout):
         seen = (self.tmp / "seen").read_text().split()
         self.assertEqual(set(seen[1::2]), {"--"}, "no tool gets CI_REPORT_FILE or CI_REPORT_TOOL")
 
+    def test_flutter_lint_names_the_unformatted_file_when_a_source_holds_a_line_separator(self):
+        # like `dart format --output=json`: one object per file, U+2028 of a source written as it is, exit 1
+        (self.tmp / "bin/dart").write_text(f"""#!{sys.executable}
+import json, sys
+for name in ("a.dart", "b.dart"):
+    with open(name, "rb") as handle:
+        source = handle.read().decode().replace("   ", " ")
+    sys.stdout.buffer.write((json.dumps({{"path": name, "source": source}}, ensure_ascii=False) + chr(10)).encode())
+sys.exit(1)
+""")
+        (self.tmp / "bin/dart").chmod(0o755)
+        (self.root / "a.dart").write_bytes("const s = '\u2028';\n".encode())
+        (self.root / "b.dart").write_text("int   x = 1;\n")
+        done = self.run_stage("flutter/lint")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(self.report.read_text().splitlines(), [
+            'level=error rule="dart-format" file="b.dart" msg="not formatted: dart format would change this file"',
+            'level=info report="dart-format" errors=1 warnings=0'], done.stderr)
+
     def test_without_the_variable_the_lines_are_in_the_output_and_nothing_else_changes(self):
         for cell, tool in CELLS:
             with self.subTest(cell=cell):
