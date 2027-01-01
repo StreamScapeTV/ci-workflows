@@ -433,7 +433,12 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
   in to, never an `APP_STORE_CONNECT_*` key, even when the job is given one: the archive is signed with
   `-allowProvisioningUpdates` (`xcode/release.sh`, `flutter/archive-apple.sh`) and `publish/testflight.sh` uploads it
   (`-exportArchive`, `destination` `upload`). On GitHub the key is required, as before. The one use of the key on a machine is
-  the text of "What to Test" after the upload (`publish/testflight_notes.py`, [changelog](ci-conventions/changelog.md)).
+  the text of "What to Test" after the upload (`publish/testflight_notes.py`).
+- **TestFlight "What to Test"** is the text of the release in Agent State (`notes`, required when a release is requested),
+  which reaches the job in `CI_OPTIONS_JSON`. After an upload (flutter and xcode, on GitHub and on a Mac)
+  `publish/testflight_notes.py` writes it to the build in the app's primary language and reads it back. It waits up to 30
+  minutes for App Store Connect to list the build and never fails a release: without notes, without the App Store Connect key
+  or when Apple refuses, the log has one line that starts with `WARNING: What to Test is not set`.
 - **An xcode project needs no `.ci/` script for the scheme or the destination** (`scripts/ci/xcode-common.sh`, sourced by
   `build.sh`, `test.sh` and `release.sh`): the scheme is `options.scheme`, else the only shared scheme of the
   `*.xcodeproj` (several: the step fails and names them). Tests run on `options.destination`, else macOS for the macOS

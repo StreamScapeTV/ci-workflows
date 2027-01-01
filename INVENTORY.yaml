@@ -41,7 +41,6 @@ scripts:
   log_redact: scripts/ci/log_redact.py
   ci_release: scripts/ci/ci_release.py
   set_version: scripts/ci/set-version.sh
-  changelog: scripts/ci/changelog.py
   loki_stream: scripts/ci/loki_stream.py
   run_tests: scripts/ci/run_tests.py
   repository_apple_physical_device: scripts/ci/repository_apple_physical_device.py

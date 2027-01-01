@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -72,41 +73,6 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
             self.assertNotIn("${{", step.get("run", ""), step.get("name"))
 
 
-class ChangelogStepTests(unittest.TestCase):
-    """The changelog is promoted before any write token exists and can never fail the preparation."""
-
-    def setUp(self):
-        document = yaml.safe_load(WORKFLOW.read_text())
-        (_, job), = document["jobs"].items()
-        self.steps = job["steps"]
-        self.ids = [step.get("id") for step in self.steps]
-
-    def test_promoted_after_the_stamp_and_before_the_write_token(self):
-        self.assertLess(self.ids.index("stamp"), self.ids.index("changelog"))
-        self.assertLess(self.ids.index("changelog"), self.ids.index("write_token"))
-
-    def test_a_changelog_problem_never_fails_the_job(self):
-        step = self.steps[self.ids.index("changelog")]
-        self.assertIs(step.get("continue-on-error"), True)
-        self.assertIn("scripts/ci/changelog.py\" promote", step["run"])
-        self.assertTrue(step["run"].rstrip().endswith("exit 0"))
-
-    def test_notes_become_the_tag_message(self):
-        publish = PUSH.read_text()
-        self.assertIn("release-notes.md", publish)
-        self.assertIn('git tag -f -a --cleanup=verbatim "${TAG}" -F', publish)  # git strips "### Added" lines otherwise
-
-    def test_tag_message_keeps_markdown_headings(self):
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        run = lambda *a: subprocess.run(["git", "-C", str(directory), *a], capture_output=True, text=True, check=True).stdout
-        run("init", "-q")
-        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x")
-        (directory / "m").write_text("Release 1.1.0\n\n### Added\n\n- One\n")
-        run("-c", "user.name=t", "-c", "user.email=t@example.invalid", "tag", "-a", "--cleanup=verbatim", "1.1.0", "-F", "m")
-        self.assertEqual(run("tag", "-l", "--format=%(contents)", "1.1.0").strip(), "Release 1.1.0\n\n### Added\n\n- One")
-
-
 class PushTests(unittest.TestCase):
     """prepare-push.sh against a bare repository as origin, from a checkout of depth 1 like the workflow's."""
 
@@ -168,6 +134,7 @@ class PushTests(unittest.TestCase):
     def assert_released(self, done):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.log())
         head = self.git(self.origin, "rev-parse", "main")
+        self.assertEqual(self.git(self.origin, "tag", "-l", "--format=%(contents)", "1.0.0"), "Release 1.0.0")
         self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), head)
         self.assertIn(f"commit={head}", (self.dir / "output").read_text())
         self.assertEqual(self.git(self.origin, "show", "main:VERSION"), "1.0.0")
@@ -219,6 +186,71 @@ class PushTests(unittest.TestCase):
         done = self.push()
         self.assertEqual(done.returncode, 0, done.stderr + self.log())
         self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), self.git(self.origin, "rev-parse", "main"))
+
+
+class LocalPushTests(unittest.TestCase):
+    """The same script on an own machine: no TOKEN, no runner variables, this machine's identity."""
+
+    git, move = PushTests.git, PushTests.move
+
+    def setUp(self):
+        PushTests.setUp(self)
+        shutil.rmtree(self.source)
+        self.git(self.dir, "clone", "-q", "-b", "main", self.origin.as_uri(), str(self.source))
+        (self.source / "VERSION").write_text("1.0.0\n")
+        config = self.dir / "gitconfig"
+        config.write_text("[user]\n\tname = Machine\n\temail = machine@example.invalid\n")
+        runner = ("TOKEN", "RUNNER_TEMP", "GITHUB_OUTPUT")
+        self.env = {**{k: v for k, v in self.env.items() if k not in runner}, "GIT_CONFIG_GLOBAL": str(config),
+                    "TMPDIR": str(self.dir / "temp"), "BRANCH": "main", "TAG": "1.0.0", "PUSH_WAIT": "0"}
+
+    def push(self):
+        done = subprocess.run(["bash", str(PUSH)], cwd=self.source, env=self.env, capture_output=True, text=True)
+        self.assertNotIn("::add-mask::", done.stdout + done.stderr)
+        self.assertEqual(list((self.dir / "temp").glob("prepare.*")), [], "its temporary folder stays")
+        return done
+
+    def assert_released(self, done):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        head = self.git(self.origin, "rev-parse", "main")
+        self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), head)
+        self.assertEqual(done.stdout.splitlines()[-1], f"pushed main and 1.0.0 at {head}")
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%an %s", "main"), "Machine Prepare release 1.0.0")
+
+    def test_a_release_uses_the_machines_identity_and_prints_to_stdout(self):
+        self.assert_released(self.push())
+
+    def test_a_moved_branch_gets_the_commit_on_its_new_head_and_the_history_stays_whole(self):
+        self.move("late", "x\n")
+        done = self.push()
+        self.assert_released(done)
+        self.assertIn("main moved to", done.stdout)
+        self.assertEqual(self.git(self.source, "rev-parse", "--is-shallow-repository"), "false")
+
+    def test_the_output_may_be_a_socket(self):
+        ours, theirs = socket.socketpair()  # what Node gives a child process
+        with ours, theirs:
+            done = subprocess.run(["bash", str(PUSH)], cwd=self.source, env=self.env, stdout=theirs, stderr=theirs)
+            theirs.close()
+            said = ours.makefile().read()
+        self.assertEqual(done.returncode, 0, said)
+        self.assertIn("pushed main and 1.0.0 at", said)
+
+    def test_a_tag_that_origin_has_is_refused_and_no_local_tag_stays(self):
+        self.git(self.other, "tag", "1.0.0")
+        self.git(self.other, "push", "-q", "origin", "1.0.0")
+        done = self.push()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("tag 1.0.0 already exists", done.stderr)
+        self.assertNotIn("Prepare release", self.git(self.origin, "log", "--format=%s", "main"))
+        self.assertEqual(self.git(self.source, "tag"), "")
+
+    def test_a_tag_of_this_checkout_is_refused_and_kept(self):
+        self.git(self.source, "tag", "1.0.0")
+        head = self.git(self.source, "rev-parse", "HEAD")
+        done = self.push()
+        self.assertIn("tag 1.0.0 already exists", done.stderr)
+        self.assertEqual(self.git(self.source, "rev-parse", "1.0.0", "HEAD").split(), [head, head])
 
 
 class SetVersionTests(unittest.TestCase):
