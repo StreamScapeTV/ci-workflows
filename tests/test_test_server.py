@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from tests.test_server_fixture import RUNNER, Box
+from tests.server_fixture import RUNNER, Box
 
 SEED = """#!/usr/bin/env bash
 echo "seed $TEST_SERVER_PORT_API ${MODE:-} $TEST_SERVER_URL" >> "$STUB_LOG"

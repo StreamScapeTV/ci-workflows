@@ -6,7 +6,7 @@ import subprocess
 import sys
 import unittest
 
-from tests.test_server_fixture import ROOT, Box
+from tests.server_fixture import ROOT, Box
 
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import ci_yaml  # noqa: E402
