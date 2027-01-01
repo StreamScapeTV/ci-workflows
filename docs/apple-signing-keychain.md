@@ -31,14 +31,18 @@ On a GitHub runner (on a machine, `archive-apple.sh` signs automatically with th
 - the identity is the Apple Distribution one of `CI_SIGNING_KEYCHAIN` (`OTHER_CODE_SIGN_FLAGS=--keychain`; the macOS
   package also needs a 3rd Party Mac Developer Installer identity in that keychain, imported for the target macos from the
   secrets `APPLE_INSTALLER_P12_BASE64` and `APPLE_INSTALLER_P12_PASSWORD`, else the release stops before the build);
-- the profile is an active App Store profile for the Runner's bundle id containing exactly that certificate, taken from
+- signed are the Runner application and every app extension it embeds, each with its own bundle id (an extension's begins
+  with the app's id and a dot) and its own profile;
+- the profile is an active App Store profile for that bundle id containing exactly that certificate, taken from
   App Store Connect, else created as `ci-workflows App Store <ios|macos> <bundle id>` (an unusable one of that name is
   replaced; no other profile is deleted and no certificate is ever created or revoked). The bundle id must be registered;
 - it is written to the profile folders of the stage's `HOME` and of the runner's own, and removed afterwards;
-- `CODE_SIGN_STYLE` and `PROVISIONING_PROFILE_SPECIFIER` are written into the checked-out project's Runner target
-  (Release) for the run, not passed to `xcodebuild`, which would apply them to pods and Swift packages too;
+- `CODE_SIGN_STYLE` and `PROVISIONING_PROFILE_SPECIFIER` are written into the Release configuration of those targets
+  in the checked-out project for the run, not passed to `xcodebuild`, which would apply them to pods and Swift packages too;
 - the export options are the project's `ExportOptions.plist` with `signingStyle` `manual` and these names;
-- an app extension or any other second signed target stops the release.
+- with extensions, each target's App Group, push, iCloud and keychain entitlements must be in its profile, else the
+  release stops and names target, id and right (App Groups are assigned to an id in the Apple account, the API cannot);
+- any other signed product type (a watch app, say) stops the release.
 
 ## For repository scripts (`.ci/release.sh` and the like)
 

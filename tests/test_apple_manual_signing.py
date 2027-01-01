@@ -20,10 +20,11 @@ BUNDLE = "com.example.app"
 UUID = "11111111-2222-3333-4444-555555555555"
 TEAM, SERIAL = "ABCDE12345", "ABC123"
 APPLICATION = "com.apple.product-type.application"
+EXTENSION = "com.apple.product-type.app-extension"
 
 
-def profile(identifier, name="other", state="ACTIVE", kind="IOS_APP_STORE"):
-    return {"id": identifier, "attributes": {"name": name, "profileType": kind, "profileState": state, "uuid": UUID,
+def profile(identifier, name="other", state="ACTIVE", kind="IOS_APP_STORE", uuid=UUID):
+    return {"id": identifier, "attributes": {"name": name, "profileType": kind, "profileState": state, "uuid": uuid,
                                              "profileContent": base64.b64encode(b"profile").decode()}}
 
 
@@ -31,6 +32,7 @@ class FakeStore:
     def __init__(self, profiles=(), certificates=None, registered=True):
         self.profiles, self.certificates = list(profiles), certificates or {}
         self.registered, self.calls, self.created = registered, [], None
+        self.made = 0
 
     def send(self, method, url, jwt, body=None):
         path = url.removeprefix(manual.API)
@@ -39,9 +41,13 @@ class FakeStore:
             return 204, b""
         if method == "POST":
             self.created = json.loads(body)["data"]
-            return 201, json.dumps({"data": profile("new", self.created["attributes"]["name"])}).encode()
+            self.made += 1
+            made = profile("new", self.created["attributes"]["name"], uuid=UUID[:-1] + str(self.made))
+            return 201, json.dumps({"data": made}).encode()
         if path.startswith("/bundleIds?"):
-            data = [{"id": "B1", "attributes": {"identifier": BUNDLE}}] if self.registered else []
+            asked = url.split("identifier%5D=")[1].split("&")[0]
+            known = self.registered if isinstance(self.registered, (list, tuple)) else [BUNDLE] * self.registered
+            data = [{"id": "B1", "attributes": {"identifier": asked}}] if asked in known else []
         elif path.startswith("/bundleIds/"):
             data = self.profiles
         elif path.startswith("/profiles/"):
@@ -82,14 +88,22 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual({method for method, _ in store.calls}, {"GET"})
 
 
+WIDGET, PUSH = ("Widget", EXTENSION), ("Push", EXTENSION)
+GROUP = "group.com.example.app"
+IDS = {"Runner": BUNDLE, "Widget": BUNDLE + ".widget", "Push": BUNDLE + ".push"}
+
+
 def project(*targets):
     objects = {"root": {"targets": [f"t{i}" for i in range(len(targets))]}}
     for i, (name, kind) in enumerate(targets):
-        objects[f"t{i}"] = {"isa": "PBXNativeTarget", "name": name, "productType": kind, "buildConfigurationList": f"l{i}"}
+        objects[f"t{i}"] = {"isa": "PBXNativeTarget", "name": name, "productType": kind, "buildConfigurationList": f"l{i}",
+                            "productReference": f"p{i}", "buildPhases": ["embed"] if name == "Runner" else []}
         objects[f"l{i}"] = {"buildConfigurations": [f"d{i}", f"r{i}"]}
         objects[f"d{i}"] = {"name": "Debug", "buildSettings": {"CODE_SIGN_STYLE": "Automatic"}}
         objects[f"r{i}"] = {"name": "Release", "buildSettings": {
             "CODE_SIGN_STYLE": "Automatic", "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": "old"}}
+        objects[f"b{i}"] = {"isa": "PBXBuildFile", "fileRef": f"p{i}"}
+    objects["embed"] = {"isa": "PBXCopyFilesBuildPhase", "files": [f"b{i}" for i in range(1, len(targets))]}
     return plistlib.dumps({"rootObject": "root", "objects": objects})
 
 
@@ -97,23 +111,26 @@ RUNNER = (("Runner", APPLICATION), ("RunnerTests", "com.apple.product-type.bundl
 
 
 class ProjectTests(unittest.TestCase):
-    def test_only_the_runner_release_configuration_gets_manual_signing(self):
-        objects = plistlib.loads(manual.manual_project(project(*RUNNER), "ios", "P", TEAM))["objects"]
-        settings = objects["r0"]["buildSettings"]
-        self.assertEqual(settings["CODE_SIGN_STYLE"], "Manual")
-        self.assertEqual(settings["PROVISIONING_PROFILE_SPECIFIER"], "P")
-        self.assertEqual(settings["CODE_SIGN_IDENTITY[sdk=iphoneos*]"], "Apple Distribution")
-        self.assertNotIn("PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]", settings)
-        for untouched in ("d0", "r1", "d1"):
-            self.assertEqual(objects[untouched], plistlib.loads(project(*RUNNER))["objects"][untouched])
+    def test_only_the_release_configurations_of_signed_targets_get_manual_signing(self):
+        content = project(*RUNNER, WIDGET)
+        names = {"Runner": "P", "Widget": "Q"}
+        objects = plistlib.loads(manual.manual_project(content, "ios", names, TEAM))["objects"]
+        for key, name in (("r0", "P"), ("r2", "Q")):
+            settings = objects[key]["buildSettings"]
+            self.assertEqual((settings["CODE_SIGN_STYLE"], settings["PROVISIONING_PROFILE_SPECIFIER"]), ("Manual", name))
+            self.assertEqual(settings["CODE_SIGN_IDENTITY[sdk=iphoneos*]"], "Apple Distribution")
+            self.assertNotIn("PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]", settings)
+        for untouched in ("d0", "r1", "d1", "d2"):
+            self.assertEqual(objects[untouched], plistlib.loads(content)["objects"][untouched])
 
-    def test_an_app_extension_stops_the_release(self):
-        with self.assertRaisesRegex(manual.SigningError, "no app extensions"):
-            manual.manual_project(project(*RUNNER, ("Widget", "com.apple.product-type.app-extension")), "ios", "P", TEAM)
+    def test_another_signed_product_type_stops_the_release_and_is_named(self):
+        with self.assertRaisesRegex(manual.SigningError, "Watch has product type .*watchapp2"):
+            manual.signed_targets(plistlib.loads(project(*RUNNER, ("Watch", "com.apple.product-type.application.watchapp2"))))
 
 
 class BuildTests(unittest.TestCase):
-    def run_build(self, platform, installer=True, fail=False):
+    def run_build(self, platform="ios", installer=True, fail=False, targets=RUNNER, registered=True, granted=(GROUP,),
+                  ids=IDS):
         root = Path(tempfile.mkdtemp())
         folder = root / platform
         (folder / "Runner.xcodeproj").mkdir(parents=True)
@@ -121,20 +138,26 @@ class BuildTests(unittest.TestCase):
         pbxproj.write_bytes(b"the checked-out project")
         (folder / "ExportOptions.plist").write_bytes(plistlib.dumps({"method": "app-store-connect",
                                                                      "signingStyle": "automatic", "teamID": "X"}))
+        (folder / "app.entitlements").write_bytes(plistlib.dumps(
+            {"com.apple.security.application-groups": ["group.$(APP)"], "keychain-access-groups": []}))
         keychain, homes = root / "signing.keychain-db", [root / "stage-home", root / "runner-home"]
-        store, seen = FakeStore(), []
+        store, seen = FakeStore(registered=registered), []
 
         def command(arguments, **_):
             if arguments[0] == "plutil":
-                return project(*RUNNER)
+                return project(*targets)
             if arguments[0] == "xcodebuild":
-                return json.dumps([{"buildSettings": {"PRODUCT_BUNDLE_IDENTIFIER": BUNDLE}}]).encode()
+                target = arguments[arguments.index("-target") + 1]
+                return json.dumps([{"buildSettings": {"PRODUCT_BUNDLE_IDENTIFIER": ids[target], "APP": BUNDLE,
+                                                      "CODE_SIGN_ENTITLEMENTS": "app.entitlements"}}]).encode()
+            if "cms" in arguments:
+                return plistlib.dumps({"Entitlements": {"com.apple.security.application-groups": list(granted)}})
             if "basic" in arguments and installer:
                 return b'  1) 0A "3rd Party Mac Developer Installer: Example (ABCDE12345)"\n'
             return b""
 
         def xcodebuild(arguments):
-            profiles = [p for home in homes for p in home.rglob(f"{UUID}.*")]
+            profiles = [p for home in homes for p in home.rglob("*provision*") if p.is_file()]
             options = None
             if "-exportArchive" in arguments:
                 options = plistlib.loads(Path(arguments[arguments.index("-exportOptionsPlist") + 1]).read_bytes())
@@ -153,7 +176,7 @@ class BuildTests(unittest.TestCase):
             except (manual.SigningError, manual.subprocess.CalledProcessError) as exc:
                 error = exc
         self.assertEqual(pbxproj.read_bytes(), b"the checked-out project")
-        self.assertEqual([p for home in homes for p in home.rglob(f"{UUID}.*")], [], "profiles are removed")
+        self.assertEqual([p for home in homes for p in home.rglob("*") if p.is_file()], [], "profiles are removed")
         self.assertFalse([c for c in store.calls if c[0] != "GET" and c[1].startswith("/certificates")])
         return seen, error, keychain, store
 
@@ -174,9 +197,27 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(options["provisioningProfiles"], {BUNDLE: manual.profile_name(BUNDLE, platform)})
                 self.assertEqual("installerSigningCertificate" in options, platform == "macos")
 
-    def test_a_failed_archive_still_restores_the_project_and_removes_the_profile(self):
-        _, error, _, _ = self.run_build("ios", fail=True)
-        self.assertIsNotNone(error)
+    def test_each_app_extension_is_signed_with_its_own_profile(self):
+        seen, error, _, _ = self.run_build(targets=(*RUNNER, WIDGET, PUSH), registered=list(IDS.values()))
+        self.assertIsNone(error)
+        (_, installed, _, _), (_, _, _, options) = seen
+        self.assertEqual(installed, 12)  # three profiles in two homes, two folders each
+        self.assertEqual(options["provisioningProfiles"], {i: manual.profile_name(i, "ios") for i in IDS.values()})
+
+    def test_an_extension_that_cannot_be_signed_stops_before_the_build_and_says_why(self):
+        app_id_only, outside = [BUNDLE], {**IDS, "Widget": "org.other.widget"}
+        for why, expected in (({"registered": app_id_only}, r"no bundle id record for com\.example\.app\.widget.*register"),
+                              ({"granted": ()}, r"Runner \(com\.example\.app\) lacks .*group\.com\.example\.app.*account"),
+                              ({"ids": outside}, r"extension Widget must begin with com\.example\.app\.")):
+            with self.subTest(why=why):
+                why.setdefault("registered", list(IDS.values()))
+                seen, error, _, _ = self.run_build(targets=(*RUNNER, WIDGET), **why)
+                self.assertRegex(str(error), expected)
+                self.assertEqual(seen, [])
+
+    def test_a_failed_archive_still_restores_the_project_and_removes_the_profiles(self):
+        _, error, _, _ = self.run_build(fail=True, targets=(*RUNNER, WIDGET), registered=list(IDS.values()))
+        self.assertIsInstance(error, manual.subprocess.CalledProcessError)
 
     def test_macos_without_an_installer_certificate_stops_before_the_build(self):
         seen, error, _, store = self.run_build("macos", installer=False)

@@ -79,9 +79,9 @@ def folders(project: str, device: str, issue: str) -> tuple[str, str]:
 
 def named(device: str, files: dict, steps: list, previous: str, appearances: list | None = None) -> tuple[dict, set]:
     """Every name of one device before anything is uploaded: name to Picture, and the names of before that a new one
-    replaces: its file's name, and for the picture of a step without actions the same one without the step number. Two different pictures
-    with one name stop the upload."""
-    pictures, sources, before = {}, {}, set()
+    replaces: its file's name, for the picture of a step without actions the same one without the step number, and for
+    one that several steps share those with their numbers. Two different pictures with one name stop the upload."""
+    pictures, sources, before, told = {}, {}, set(), set()
     plain = {s.get("step") for s in steps if not s.get("actions")}
     for file, local in files.items():
         body = local.read_bytes()
@@ -89,8 +89,14 @@ def named(device: str, files: dict, steps: list, previous: str, appearances: lis
         if appearances is not None and described[0]["appearance"] not in appearances:
             print(f"screenshots: {device}/{file} is left out, the job does not draw this appearance")
             continue
-        if not names.NAMES_OF_NS_55_3 and len(described) > 1:
-            described = [{**described[0], "step": None}]  # one file, one name: a number several steps share is none
+        shared = []
+        if described[0]["step"] is None:
+            shared = sorted({s["step"] for s in names.steps_showing(described[0], steps, device)})
+        if len(shared) > 1 and (place := (described[0]["route"], described[0]["state"])) not in told:
+            told.add(place)
+            print(f"screenshots: {device}: steps {', '.join(map(str, shared))} share the picture of "
+                  f"{names.written(*place)}, so it belongs to none; each needs `actions` with a `shot` "
+                  "(after a `scroll` for a part further down)")
         for facts in described:
             try:
                 name = names.picture_name(**facts) if names.NAMES_OF_NS_55_3 else file
@@ -106,6 +112,8 @@ def named(device: str, files: dict, steps: list, previous: str, appearances: lis
                 before.add(file)
             if names.NAMES_OF_NS_55_3 and facts["step"] in plain - {None}:
                 before.add(names.picture_name(**{**facts, "step": None}))
+            if names.NAMES_OF_NS_55_3 and len(shared) > 1:
+                before.update(names.picture_name(**{**facts, "step": number}) for number in shared)
     return pictures, before - set(pictures)
 
 

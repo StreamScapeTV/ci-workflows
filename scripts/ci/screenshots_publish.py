@@ -11,6 +11,7 @@ It is there only when that is known: a claim takes it out before anything is cop
 keeps it in the claim.
 
 A picture with the bytes that lie there already is neither copied nor uploaded; only its entry is written anew.
+A job publishes ``AT_ONCE`` pictures at a time; what it says of them is in the order of their names.
 
 An entry's ``source`` says who took the picture, ``ci`` or ``walk``. A walker's picture without ``__walk`` in its name is
 that of a passed step: when it took its place, the ``__walk`` ones of its step, state, action and appearance are removed.
@@ -26,11 +27,13 @@ import json
 import random
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from screenshots_bucket import SHA_HEADER, UploadError
 
 INDEX_TRIES, PICTURE_TRIES = 40, 8
+AT_ONCE = 8  # pictures of one job that are on their way at the same time
 
 
 def now() -> str:
@@ -161,6 +164,11 @@ class Folder:
         self.change(mutate)
         return claimed, removing, contested
 
+    def heads(self, keys: list) -> dict:
+        """Key to the HEAD reply of an object the index names, ``AT_ONCE`` at a time."""
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            return dict(zip(keys, pool.map(lambda key: self.bucket.head(key, True), keys)))
+
     def holds(self, index: dict, name: str) -> bool:
         claim = index["claims"].get(name)
         return claim is not None and not self.later(claim) and not self.later(index["pictures"].get(name))
@@ -246,12 +254,17 @@ class Folder:
         def mutate(index):
             outcome.lost.clear()
             held = set()  # the entries of this job that say what lies in the folder before
+            current = [n for n in written if not self.later(index["pictures"].get(n))]
+            previous = [n for n in current if n in self.unchanged - self.copied
+                        and self.mine(index["claims"].get(n)) and index["claims"][n].get("previous")]
+            replies = self.heads([*(f"{self.current}/{n}" for n in current),
+                                  *(f"{self.previous}/{n}" for n in previous)])
             for name, picture in written.items():
                 if self.later(index["pictures"].get(name)):
                     self.put_back(name, picture, index["pictures"][name])
                     continue
                 key, claim = f"{self.current}/{name}", index["claims"].get(name)
-                head = self.bucket.head(key, True)
+                head = replies[key]
                 # Written again: the removal of an earlier job came after the write, the object that was left as it is
                 # is gone, or an earlier job wrote over it, since its ETag had not changed.
                 if (name in contested | self.unchanged if head is None
@@ -270,7 +283,7 @@ class Folder:
                     if self.mine(claim):
                         kept = self.before.get(name)
                         if name in self.unchanged and name not in self.copied and claim.get("previous"):
-                            seen = self.bucket.head(f"{self.previous}/{name}", True)
+                            seen = replies[f"{self.previous}/{name}"]
                             if seen and seen.get(SHA_HEADER) == claim["previous"]["sha256"]:
                                 kept = claim["previous"]
                         if kept:
@@ -304,15 +317,23 @@ class Folder:
 
         claimed, removing, contested = self.claim(pictures, gone)
         later = set(pictures) - claimed
+
+        def put(name: str) -> str | None:
+            try:
+                if self.upload(name, pictures[name]):
+                    written[name] = pictures[name]
+                else:
+                    later.add(name)
+            except UploadError as error:
+                return str(error)
+            return None
+
         try:
-            for name in sorted(claimed):
-                try:
-                    if self.upload(name, pictures[name]):
-                        written[name] = pictures[name]
-                    else:
-                        later.add(name)
-                except UploadError as error:
-                    outcome.failed[name] = str(error)
+            with ThreadPoolExecutor(AT_ONCE) as pool:
+                names = sorted(claimed)
+                for name, why in zip(names, pool.map(put, names)):
+                    if why:
+                        outcome.failed[name] = why
             for name in sorted(removing):
                 # A superseded one goes when its passed picture is in place; the others only when nothing failed.
                 if superseded[name] in written if name in superseded else not outcome.failed:

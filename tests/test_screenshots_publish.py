@@ -168,9 +168,11 @@ class TwoJobsTests(unittest.TestCase):
 
         for writes_only, switches in self.ORDERS:
             seen = 0
-            for store, results in interleave(jobs, writes_only, switches):
-                seen += 1
-                yield store, results
+            # The orders are those of two jobs: one picture at a time inside each, so that a run can be replayed.
+            with mock.patch.object(publish, "AT_ONCE", 1):
+                for store, results in interleave(jobs, writes_only, switches):
+                    seen += 1
+                    yield store, results
             self.assertGreater(seen, orders)
 
     def test_the_later_commit_wins_each_picture_and_no_entry_is_lost(self):
@@ -268,6 +270,22 @@ class TwoJobsTests(unittest.TestCase):
         entries = self.check(store)
         self.assertEqual(sorted(entries), ["a.png", "b.png", "gone.png"])
         self.assertEqual(entries["a.png"]["commit"], "0" * 40)
+
+    def test_pictures_go_at_once_and_failures_are_named_in_the_order_of_the_pictures(self):
+        store = self.seeded({"x.png": b"one"})
+        store.broken_folder = f"{CURRENT}/f/"
+        together, second_failed = threading.Barrier(2, timeout=10), threading.Event()
+
+        def gate(method, key, count):
+            if method == "PUT" and key.startswith(f"{CURRENT}/f/"):
+                together.wait()  # one at a time would never pass
+                if key.endswith("a.png"):
+                    second_failed.wait(10)  # the first by name fails last
+                else:
+                    second_failed.set()
+
+        outcome = run(Job(store, gate), {"f/b.png": b"b", "f/a.png": b"a"}, NEW)
+        self.assertEqual(list(outcome.failed), ["f/a.png", "f/b.png"])
 
     def test_an_entry_says_what_lies_in_the_folder_before(self):
         store = self.seeded({"x.png": b"one"})
@@ -433,6 +451,12 @@ class SwitchedNamesTests(unittest.TestCase):
             "a/a__page__dark.png", "a/a__page__step-412.png", "a/a__page__step-9.png", "a/a__page__walk.png"])
         self.assertEqual(self.store.objects[f"{PREVIOUS}/a/a__page.png"], b"old")
         self.assertNotIn(f"{CURRENT}/a/a__page.png", self.store.objects)
+
+    def test_a_picture_several_steps_share_belongs_to_none_and_their_copies_go(self):
+        self.upload({"a.png": b"old"}, steps=[{"step": 9, "route": "/a"}])
+        said = self.upload({"a.png": b"new"}, steps=[{"step": 9, "route": "/a"}, {"step": 412, "route": "/a"}])
+        self.assertEqual(list(index_of(self.store)["pictures"]), ["a/a__page.png"])
+        self.assertIn("steps 9, 412", said)
 
     def test_a_step_with_a_shot_called_page_leaves_the_plain_picture_of_its_route(self):
         self.upload({"a.png": b"plain"})

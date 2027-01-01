@@ -126,6 +126,17 @@ def naming_steps(job: Job) -> list:
     return [s for s in listed if s.get("step") in numbers]
 
 
+def upload_steps(job: Job) -> list:
+    """``naming_steps`` and the other steps of the inventory, marked ``unlisted``: a screen that one of them shows too
+    belongs to no step."""
+    named = naming_steps(job)
+    if job.inventory is None:
+        return named
+    numbers = {s.get("step") for s in named}
+    return named + [{**step_entry(s), "unlisted": True} for s in job.inventory.get("steps") or []
+                    if s["step"] not in numbers]
+
+
 def route_devices(job: Job) -> dict:
     """Each route of the inventory with the devices of this job it exists on."""
     found = {}

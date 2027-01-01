@@ -33,6 +33,12 @@ BACKUP = "backups/agent-state/2026-12-24.dump"
 class StandIn(BaseHTTPRequestHandler):
     """Objects in memory; a request whose signature does not fit the key is refused."""
 
+    protocol_version = "HTTP/1.1"  # a connection stays open, as with the bucket
+
+    def setup(self):
+        super().setup()
+        self.server.connections += 1
+
     def log_message(self, *args):
         pass
 
@@ -64,6 +70,7 @@ class StandInTest(unittest.TestCase):
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
         self.server.fake, self.server.lock = FakeStore({BACKUP: b"the backup"}), threading.Lock()
+        self.server.connections = 0
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -124,6 +131,11 @@ class UploadTests(StandInTest):
         datetime.datetime.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ")
         document = json.loads(self.objects("screenshots")["index.json"])
         self.assertEqual((document["project"], document["device"]), ("example", "iphone"))
+
+    def test_many_pictures_share_a_few_connections(self):
+        self.run_upload({f"iphone/page{number}.png": str(number).encode() for number in range(40)})
+        self.assertGreater(len(self.server.fake.requests), 150)
+        self.assertLess(self.server.connections, 20)
 
     def test_a_whole_run_moves_a_removed_screen_and_a_run_of_one_route_does_not(self):
         self.run_upload({"iphone/settings.png": b"s", "iphone/settings/about.png": b"a"})

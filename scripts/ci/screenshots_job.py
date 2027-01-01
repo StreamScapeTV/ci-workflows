@@ -161,7 +161,7 @@ def upload_pictures(job, out: Path, project: str, commit: str, issue: str, whole
     """(everything uploaded, the pictures that were). A failed upload is named."""
     done = upload.Uploaded()
     try:
-        upload.upload(out, project, commit, whole, environ, issue, steps=scope.naming_steps(job),
+        upload.upload(out, project, commit, whole, environ, issue, steps=scope.upload_steps(job),
                       devices=job.devices, appearances=job.appearances, done=done, held=Unfinished(job).holds)
     except upload.UploadError as error:
         for failure in done.failed:

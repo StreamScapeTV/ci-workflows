@@ -47,7 +47,8 @@ class NameTests(unittest.TestCase):
         self.assertTrue(names.is_picture(long))
         steps = [{"step": 1, "route": "/a"}, {"step": 2, "route": "/a", "actions": [{"do": "wait"}]},
                  {"step": 3, "route": "/a", "actions": [{"do": "shot", "name": "x"}]}, {"step": 4, "route": "/b"}]
-        self.assertEqual([p[2] for p in shows("a.png", steps)], [1, 2])
+        self.assertEqual([p[2] for p in shows("a.png", steps)], [None])  # steps 1 and 2 show the same screen
+        self.assertEqual([p[2] for p in shows("a.png", steps[1:])], [2])
 
     def test_a_name_may_have_any_number_of_words_and_no_unsafe_character(self):
         for file in ("index.png", "a/[id]@b.png", "a@one@two@7-x@dark.png", "a/b/a_b__page__dark.png"):

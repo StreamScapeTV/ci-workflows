@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Archive and export a Flutter Runner with manual signing: ``apple_manual_signing.py <ios|macos> <export dir> [archive args]``.
+"""Archive and export a Flutter Runner and its app extensions with manual signing: ``apple_manual_signing.py <ios|macos> <export dir> [archive args]``.
 
 Manual signing uses only what is already there, so Xcode can create nothing in the Apple account: the Apple Distribution
 identity of ``CI_SIGNING_KEYCHAIN`` and an App Store provisioning profile for exactly that certificate, taken from the
 App Store Connect API (``APP_STORE_CONNECT_*``) or created under this script's own name. No certificate is ever created,
 changed or revoked here. xcodebuild gets no account and no API key.
 
-The manual settings go into the checked-out project's Runner target (Release) for the run only, because a setting on the
+The manual settings go into the Release configuration of the checked-out project's Runner and extension targets for the
+run only, because a setting on the
 xcodebuild command line also reaches pods and Swift package targets, which refuse a provisioning profile.
 Nothing from the API, the keychain or a profile is printed.
 """
 from __future__ import annotations
 
 import base64
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -33,6 +35,8 @@ import repository_apple_physical_device as signing
 API = "https://api.appstoreconnect.apple.com/v1"
 MAX_RESPONSE = 4 * 1024 * 1024
 TARGET = "Runner"
+APPLICATION = "com.apple.product-type.application"
+EXTENSION = "com.apple.product-type.app-extension"
 PROFILE_TYPES = {"ios": "IOS_APP_STORE", "macos": "MAC_APP_STORE"}
 SDKS = {"ios": "iphoneos*", "macos": "macosx*"}
 PROFILE_SUFFIXES = {"ios": ".mobileprovision", "macos": ".provisionprofile"}
@@ -145,42 +149,74 @@ def installer_certificate(keychain: Path, command) -> str:
                        "the macOS package cannot be signed")
 
 
-def signed_target(project: dict) -> dict:
-    """The Runner application target; any other target that would need its own profile stops the release."""
+def signed_targets(project: dict) -> list[dict]:
+    """The Runner application, then the app extensions it embeds; any other signed product type stops the release."""
     objects = project["objects"]
     targets = [objects[key] for key in objects[project["rootObject"]]["targets"]]
     signed = [t for t in targets if t.get("isa") == "PBXNativeTarget" and t.get("productType") not in TEST_PRODUCTS]
-    if [(t.get("name"), t.get("productType")) for t in signed] != [(TARGET, "com.apple.product-type.application")]:
-        raise SigningError("only one signed target, the Runner application, is supported (no app extensions)")
-    return signed[0]
+    runner = [t for t in signed if (t.get("name"), t.get("productType")) == (TARGET, APPLICATION)]
+    others = [t for t in signed if t not in runner]
+    for target in others:
+        if target.get("productType") != EXTENSION:
+            raise SigningError(f"target {target.get('name')} has product type {target.get('productType')}: only the "
+                               "Runner application and app extensions can be signed")
+    if len(runner) != 1:
+        raise SigningError("the project has no Runner application target")
+    embedded = {objects[file].get("fileRef") for phase in runner[0].get("buildPhases", [])
+                if objects[phase]["isa"] == "PBXCopyFilesBuildPhase" for file in objects[phase]["files"]}
+    return runner + [t for t in others if t.get("productReference") in embedded]
 
 
-def manual_project(content: bytes, platform: str, profile: str, team: str) -> bytes:
-    """The project (XML property list) with manual signing in the Runner target's Release configuration only."""
+def manual_project(content: bytes, platform: str, profiles: dict[str, str], team: str) -> bytes:
+    """The project (XML property list) with manual signing in the Release configuration of the signed targets only;
+    ``profiles`` is the profile name of each target name."""
     project = plistlib.loads(content)
     objects = project["objects"]
-    configurations = objects[signed_target(project)["buildConfigurationList"]]["buildConfigurations"]
-    release = [objects[key] for key in configurations if objects[key]["name"] == "Release"]
-    if len(release) != 1:
-        raise SigningError("the Runner target has no Release configuration")
-    settings = release[0]["buildSettings"]
-    values = {"CODE_SIGN_STYLE": "Manual", "CODE_SIGN_IDENTITY": CERTIFICATE, "DEVELOPMENT_TEAM": team,
-              "PROVISIONING_PROFILE_SPECIFIER": profile}
-    for key in [k for k in settings if k.split("[")[0] in (*values, "PROVISIONING_PROFILE")]:
-        del settings[key]
-    settings.update(values)
-    settings[f"CODE_SIGN_IDENTITY[sdk={SDKS[platform]}]"] = CERTIFICATE
+    for target in signed_targets(project):
+        configurations = objects[target["buildConfigurationList"]]["buildConfigurations"]
+        release = [objects[key] for key in configurations if objects[key]["name"] == "Release"]
+        if len(release) != 1:
+            raise SigningError(f"the {target['name']} target has no Release configuration")
+        settings = release[0]["buildSettings"]
+        values = {"CODE_SIGN_STYLE": "Manual", "CODE_SIGN_IDENTITY": CERTIFICATE, "DEVELOPMENT_TEAM": team,
+                  "PROVISIONING_PROFILE_SPECIFIER": profiles[target["name"]]}
+        for key in [k for k in settings if k.split("[")[0] in (*values, "PROVISIONING_PROFILE")]:
+            del settings[key]
+        settings.update(values)
+        settings[f"CODE_SIGN_IDENTITY[sdk={SDKS[platform]}]"] = CERTIFICATE
     return plistlib.dumps(project)
 
 
-def export_options(content: bytes, bundle: str, profile: str, team: str, installer: str | None) -> bytes:
+def export_options(content: bytes, profiles: dict[str, str], team: str, installer: str | None) -> bytes:
+    """``profiles`` is the profile name of each bundle id."""
     options = plistlib.loads(content)
     # only ever write the file: publish/testflight.sh uploads it, and a release check must not (NS-50.16)
     options.update(destination="export", signingStyle="manual", signingCertificate=CERTIFICATE, teamID=team,
-                   provisioningProfiles={bundle: profile})
+                   provisioningProfiles=profiles)
     if installer:
         options["installerSigningCertificate"] = installer
     return plistlib.dumps(options)
+
+
+def build_settings(project: Path, target: str, command) -> dict:
+    settings = json.loads(command(["xcodebuild", "-showBuildSettings", "-json", "-project", str(project.parent),
+                                   "-target", target, "-configuration", "Release"], timeout=600))
+    return settings[0]["buildSettings"]
+
+
+def bundle_ids(project: Path, targets: list[dict], command) -> list[tuple[str, str, dict]]:
+    """(target name, bundle id, Release build settings) per signed target, the application first."""
+    found: list[tuple[str, str, dict]] = []
+    for target in targets:
+        name = target["name"]
+        settings = build_settings(project, name, command)
+        bundle = str(settings.get("PRODUCT_BUNDLE_IDENTIFIER", ""))
+        if re.fullmatch(r"[A-Za-z0-9.-]+", bundle) is None:
+            raise SigningError(f"the {name} target has no bundle id")
+        if found and not bundle.startswith(found[0][1] + "."):
+            raise SigningError(f"the bundle id {bundle} of extension {name} must begin with {found[0][1]}.")
+        found.append((name, bundle, settings))
+    return found
 
 
 def install_profile(content: bytes, uuid: str, platform: str, homes: list[Path], written: list[Path]) -> None:
@@ -196,6 +232,56 @@ def install_profile(content: bytes, uuid: str, platform: str, homes: list[Path],
                 path.write_bytes(content)
 
 
+def _values(value) -> list[str]:
+    return [str(v) for v in (value if isinstance(value, list) else [value])]
+
+
+def missing_right(wanted: dict, granted: dict, variables: dict, team: str) -> str | None:
+    """The first App Group, push, iCloud or keychain right of ``wanted`` (entitlements) that ``granted`` lacks."""
+    def expand(text: str) -> str:
+        return re.sub(r"\$\((\w+)\)", lambda m: str(variables.get(m[1], m[0])), text)
+
+    for key, value in wanted.items():
+        listed = key in ("com.apple.security.application-groups", "keychain-access-groups",
+                         "com.apple.developer.icloud-container-identifiers")
+        if not listed and not key.endswith(("aps-environment", "com.apple.developer.icloud-services")):
+            continue
+        if not listed:  # the profile's value differs by design (development/production, "*")
+            if key not in granted:
+                return key
+            continue
+        for item in map(expand, _values(value)):
+            # macOS allows a group prefixed with the team id without the profile naming it
+            if key == "com.apple.security.application-groups" and item.startswith(team + "."):
+                continue
+            if not any(fnmatchcase(item, pattern) for pattern in _values(granted.get(key, []))):
+                return f"{key} {item}"
+    return None
+
+
+def check_rights(folder: Path, signed: list[tuple[str, str, dict]], profiles: list[dict], team: str, command) -> None:
+    """Stop with target, id and right before xcodebuild fails with its long error."""
+    for (name, bundle, settings), profile in zip(signed, profiles):
+        entitlements = str(settings.get("CODE_SIGN_ENTITLEMENTS", "")).replace("$(SRCROOT)/", "")
+        if not entitlements:
+            continue
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "profile"
+            path.write_bytes(base64.b64decode(profile.get("profileContent", "")))
+            granted = plistlib.loads(command(["security", "cms", "-D", "-i", str(path)]))["Entitlements"]
+        variables = {**settings, "AppIdentifierPrefix": team + ".", "TeamIdentifierPrefix": team + "."}
+        try:
+            wanted = plistlib.loads((folder / entitlements).read_bytes())
+        except (OSError, plistlib.InvalidFileException):
+            raise SigningError(f"the entitlements file of {name} cannot be read") from None
+        missing = missing_right(wanted, granted, variables, team)
+        if missing:
+            where = " (App Groups cannot be assigned by the API: do it in the Apple account)" \
+                if "application-groups" in missing else ""
+            raise SigningError(f"the profile of {name} ({bundle}) lacks {missing}; enable it for this id (Identifiers)"
+                               + where)
+
+
 def _run(arguments: list[str]) -> None:
     subprocess.run(arguments, check=True)
 
@@ -205,22 +291,23 @@ def build(platform: str, export: str, extra: list[str], *, store: Store, keychai
     project = Path(platform) / "Runner.xcodeproj" / "project.pbxproj"
     original = project.read_bytes()
     readable = command(["plutil", "-convert", "xml1", "-o", "-", str(project)])
-    signed_target(plistlib.loads(readable))
+    targets = signed_targets(plistlib.loads(readable))
     team, serial = distribution_identity(keychain, command)
     installer = installer_certificate(keychain, command) if platform == "macos" else None
-    settings = json.loads(command(["xcodebuild", "-showBuildSettings", "-json", "-project", str(project.parent),
-                                   "-target", TARGET, "-configuration", "Release"], timeout=600))
-    bundle = str(settings[0]["buildSettings"].get("PRODUCT_BUNDLE_IDENTIFIER", ""))
-    if re.fullmatch(r"[A-Za-z0-9.-]+", bundle) is None:
-        raise SigningError("the Runner target has no bundle id")
-    profile = app_store_profile(store, bundle, platform, serial)
-    name = str(profile.get("name", ""))
-    options = export_options((Path(platform) / "ExportOptions.plist").read_bytes(), bundle, name, team, installer)
+    signed = bundle_ids(project, targets, command)
+    profiles = [app_store_profile(store, bundle, platform, serial) for _, bundle, _ in signed]
+    if len(signed) > 1:  # an app alone is built as ever
+        check_rights(Path(platform), signed, profiles, team, command)
+    names = [str(profile.get("name", "")) for profile in profiles]
+    options = export_options((Path(platform) / "ExportOptions.plist").read_bytes(),
+                             {bundle: name for (_, bundle, _), name in zip(signed, names)}, team, installer)
     written: list[Path] = []
     try:
-        install_profile(base64.b64decode(profile.get("profileContent", "")), str(profile.get("uuid", "")), platform,
-                        homes, written)
-        project.write_bytes(manual_project(readable, platform, name, team))
+        for profile in profiles:
+            install_profile(base64.b64decode(profile.get("profileContent", "")), str(profile.get("uuid", "")), platform,
+                            homes, written)
+        project.write_bytes(manual_project(readable, platform,
+                                           {target: name for (target, _, _), name in zip(signed, names)}, team))
         with tempfile.TemporaryDirectory() as temporary:
             plist = Path(temporary) / "ExportOptions.plist"
             plist.write_bytes(options)
