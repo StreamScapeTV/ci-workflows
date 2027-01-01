@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import http.client
 import re
+import threading
 import time
 import urllib.parse
 
@@ -47,7 +48,8 @@ def sign(method: str, path: str, headers: dict, body_hash: str, region: str, key
 
 
 class Bucket:
-    """Read, head, copy, delete and write; the writes of the pictures and their index with a condition."""
+    """Read, head, copy, delete and write; the writes of the pictures and their index with a condition. Each thread
+    keeps its connection: a new one for every request cost most of an upload."""
 
     def __init__(self, environ) -> None:
         missing = [n for n in ("S3_ENDPOINT", "S3_BUCKET", "S3_GITHUB_TRANSPORT_ACCESS_KEY",
@@ -61,6 +63,7 @@ class Bucket:
         self.region = environ.get("S3_REGION", "").strip() or "us-east-1"
         self.key_id = environ["S3_GITHUB_TRANSPORT_ACCESS_KEY"].strip()
         self.secret = environ["S3_GITHUB_TRANSPORT_SECRET_KEY"].strip()
+        self.local = threading.local()
 
     def path(self, key: str) -> str:
         if not key.startswith((f"{CURRENT}/", f"{PREVIOUS}/", f"{STORE}/")) or ".." in key.split("/") or "" in key.split("/"):
@@ -69,15 +72,17 @@ class Bucket:
 
     def send(self, method: str, path: str, body: bytes, headers: dict) -> tuple[int, dict, bytes]:
         """One request: status (0: no answer), headers with lower-case names, body."""
-        connection = (http.client.HTTPSConnection if self.secure else http.client.HTTPConnection)(self.host, timeout=60)
+        connection = getattr(self.local, "connection", None)
+        if connection is None:
+            kind = http.client.HTTPSConnection if self.secure else http.client.HTTPConnection
+            connection = self.local.connection = kind(self.host, timeout=60)
         try:
             connection.request(method, path, body=body or None, headers={**headers, "Content-Length": str(len(body))})
             reply = connection.getresponse()
             return reply.status, {k.lower(): v for k, v in reply.getheaders()}, reply.read()
         except (OSError, http.client.HTTPException) as error:
+            connection.close()  # the next request opens a new one
             return 0, {}, type(error).__name__.encode()
-        finally:
-            connection.close()
 
     def signed(self, method: str, key: str, body: bytes = b"", extra: dict | None = None) -> tuple[int, dict, bytes]:
         path, body_hash = self.path(key), hashlib.sha256(body).hexdigest()
