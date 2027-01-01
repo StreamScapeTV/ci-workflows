@@ -293,13 +293,21 @@ the project has its configuration:
 
 Every analyzer reads only the repository's **tracked files**, never agent worktrees under `.worktrees/` or another
 git-ignored path, so a run in a project folder that holds agent worktrees reports the project alone.
-`quality-common.sh` keeps the one list (`git ls-files`; `quality_run_tracked` passes it): lizard and PMD CPD read it, vulture, SwiftLint
+`quality-common.sh` keeps the one list (`git ls-files`; `quality_run_tracked` passes it): vulture, SwiftLint
 (`--force-exclude`), detekt and dependency-cruiser are given the tracked files of their languages, and `dart analyze` the
 top-level folders that hold tracked Dart files (so the `analysis_options.yaml` excludes still apply). A tool that walks
 the folder skips the git-ignored paths: ESLint by `--ignore-pattern` from the same helper, ruff, knip and osv-scanner
 by themselves. A
 finding a tool still reports in a project file that is not tracked (custom_lint takes no paths) is dropped when the
 SARIF files are written.
+
+**lizard and PMD CPD measure app code alone** (CW#1340): a long list of test cases is no defect, and a picture is no
+source. Left out, in every kind, by `QUALITY_TEST_PATHS` of `quality-common.sh`: folders `test`, `tests`,
+`integration_test`, `test_driver`, `test_kit`, `fixtures`, `testFixtures`, `__tests__`, `__mocks__`, `*Tests` and
+`androidTest` (also `common`, `jvm`, `ios`, `unit`, `instrumented`), and files `test_*.py`, `conftest.py`,
+`*_test.{dart,go,py}`, `*.test.*` and `*.spec.*` of JavaScript and TypeScript. lizard reads only source endings. The
+compiler and lint checks and osv-scanner go on reading everything. A secret scanner, should one come back, uses the
+same list for fixtures.
 
 Node tools come from the project's own `node_modules/.bin` (after `npm ci`); Python tools are installed into `.venv`
 as in the lint stage. Konsist (Gradle) runs as the project's tests, so it is not part of this stage.

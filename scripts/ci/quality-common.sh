@@ -27,6 +27,15 @@ if ! git -c core.quotePath=false ls-files > "${QUALITY_FILES}" 2>/dev/null; then
     > "${QUALITY_FILES}"
 fi
 
+# Tests, fixtures and test support are no app code: lizard and PMD CPD do not measure them (CW#1340). The one list.
+QUALITY_TEST_PATHS='(^|/)(tests?|integration_test|test_driver|test_kit|fixtures|testFixtures|__tests__|__mocks__)/'
+QUALITY_TEST_PATHS+='|(^|/)([^/]*Tests|(android|common|jvm|ios|unit|instrumented)Test)/|(^|/)(test_[^/]*\.py|conftest\.py)$'
+QUALITY_TEST_PATHS+='|_test\.(dart|go|py)$|\.(test|spec)\.[cm]?[jt]sx?$'
+# What lizard reads: it takes a file of an unknown ending, a picture too, for C.
+QUALITY_SOURCE_PATHS='\.(c|h|cc|cpp|cxx|hpp|m|mm|cs|dart|go|java|kt|kts|js|cjs|mjs|jsx|ts|cts|mts|tsx|vue|php|py|rb|rs|scala|swift|lua)$'
+QUALITY_MEASURED="${QUALITY_OUT}/raw/measured.txt"
+grep -Ev "${QUALITY_TEST_PATHS}" "${QUALITY_FILES}" > "${QUALITY_MEASURED}" || true
+
 # quality_tracked [--tops] <name pattern...>: the tracked files whose name matches a pattern (for example '*.py'),
 # one per line; with --tops their top-level folders instead (a file at the root stays itself), for a tool whose own
 # configuration excludes files only while it walks a folder.
@@ -127,14 +136,14 @@ quality_config() {
   return 1
 }
 
-# quality_cpd <PMD CPD language>: CPD over the tracked files. For Dart it reads a view of them (cpd_dart_view.py) in a
+# quality_cpd <PMD CPD language>: CPD over the measured files. For Dart it reads a view of them (cpd_dart_view.py) in a
 # temporary folder, whose path is taken out of the report again.
 quality_cpd() {
-  local list="${QUALITY_FILES}" view="" raw="${QUALITY_OUT}/raw/cpd.$1.out"
+  local list="${QUALITY_MEASURED}" view="" raw="${QUALITY_OUT}/raw/cpd.$1.out"
   if test "$1" = dart; then
     view="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/cpd-view.XXXXXX")" && pwd -P)"
     list="${view}.files"
-    python3 "${QUALITY_HELPERS}/cpd_dart_view.py" "${QUALITY_FILES}" "${view}" > "${list}"
+    python3 "${QUALITY_HELPERS}/cpd_dart_view.py" "${QUALITY_MEASURED}" "${view}" > "${list}"
   fi
   QUALITY_PART="$1" quality_run cpd cpd-xml "0 4 5" pmd -- cpd --language "$1" \
     --minimum-tokens 100 --format xml --file-list "${list}" --no-fail-on-violation
@@ -144,11 +153,16 @@ quality_cpd() {
   fi
 }
 
-# quality_common <PMD CPD language...>: lizard, PMD CPD and osv-scanner over the tracked files.
+# quality_common <PMD CPD language...>: lizard and PMD CPD over the measured files, osv-scanner over the tracked ones.
 # osv-scanner walks the folder but skips the git-ignored paths itself.
 quality_common() {
-  local language
-  quality_run lizard lizard "0 1" lizard -- --warnings_only --input_file "${QUALITY_FILES}"
+  local language source="${QUALITY_OUT}/raw/source.txt"
+  grep -E "${QUALITY_SOURCE_PATHS}" "${QUALITY_MEASURED}" > "${source}" || true
+  if test -s "${source}"; then  # lizard with an empty list walks the folder
+    quality_run lizard lizard "0 1" lizard -- --warnings_only --input_file "${source}"
+  else
+    quality_record lizard skipped "" "" lizard "no source file to measure"
+  fi
   for language in "$@"; do quality_cpd "${language}"; done
   quality_run osv sarif "0 1 128" osv-scanner -- scan source --recursive --format sarif .
 }
