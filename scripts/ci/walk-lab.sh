@@ -106,11 +106,12 @@ while test -n "${building}${serving}"; do
   test -z "${building}${serving}" || sleep 1
 done
 
-# A device may still be starting.
+# A device may still be starting. No activity resolves before user 0 is unlocked, which is after sys.boot_completed.
 booted() {
   local waited=0
-  until test "$(adb -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1; do
-    test "${waited}" -lt 600 || fail "emulator $1 did not start"
+  until test "$(adb -s "$1" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 \
+    && test "$(adb -s "$1" shell am get-started-user-state 0 2>/dev/null | tr -d '\r')" = RUNNING_UNLOCKED; do
+    test "${waited}" -lt 600 || fail "emulator $1 did not start or stayed locked"
     sleep 2; waited=$((waited + 2))
   done
 }
