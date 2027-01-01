@@ -59,8 +59,9 @@ serve() {
   if test -n "${standard}"; then  # test_server (NS-25.9): the same server the client's job test-server starts
     export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-${WALK_LAB_NAME:?}}" TEST_SERVER_VARIANT=
     export TEST_SERVER_FIRST_PORT="${WALK_LAB_PORT:?}" TEST_SERVER_FACTS="${work}/server-facts"
-    printf -v TEST_SERVER_RESET 'COMPOSE_PROJECT_NAME=%q TEST_SERVER_FIRST_PORT=%q TEST_SERVER_FACTS=%q python3 %q reset' \
-      "${COMPOSE_PROJECT_NAME}" "${TEST_SERVER_FIRST_PORT}" "${TEST_SERVER_FACTS}" "${here}/test_server.py"
+    test -n "${TEST_SERVER_RESET:-}" || printf -v TEST_SERVER_RESET \
+      'COMPOSE_PROJECT_NAME=%q TEST_SERVER_FIRST_PORT=%q TEST_SERVER_FACTS=%q python3 %q reset --dir %q' \
+      "${COMPOSE_PROJECT_NAME}" "${TEST_SERVER_FIRST_PORT}" "${TEST_SERVER_FACTS}" "${here}/test_server.py" "${PWD}"
     export TEST_SERVER_RESET
     exec python3 "${here}/test_server.py" start
   fi

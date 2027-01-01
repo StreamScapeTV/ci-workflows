@@ -52,9 +52,17 @@ def run(argv: list, root: str, env: dict) -> None:
             process = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
         except OSError as error:
             raise Failed(f"{argv[0]} cannot be run: {error.strerror}") from None
-        while process.poll() is None:
-            show()
-            time.sleep(0.2)
+        try:
+            while process.poll() is None:
+                show()
+                time.sleep(0.2)
+        finally:  # a stopped start does not go on starting while its containers are removed
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    process.kill()
         show()
     if process.returncode:
         raise Failed(f"exit {process.returncode}", list(last))

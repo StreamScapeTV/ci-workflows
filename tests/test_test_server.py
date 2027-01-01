@@ -149,7 +149,8 @@ class Start(unittest.TestCase):
 
     def test_a_stopped_start_removes_what_it_started(self):
         box = self.box()
-        box.file("up.sh", '#!/usr/bin/env bash\necho up >> "$STUB_LOG"\nsleep 30\n', executable=True)
+        box.file("up.sh", '#!/usr/bin/env bash\ntrap "echo ended >> $STUB_LOG; exit 1" TERM\n'
+                          'echo up >> "$STUB_LOG"\nfor i in {1..300}; do sleep 0.1; done\n', executable=True)
         box.commit("  start: up.sh\n")
         box.log.write_text("")
         process = subprocess.Popen([sys.executable, str(RUNNER), "start"], cwd=box.project, env=box.env,
@@ -160,7 +161,7 @@ class Start(unittest.TestCase):
             time.sleep(0.1)
         process.send_signal(signal.SIGTERM)
         self.assertEqual(process.wait(timeout=20), 128 + signal.SIGTERM)
-        self.assertIn("docker compose -p lab down -v --remove-orphans", box.calls())
+        self.assertEqual(box.calls()[:3], ["up", "ended", "docker compose -p lab down -v --remove-orphans"])
 
 
 if __name__ == "__main__":
