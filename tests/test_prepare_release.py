@@ -187,6 +187,62 @@ class PushTests(unittest.TestCase):
         self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), self.git(self.origin, "rev-parse", "main"))
 
 
+class LocalPushTests(unittest.TestCase):
+    """The same script on an own machine: no TOKEN, no runner variables, this machine's identity."""
+
+    git, move = PushTests.git, PushTests.move
+
+    def setUp(self):
+        PushTests.setUp(self)
+        shutil.rmtree(self.source)
+        self.git(self.dir, "clone", "-q", "-b", "main", self.origin.as_uri(), str(self.source))
+        (self.source / "VERSION").write_text("1.0.0\n")
+        config = self.dir / "gitconfig"
+        config.write_text("[user]\n\tname = Machine\n\temail = machine@example.invalid\n")
+        runner = ("TOKEN", "RUNNER_TEMP", "GITHUB_OUTPUT")
+        self.env = {**{k: v for k, v in self.env.items() if k not in runner}, "GIT_CONFIG_GLOBAL": str(config),
+                    "TMPDIR": str(self.dir / "temp"), "BRANCH": "main", "TAG": "1.0.0", "PUSH_WAIT": "0"}
+
+    def push(self):
+        done = subprocess.run(["bash", str(PUSH)], cwd=self.source, env=self.env, capture_output=True, text=True)
+        self.assertNotIn("::add-mask::", done.stdout + done.stderr)
+        self.assertEqual(list((self.dir / "temp").glob("prepare.*")), [], "its temporary folder stays")
+        return done
+
+    def assert_released(self, done):
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        head = self.git(self.origin, "rev-parse", "main")
+        self.assertEqual(self.git(self.origin, "rev-parse", "1.0.0^{commit}"), head)
+        self.assertEqual(done.stdout.splitlines()[-1], f"pushed main and 1.0.0 at {head}")
+        self.assertEqual(self.git(self.origin, "log", "-1", "--format=%an %s", "main"), "Machine Prepare release 1.0.0")
+
+    def test_a_release_uses_the_machines_identity_and_prints_to_stdout(self):
+        self.assert_released(self.push())
+
+    def test_a_moved_branch_gets_the_commit_on_its_new_head_and_the_history_stays_whole(self):
+        self.move("late", "x\n")
+        done = self.push()
+        self.assert_released(done)
+        self.assertIn("main moved to", done.stdout)
+        self.assertEqual(self.git(self.source, "rev-parse", "--is-shallow-repository"), "false")
+
+    def test_a_tag_that_origin_has_is_refused_and_no_local_tag_stays(self):
+        self.git(self.other, "tag", "1.0.0")
+        self.git(self.other, "push", "-q", "origin", "1.0.0")
+        done = self.push()
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("tag 1.0.0 already exists", done.stderr)
+        self.assertNotIn("Prepare release", self.git(self.origin, "log", "--format=%s", "main"))
+        self.assertEqual(self.git(self.source, "tag"), "")
+
+    def test_a_tag_of_this_checkout_is_refused_and_kept(self):
+        self.git(self.source, "tag", "1.0.0")
+        head = self.git(self.source, "rev-parse", "HEAD")
+        done = self.push()
+        self.assertIn("tag 1.0.0 already exists", done.stderr)
+        self.assertEqual(self.git(self.source, "rev-parse", "1.0.0", "HEAD").split(), [head, head])
+
+
 class SetVersionTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
