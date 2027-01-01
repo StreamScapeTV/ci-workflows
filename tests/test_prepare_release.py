@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -225,6 +226,15 @@ class LocalPushTests(unittest.TestCase):
         self.assert_released(done)
         self.assertIn("main moved to", done.stdout)
         self.assertEqual(self.git(self.source, "rev-parse", "--is-shallow-repository"), "false")
+
+    def test_the_output_may_be_a_socket(self):
+        ours, theirs = socket.socketpair()  # what Node gives a child process
+        with ours, theirs:
+            done = subprocess.run(["bash", str(PUSH)], cwd=self.source, env=self.env, stdout=theirs, stderr=theirs)
+            theirs.close()
+            said = ours.makefile().read()
+        self.assertEqual(done.returncode, 0, said)
+        self.assertIn("pushed main and 1.0.0 at", said)
 
     def test_a_tag_that_origin_has_is_refused_and_no_local_tag_stays(self):
         self.git(self.other, "tag", "1.0.0")

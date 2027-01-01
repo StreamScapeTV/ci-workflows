@@ -5,7 +5,7 @@
 # tagged again and pushed again, at most PUSH_ATTEMPTS times. Every other refusal fails at once. Never forced; the two refs go
 # together or not at all.
 # On an own machine (no TOKEN) it needs BRANCH and TAG only, and uses this machine's git sign-in and identity, its own
-# temporary folder when RUNNER_TEMP is not set, and stdout as the log; a failed run leaves no local tag.
+# temporary folder when RUNNER_TEMP is not set, and prints what git said when it fails; a failed run leaves no local tag.
 # On GitHub (prepare-release.yml) it needs TOKEN, BRANCH, TAG, RUNNER_TEMP (with ci-work/) and writes tag and commit to
 # GITHUB_OUTPUT.
 set -Eeuo pipefail
@@ -31,13 +31,12 @@ if [[ -n "${TOKEN:-}" ]]; then
 else
   ! git rev-parse --quiet --verify "refs/tags/${TAG}" > /dev/null || { echo "prepare failed: tag ${TAG} already exists" >&2; exit 1; }
   work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/prepare.XXXXXX")"
-  exec 3>&1
-  log=/dev/fd/3
-  where="see the output above"
+  log="${work}/prepare.log"  # a file: the output can be a socket, which Linux does not open again by its /dev/fd name
+  where="see the output of git below"
   depth=()  # a shallow fetch would cut the history of this machine's repository
   say() { echo "$1"; }
   remote() { repo "$@"; }
-  trap 'code=$?; test "${code}" = 0 || git tag -d "${TAG}" > /dev/null 2>&1 || true; rm -rf -- "${work}"' EXIT
+  trap 'code=$?; test "${code}" = 0 || { git tag -d "${TAG}" > /dev/null 2>&1; cat "${log}" >&2; } || true; rm -rf -- "${work}"' EXIT
 fi
 base="$(git rev-parse HEAD)"
 version_commit=""
