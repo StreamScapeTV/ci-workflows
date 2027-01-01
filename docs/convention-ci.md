@@ -160,6 +160,12 @@ Future<void> open(WidgetTester tester, String screen);
 Future<void> close(WidgetTester tester, {required bool failed});
 ```
 
+**Fonts.** `flutter test` draws a box for what the fonts of a text do not have, and uses no loaded font by itself. A
+screen with a family nobody loaded, or a character no font of its style has, fails and names them. For Chinese, Japanese
+and Korean text the app names `Noto Sans CJK` in its `fontFamilyFallback`; the drawing fetches that font (pinned in
+`quality-tools.tsv`, SIL OFL 1.1, cached) only for a project whose Dart code under `lib/` or `packages/` names it. A
+device of the app itself passes over a family it does not have.
+
 `draw.py` copies the engine to `.dart_tool/screenshots/`, writes one entry per device, runs `flutter test` on them and
 removes the folder. No simulator or emulator, so every target runs on Linux: `android`, `ios`, `macos`, `windows`, `linux`
 (not `web`). The engine needs only `flutter` and `flutter_test` (a `dev_dependencies` entry) and Dart 3.10.

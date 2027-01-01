@@ -24,3 +24,5 @@ swiftlint	0.65.1	linux_arm64	deb	https://launchpad.net/ubuntu/+archive/primary/+
 sentry-cli	3.8.4	linux_amd64	file	https://github.com/getsentry/sentry-cli/releases/download/3.8.4/sentry-cli-Linux-x86_64	a5adb21837465fad4ac0b12648d2f8b82456cd55f2a80c293f6a342ee8b51374
 sentry-cli	3.8.4	darwin_amd64	file	https://github.com/getsentry/sentry-cli/releases/download/3.8.4/sentry-cli-Darwin-universal	b13d1efc827ba06b202e539c44e3ba3633b9b3f028e415de3392f320225ed91b
 sentry-cli	3.8.4	darwin_arm64	file	https://github.com/getsentry/sentry-cli/releases/download/3.8.4/sentry-cli-Darwin-universal	b13d1efc827ba06b202e539c44e3ba3633b9b3f028e415de3392f320225ed91b
+# The CJK font of the shared screenshot drawing (flutter/screenshots/draw.py, not a quality tool): SIL Open Font License 1.1.
+noto-cjk-font	2.004	any	file	https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf	2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b

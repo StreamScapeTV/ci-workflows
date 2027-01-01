@@ -35,6 +35,7 @@ import scan  # noqa: E402
 
 SUPPORTS = "missing routes steps devices appearances list discover"
 APP = Path("tools/screenshots/app.dart")
+CJK_FAMILY = "Noto Sans CJK"  # what an app names in its fontFamilyFallback; engine/devices.dart loads it
 FOLDER = Path(".dart_tool/screenshots")
 ENTRY = """// @dart=3.10
 import '../../tools/screenshots/app.dart' as app;
@@ -158,6 +159,23 @@ def environment_of(environ) -> dict:
     return {**environ, "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "TZ": "UTC"}
 
 
+def cjk_font(environ) -> str:
+    """The pinned CJK font (quality-tools.tsv) for a project whose Dart code names it, so others wait for no download;
+    empty when none names it or it cannot be fetched (the characters then fail their screens)."""
+    files = (file for folder in ("lib", "packages") for file in Path(folder).rglob("*.dart"))
+    if not any(CJK_FAMILY in file.read_text(encoding="utf-8", errors="replace") for file in files):
+        return ""
+    if os.name == "nt":  # else bash answers with a path of its own that Windows cannot open
+        environ = {"CI_QUALITY_TOOLS_DIR": (Path.home() / ".cache/ci-quality-tools").as_posix(), **environ}
+    installer = HERE.parent.parent / "quality-tools.sh"
+    done = subprocess.run(["bash", installer.as_posix(), "install", "noto-cjk-font"], env=environ, capture_output=True,
+                          text=True)
+    if not done.stdout.strip():
+        print(f"screenshots: the CJK font was not fetched: {done.stderr.strip()}", flush=True)
+        return ""
+    return f"{done.stdout.strip()}/noto-cjk-font"
+
+
 def screen_of(step: dict) -> str:
     """The path of the pictures of a step's screen, as the engine names it."""
     path = re.sub(r"[@-]dark$", "", str(step.get("route", "")).lstrip("/"))
@@ -266,7 +284,8 @@ def draw(target: str, out: Path, routes: list, environ) -> int:
     discovery = environ.get("SCREENSHOT_DISCOVERY")
     with tempfile.TemporaryDirectory() as marks, tempfile.TemporaryDirectory() as read:
         environment = {**environment_of(environ), "SHOT_OUT": str(out.resolve()),
-                       "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks}
+                       "SHOT_ROUTES": "" if steps else " ".join(routes), "SHOT_DONE": marks,
+                       "SHOT_CJK_FONT": cjk_font(environ)}
         if discovery:
             environment["SHOT_SCAN"] = read
         try:
