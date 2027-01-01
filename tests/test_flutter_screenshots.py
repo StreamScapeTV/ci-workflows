@@ -191,6 +191,19 @@ class DrawTests(unittest.TestCase):
         self.assertNotIn("FAIL /settings", done.stdout)
         self.assertIn("FAIL step 7: no screen of this run has its route", done.stdout)
 
+    def test_a_step_for_no_device_of_the_run_is_left_out_and_one_for_a_device_of_it_still_fails(self):
+        steps = self.project / "steps.json"
+        steps.write_text(json.dumps([{"step": 7, "route": "/a", "device": "iphone"},
+                                     {"step": 8, "route": "/a", "target": "ios"},
+                                     {"step": 9, "route": "/gone", "device": "android-phone"},
+                                     {"step": 10, "route": "/a", "device": "iphone"},
+                                     {"step": 10, "route": "/gone", "device": "android-tablet"}]))
+        for number, fails in (("7", False), ("8", False), ("9", True), ("10", True)):
+            with self.subTest(step=number):
+                done = self.draw("android", "out", ASKS=number, SCREENSHOT_STEPS=str(steps))
+                self.assertEqual(done.returncode, int(fails), done.stdout + done.stderr)
+                self.assertIn(f"{'FAIL' if fails else 'left out:'} step {number}: ", done.stdout)
+
     def test_what_only_the_inventory_names_is_not_drawn_and_no_failure(self):
         done = self.draw("ios", "out", "/settings", "/nowhere", ASKS="7", SCREENSHOT_FROM_INVENTORY="1")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

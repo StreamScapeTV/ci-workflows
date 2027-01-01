@@ -309,9 +309,10 @@ class EngineTests(unittest.TestCase):
         done, _ = self.draw("ios", "/tablet")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("left out: /tablet on iphone", done.stdout)
-        steps = [{"step": 9, "route": "/plants", "device": "ipad"}]
+        steps = [{"step": 9, "route": "/plants", "device": "ipad"}, {"step": 10, "route": "/gone", "device": "iphone"}]
         done, _ = self.draw("ios", steps=steps, SCREENSHOT_DEVICES="iphone")
-        self.assertEqual(self.failures(done), ["FAIL step 9"], done.stdout)
+        self.assertEqual(self.failures(done), ["FAIL step 10"], done.stdout)
+        self.assertIn("left out: step 9", done.stdout)
 
 
 if __name__ == "__main__":

@@ -94,6 +94,7 @@ before, and the scope `missing` and `discover` are refused. The client hands the
 
 A step with a `target` other than the job's is left out of everything, and so is a route with no devices of its own whose
 steps are all of other targets (a run of every screen still draws what the project's script draws).
+The shared drawing leaves out, with one line `left out:`, a step whose `device` or `target` fits none of the run's devices.
 
 A run of every screen moves pictures that are gone to `screenshots-previous/`; it keeps those of walkers (also of a
 passed step) and of an appearance it did not draw.
