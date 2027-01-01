@@ -134,6 +134,7 @@ class Documents(unittest.TestCase):
         self.assertEqual([(d["analyzer"], d["run"]["complete"], d["run"]["metrics"]["findings"]) for d in report],
                          [("lizard", True, 4), ("cpd", False, 0)])
         self.assertEqual({d["run"]["branch"] for d in report} | {d["run"]["head"] for d in report}, {"main", HEAD})
+        self.assertEqual([d["run"]["stage"] for d in report], [["lizard", "cpd", "osv"]] * 2)
 
 
 class Opener:

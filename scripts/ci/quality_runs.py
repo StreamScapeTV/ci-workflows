@@ -250,14 +250,16 @@ def facts_of(root: Path, ok: bool) -> dict:
 
 
 def write_report(out: Path, root: Path, analyzers: list[dict], ok: bool) -> list[dict]:
-    """report.json from summary.json's analyzers (those that ran) and their SARIF files; ``ok``: no analyzer failed."""
+    """report.json from summary.json's analyzers (those that ran) and their SARIF files; ``ok``: no analyzer failed.
+    ``stage`` names every analyzer of the stage, so that Agent State closes the findings of one that was removed."""
     facts, documents = facts_of(root, ok), []
+    stage = [a["name"] for a in analyzers]
     for entry in (a for a in analyzers if a.get("ran")):
         try:
             read = read_sarif(entry["name"], json.loads((out / entry["sarif"]).read_text(encoding="utf-8")), root)
         except (TypeError, OSError, ValueError):
             read = None
-        documents.append({"analyzer": entry["name"], "run": run_document(entry, read, facts)})
+        documents.append({"analyzer": entry["name"], "run": {**run_document(entry, read, facts), "stage": stage}})
     (out / "report.json").write_text(json.dumps(documents, indent=1) + "\n", encoding="utf-8")
     return documents
 
