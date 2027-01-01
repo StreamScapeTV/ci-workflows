@@ -31,15 +31,9 @@ else
   repo commit --quiet --no-verify -m "Prepare release ${TAG}"
   version_commit="$(git rev-parse HEAD)"
 fi
-message="${work}/tag-message.txt"
-printf 'Release %s\n' "${TAG}" > "${message}"
-if [[ -s "${work}/release-notes.md" ]]; then
-  { echo; cat "${work}/release-notes.md"; } >> "${message}"
-fi
-
 attempt=1
 while :; do
-  git tag -f -a --cleanup=verbatim "${TAG}" -F "${message}" > /dev/null
+  git tag -f -a "${TAG}" -m "Release ${TAG}" > /dev/null
   status="${work}/push-status.txt"
   code=0
   remote push --porcelain --atomic --no-verify origin "HEAD:refs/heads/${BRANCH}" "refs/tags/${TAG}:refs/tags/${TAG}" \
