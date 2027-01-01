@@ -452,6 +452,12 @@ class SwitchedNamesTests(unittest.TestCase):
         self.assertEqual(self.store.objects[f"{PREVIOUS}/a/a__page.png"], b"old")
         self.assertNotIn(f"{CURRENT}/a/a__page.png", self.store.objects)
 
+    def test_a_picture_several_steps_share_belongs_to_none_and_their_copies_go(self):
+        self.upload({"a.png": b"old"}, steps=[{"step": 9, "route": "/a"}])
+        said = self.upload({"a.png": b"new"}, steps=[{"step": 9, "route": "/a"}, {"step": 412, "route": "/a"}])
+        self.assertEqual(list(index_of(self.store)["pictures"]), ["a/a__page.png"])
+        self.assertIn("steps 9, 412", said)
+
     def test_a_step_with_a_shot_called_page_leaves_the_plain_picture_of_its_route(self):
         self.upload({"a.png": b"plain"})
         self.upload({"a@412-page.png": b"shot"}, steps=[{"step": 412, "route": "/a", "actions": [{"do": "shot", "name": "page"}]}])

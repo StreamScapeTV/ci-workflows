@@ -125,15 +125,21 @@ def step_place(step: dict) -> tuple:
     return facts["route"], step.get("state") or facts["state"]
 
 
+def steps_showing(picture: dict, steps: list, device: str | None = None) -> list[dict]:
+    """The steps without shots whose screen a picture named by its route and state alone shows."""
+    return [s for s in steps if step_place(s) == (picture["route"], picture["state"]) and isinstance(s.get("step"), int)
+            and s.get("device") in (None, "", device or s.get("device"))
+            and not any(a.get("do") == "shot" for a in s.get("actions") or [])]
+
+
 def described(file: str, steps: list, device: str | None = None) -> list[dict]:
     """What the picture ``<route>[@<state>][@<step>-<shot>].png`` of the project's script shows: route, state, step,
-    action and appearance. A picture of a step without shots takes its number from ``steps`` (CI_OPTIONS_JSON); several
-    such steps of one route give one entry each."""
+    action and appearance. A picture of a step without shots takes its number from ``steps`` (CI_OPTIONS_JSON) when that
+    step is the only one of its route and state; several share one screen, so it is none's. A step marked ``unlisted``
+    counts but gives no number."""
     picture = read(file.removesuffix(".png"))
     if picture["step"] is None:
-        numbers = [s["step"] for s in steps if step_place(s) == (picture["route"], picture["state"]) and isinstance(s.get("step"), int)
-                   and s.get("device") in (None, "", device or s.get("device"))
-                   and not any(a.get("do") == "shot" for a in s.get("actions") or [])]
-        if numbers:
-            return [{**picture, "step": number} for number in numbers]
+        showing = steps_showing(picture, steps, device)
+        if len({s["step"] for s in showing}) == 1 and not showing[0].get("unlisted"):
+            return [{**picture, "step": showing[0]["step"]}]
     return [picture]

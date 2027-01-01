@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import screenshots_names as names  # noqa: E402
+import screenshots_scope as scope  # noqa: E402
 from test_screenshots import SECRET, StandInTest  # noqa: E402
 
 STATE_KEY = "stand-in-agent-state-key"
@@ -426,8 +427,14 @@ class StepNameTests(unittest.TestCase):
         def numbers(file, device):
             return [p["step"] for p in names.described(file, steps, device)]
         self.assertEqual(numbers("a.png", "iphone"), [3])
-        self.assertEqual(numbers("a.png", "ipad"), [2, 3])
+        self.assertEqual(numbers("a.png", "ipad"), [None])  # two steps share it
         self.assertEqual(numbers("a@empty.png", "iphone"), [1])
+
+    def test_a_step_the_job_does_not_name_still_shares_the_screen(self):
+        inventory = {"steps": [{"step": 1, "route": "/a"}, {"step": 2, "route": "/a"}, {"step": 3, "route": "/b"}]}
+        job = scope.Job({"screenshot_steps": [{"step": 1, "route": "/a"}, {"step": 3, "route": "/b"}]}, "ios", [], inventory)
+        steps = scope.upload_steps(job)
+        self.assertEqual([names.described(f, steps, "iphone")[0]["step"] for f in ("a.png", "b.png")], [None, 3])
 
 
 if __name__ == "__main__":
