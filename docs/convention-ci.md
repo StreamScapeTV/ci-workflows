@@ -429,7 +429,7 @@ configuration; a `.ci/<stage>.sh` override is the exception for a genuinely diff
 
 ## A release builds once (Agent State NS-51.8, owner 26 Dec 2026, CW#1326)
 
-For flutter, xcode and gradle a release runs build, test, release (lint is a job of its own, NS-51.12). The **build step** makes the file that is published
+For flutter, xcode and gradle a release runs lint, build, test, release (lint may be left out). The **build step** makes the file that is published
 (signed, archived and exported as its store needs it) and the **release step** publishes exactly that file; no debug or
 simulator build beside it (xcode's tests still compile their own `build-for-testing`). A missing secret, a used version, a
 wrong signature or a compile error of the release build fails before the tests.
@@ -766,18 +766,18 @@ tool caches): about 2.4 GB.
 ## One pipeline job: `ci-pipeline.yml` (Agent State NS-51, owner 23 Dec 2026, ASS#837)
 
 A request of `lint`, `build`, `test` or `release` for a project with `ci_kind` runs the generic workflow
-`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). Lint is a job of its
-own (Agent State NS-51.12, owner 24 Dec 2026); the other stages of a request are one job on one runner, or one per target.
+`.github/workflows/ci-pipeline.yml` (dispatchable and reusable, one for every kind, no per-kind workflow). The stages of a
+request are one job on one runner, or one per target; a request for one step alone is a pipeline with that one stage.
 
 - **Inputs:** `request_id`, `repository`, `ref`, `is_tag`, `kind`, `stages` (JSON array of the stages the job carries, in order, for
-  example `["build","test"]`), `options` (the same JSON as the single-operation workflows: `runner_label`, `ci_scripts_ref`,
+  example `["lint","build","test"]`), `options` (the same JSON as the single-operation workflows: `runner_label`, `ci_scripts_ref`,
   `product_target`, and for a release `version` and `build_number`), and optional `registries` and `operation` (accepted for
-  ci-broker's contract; the stages decide what runs). The lint job carries `["lint"]`.
-  `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order, lint together with another stage and a release
-  without `options.version`.
+  ci-broker's contract; the stages decide what runs). Any stage may be left out.
+  `ci_pipeline_plan.py` refuses a stage the kind does not have, a wrong order and a release without `options.version`.
 - **Stages:** `lint`, `build`, `test`, `release`. The UI is checked by walkthrough, not by a CI stage;
   `quality` and `screenshots` stay their own single-stage jobs.
-- **Order:** test starts after the build has passed; release after build and test have passed. A failed build leaves test and
+- **Order:** lint runs first, before the build and any release step. A failed lint stops nothing: build, test and release
+  run. test starts after the build has passed; release after build and test have passed. A failed build leaves test and
   release `skipped`. A failed stage fails the job at its end, the last step naming the failed stages. Exit 78 of a script is a
   skipped stage and counts as passed for the later ones. When a step before lint failed, lint is `failed` and no script runs.
 - **Steps ci-broker reads:** `stage <op> requested` first (one per carried stage), then exactly one of `stage <op> passed`,

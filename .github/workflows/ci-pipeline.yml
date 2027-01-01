@@ -4,10 +4,10 @@
 # kind, no per-kind workflow. Called with workflow_call or dispatched by ci-broker (workflow_dispatch) with the same inputs; the
 # run name carries the request id as the single-operation workflows do.
 #
-# Order (owner decision, 23 Dec 2026, ASS#837). lint is a job of its own (NS-51.12, owner,
-# 24 Dec 2026): its list is ["lint"] alone, and a list with lint and another stage is refused. test starts after the build has
-# passed; release after build and test have passed. A failed build leaves test and release skipped. Exit 78 of a stage script
-# is a skipped stage and counts as passed for the later ones.
+# Order (owner decision, 23 Dec 2026, ASS#837; ASS#1051: lint shares the job again). The list is any of lint, build, test,
+# release in that order. lint runs first, before the build and before any release step; a failed lint stops no later stage and
+# fails the job at its end. test starts after the build has passed; release after build and test have passed. A failed build
+# leaves test and release skipped. Exit 78 of a stage script is a skipped stage and counts as passed for the later ones.
 #
 # Stages are static steps ci-broker reads (stages_from_steps): "stage <op> requested" first, then exactly one of
 # "stage <op> passed|failed|skipped" once the stage is decided. Each stage has its own Loki log stream (stage label), and a second
@@ -54,7 +54,7 @@ run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
         type: string
         required: true
       stages:
-        description: 'JSON array of the stages this job carries: ["lint"] alone, or build, test, release in that order (for example ["build","test"])'
+        description: 'JSON array of the stages this job carries, in order: lint, build, test, release (for example ["lint","build","test"])'
         type: string
         required: true
       operation:
@@ -95,7 +95,7 @@ run-name: CI ${{ inputs.kind }}-pipeline ${{ inputs.request_id }}
         type: string
         required: true
       stages:
-        description: 'JSON array of the stages this job carries: ["lint"] alone, or build, test, release in that order (for example ["build","test"])'
+        description: 'JSON array of the stages this job carries, in order: lint, build, test, release (for example ["lint","build","test"])'
         type: string
         required: true
       operation:
@@ -568,6 +568,44 @@ jobs:
           ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
 
+      # lint runs first, before a release step puts anything into the job's environment. Its failure stops no later step.
+      - name: Run lint
+        id: lint
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') }}
+        env:
+          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
+          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
+          JOB_STATUS: ${{ job.status }}
+        shell: bash
+        # After a failed setup no lint script runs, and the stage is failed, not skipped.
+        run: |
+          if test "${JOB_STATUS}" != success; then echo "lint: failed"; echo "result=failed" >> "${GITHUB_OUTPUT}"; exit 0; fi
+          bash central-ci/scripts/ci/ci_pipeline_stage.sh run lint
+
+      - name: Stop live log stream and flush the rest (lint)
+        if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
+        uses: ./central-ci/actions/loki-log-stream
+        with:
+          phase: stop
+          repository: ${{ inputs.repository }}
+          request_id: ${{ inputs.request_id }}
+          stage: lint
+
+      - name: stage lint passed
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') && steps.lint.outputs.result == 'passed' }}
+        shell: bash
+        run: echo "lint passed"
+
+      - name: stage lint failed
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') && steps.lint.outputs.result == 'failed' }}
+        shell: bash
+        run: echo "lint failed"
+
+      - name: stage lint skipped
+        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') && steps.lint.outputs.result != 'passed' && steps.lint.outputs.result != 'failed' }}
+        shell: bash
+        run: echo "lint skipped"
+
       # Release steps: the release credentials are named in "Release" steps and in the build step of a release, never for the
       # tests. A used version or a missing secret fails the release before anything is built (NS-51.8). A failing one makes
       # the release stage failed ("Release: result"), it does not end the job at once.
@@ -866,43 +904,6 @@ jobs:
         if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'test') && steps.test.outputs.result != 'passed' && steps.test.outputs.result != 'failed' }}
         shell: bash
         run: echo "test skipped"
-
-      - name: Run lint
-        id: lint
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') }}
-        env:
-          AUTH_HOME: ${{ steps.setup.outputs.auth_home }}
-          GIT_CONFIG_PATH: ${{ steps.setup.outputs.git_config }}
-          JOB_STATUS: ${{ job.status }}
-        shell: bash
-        # After a failed setup no lint script runs, and the stage is failed, not skipped.
-        run: |
-          if test "${JOB_STATUS}" != success; then echo "lint: failed"; echo "result=failed" >> "${GITHUB_OUTPUT}"; exit 0; fi
-          bash central-ci/scripts/ci/ci_pipeline_stage.sh run lint
-
-      - name: Stop live log stream and flush the rest (lint)
-        if: ${{ always() && contains(fromJSON(inputs.stages), 'lint') }}
-        uses: ./central-ci/actions/loki-log-stream
-        with:
-          phase: stop
-          repository: ${{ inputs.repository }}
-          request_id: ${{ inputs.request_id }}
-          stage: lint
-
-      - name: stage lint passed
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') && steps.lint.outputs.result == 'passed' }}
-        shell: bash
-        run: echo "lint passed"
-
-      - name: stage lint failed
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') && steps.lint.outputs.result == 'failed' }}
-        shell: bash
-        run: echo "lint failed"
-
-      - name: stage lint skipped
-        if: ${{ !cancelled() && contains(fromJSON(inputs.stages), 'lint') && steps.lint.outputs.result != 'passed' && steps.lint.outputs.result != 'failed' }}
-        shell: bash
-        run: echo "lint skipped"
 
       # Only for a release the old way (the project's own .ci/release.sh); the shared release takes the key itself.
       # The upload keystore: written under RUNNER_TEMP, read by the project's Gradle build through

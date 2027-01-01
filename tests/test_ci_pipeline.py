@@ -1,7 +1,7 @@
 """ci-pipeline.yml: the generic pipeline job of one kind (Agent State NS-51.1, NS-51.2, NS-51.4, NS-51.8).
 
 Owner decision, 23 Dec 2026 (ASS#837): a pipeline has the stages lint, build, test and release only (no ui-test). Owner decision,
-24 Dec 2026 (ASS#864, NS-51.12): lint is a job of its own, so a list with lint and another stage is refused.
+1 Jan 2027 (ASS#1051): lint shares the job again; it runs first, and its failure stops no later stage.
 """
 from __future__ import annotations
 
@@ -96,8 +96,10 @@ class WorkflowStructure(unittest.TestCase):
 
     def test_the_stages_run_one_after_another(self):
         order = names()
-        build, test = order.index("Run build"), order.index("Run test")
-        self.assertLess(build, test)
+        lint, build, test = (order.index(f"Run {op}") for op in ("lint", "build", "test"))
+        self.assertTrue(lint < build < test)
+        # no release step has put a credential into the job's environment when lint runs
+        self.assertLess(lint, min(i for i, n in enumerate(order) if n.startswith("Release")))
         by_name = {step["name"]: step for step in steps()}
         for op in ("lint", "build", "test"):
             self.assertIn(f"ci_pipeline_stage.sh run {op}", by_name[f"Run {op}"]["run"])
@@ -274,6 +276,16 @@ class OrderOfTheStages(unittest.TestCase):
         verdicts, failed, ran = simulate(self.REST, dict(self.PASS, build="skipped"))
         self.assertEqual((verdicts["build"], ran, failed), ("skipped", self.REST, False))
 
+    def test_a_failed_lint_stops_no_later_stage_and_fails_the_job(self):
+        verdicts, failed, ran = simulate(list(OPS), dict(self.PASS, lint="failed"))
+        self.assertEqual(verdicts, dict(self.PASS, lint="failed"))
+        self.assertEqual((failed, ran), (True, list(OPS)))
+
+    def test_a_failed_build_after_lint_skips_test_and_release(self):
+        verdicts, _, ran = simulate(list(OPS), dict(self.PASS, build="failed"))
+        self.assertEqual(verdicts, {"lint": "passed", "build": "failed", "test": "skipped", "release": "skipped"})
+        self.assertEqual(ran, ["lint", "build"])
+
     def test_the_lint_job(self):
         for result, failed in (("passed", False), ("failed", True), ("skipped", False)):
             self.assertEqual(simulate(["lint"], dict(self.PASS, lint=result)), ({"lint": result}, failed, ["lint"]))
@@ -305,9 +317,9 @@ class PlanChecks(unittest.TestCase):
         bad = lambda kind, stages, options=self.OPTIONS: ci_pipeline_plan.check(kind, json.dumps(stages), options)  # noqa: E731
         self.assertEqual(bad("node", ["build", "test"]), [])
         self.assertEqual(bad("node", ["lint"]), [])
-        for mixed in (["lint", "build"], ["lint", "test"], ["lint", "build", "test", "release"]):
-            self.assertEqual(len(bad("flutter", mixed)), 1, mixed)
-            self.assertIn("lint is a job of its own", bad("flutter", mixed)[0])
+        for mixed in (["lint", "build"], ["lint", "test"], ["lint", "release"], ["lint", "build", "test", "release"]):
+            self.assertEqual(bad("flutter", mixed), [], mixed)
+        self.assertTrue(bad("node", ["build", "lint"]))  # lint is first
         self.assertEqual(bad("flutter", ["build", "test", "release"]), [])
         self.assertEqual(bad("xcode", ["build", "test", "release"]), [])
         self.assertTrue(bad("xcode", ["build", "test", "ui-test"]))  # no ui-test in a pipeline
@@ -323,9 +335,7 @@ class PlanChecks(unittest.TestCase):
     def test_the_command_line(self):
         run = lambda *a: subprocess.run([sys.executable, str(ROOT / "scripts/ci/ci_pipeline_plan.py"), *a], capture_output=True, text=True)  # noqa: E731
         self.assertEqual(run("check", "node", '["build","test"]', self.OPTIONS).returncode, 0)
-        mixed = run("check", "node", '["lint","build"]', self.OPTIONS)
-        self.assertEqual(mixed.returncode, 2)
-        self.assertIn('give stages ["lint"] alone', mixed.stderr)
+        self.assertEqual(run("check", "node", '["lint","build"]', self.OPTIONS).returncode, 0)
         refused = run("check", "node", '["release","build"]', self.OPTIONS)
         self.assertEqual(refused.returncode, 2)
         self.assertIn("order", refused.stderr)
@@ -335,24 +345,25 @@ class PlanChecks(unittest.TestCase):
 
 
 def pipelines(kind: str) -> set:
-    """The step lists of one kind: the lint job, and the pipelines without lint, each with any steps before its own last one
-    switched off. A request with arguments is one of the single steps."""
+    """The step lists of one kind: lint alone, and the pipelines with and without lint, each with any steps before its own last
+    one switched off. A request with arguments is one of the single steps."""
     has = ci_pipeline_plan.STAGES_OF_KIND[kind]
     found = {("lint",)}
     for last in has[1:]:
         before = [stage for stage in has[1:has.index(last)] if not (kind == "flutter" and last == "test" and stage == "build")]
         for off in range(2 ** len(before)):
-            found.add(tuple(stage for i, stage in enumerate(before) if not off >> i & 1) + (last,))
+            rest = tuple(stage for i, stage in enumerate(before) if not off >> i & 1) + (last,)
+            found |= {rest, ("lint",) + rest}
     return found
 
 
 class EveryStepList(unittest.TestCase):
     def test_the_lists_cover_the_cases_named_by_the_specification(self):
         flutter, node = pipelines("flutter"), pipelines("node")
-        for stages in (("lint",), ("build",), ("test",), ("build", "release"), ("build", "test", "release"), ("release",)):
+        for stages in (("lint",), ("build",), ("test",), ("lint", "test"), ("build", "release"), ("lint", "build", "test", "release"), ("build", "test", "release"), ("release",)):
             self.assertIn(stages, flutter)
         self.assertIn(("build", "test"), node)
-        self.assertEqual({len(pipelines(kind)) for kind in ci_pipeline_plan.STAGES_OF_KIND}, {4, 7, 8})
+        self.assertEqual({len(pipelines(kind)) for kind in ci_pipeline_plan.STAGES_OF_KIND}, {7, 13, 15})
 
     def test_every_list_of_every_kind_is_accepted_and_runs_exactly_its_steps(self):
         options = json.dumps({"runner_label": "ubuntu-latest", "version": "1.2.3"})
