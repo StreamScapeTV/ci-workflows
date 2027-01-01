@@ -47,6 +47,11 @@ def count(tests: dict, outcome: str) -> None:
     tests[outcome] += 1
 
 
+def json_lines(path: Path) -> list:
+    """The JSON objects of a report with one per line. Only "\\n" ends a line: Dart writes U+2028 in a string as it is."""
+    return [json.loads(raw) for raw in path.read_text(encoding="utf-8").split("\n") if raw.startswith("{")]
+
+
 def read_junit(path: Path, args) -> tuple:
     found, tests = [], numbers()
     generic = ("failure", "collection failure")
@@ -154,10 +159,7 @@ def read_jest(path: Path, args) -> tuple:
 def read_flutter_test(path: Path, args) -> tuple:
     suites, started, errors = {}, {}, {}
     found, tests = [], numbers()
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.startswith("{"):
-            continue
-        event = json.loads(raw)
+    for event in json_lines(path):
         kind = event.get("type")
         if kind == "suite":
             suites[event["suite"]["id"]] = event["suite"].get("path")
@@ -202,10 +204,7 @@ def read_dart_analyze(path: Path, args) -> tuple:
 def read_dart_format(path: Path, args) -> tuple:
     """``dart format --output=json``: one object per file with its formatted text; a file that differs is a finding."""
     found = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.startswith("{"):
-            continue
-        item = json.loads(raw)
+    for item in json_lines(path):
         if Path(item["path"]).read_bytes().decode("utf-8-sig").replace("\r\n", "\n") != item["source"].replace("\r\n", "\n"):
             found.append(finding("error", "not formatted: dart format would change this file", rule="dart-format",
                                  path=inside(item["path"], args.root)))
