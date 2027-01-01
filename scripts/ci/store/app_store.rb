@@ -9,7 +9,8 @@ require "json"
 VERSION_TEXTS = { "description" => :description, "promotional_text" => :promotional_text, "keywords" => :keywords,
                   "whats_new" => :whats_new, "support_url" => :support_url, "marketing_url" => :marketing_url }.freeze
 INFO_TEXTS = { "name" => :name, "subtitle" => :subtitle, "privacy_url" => :privacy_policy_url }.freeze
-PICTURES = { "screenshots_iphone_6_9" => %w[IOS APP_IPHONE_67], "screenshots_ipad_13" => %w[IOS APP_IPAD_PRO_3GEN_129],
+PICTURES = { "screenshots_iphone_6_9" => %w[IOS APP_IPHONE_67], "screenshots_iphone_6_3" => %w[IOS APP_IPHONE_61],
+             "screenshots_ipad_13" => %w[IOS APP_IPAD_PRO_3GEN_129],
              "screenshots_mac" => %w[MAC_OS APP_DESKTOP] }.freeze
 CONTACT = { "First name" => :contact_first_name, "Last name" => :contact_last_name,
             "Email" => :contact_email, "Phone" => :contact_phone }.freeze
