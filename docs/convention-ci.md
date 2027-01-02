@@ -503,8 +503,7 @@ Names only, never values; any existing secret name, there is no naming rule. Wit
 list, nothing changes. It is read at the commit that is built, by one script, `scripts/ci/ci_yaml.py`, for every kind and
 for a project's own `.ci` scripts too: GitHub looks the named secret up (one step gives out the names, each step that
 takes a secret reads `secrets[<mapped or default name>]`), a machine's job sets the standard variable from the named
-vault secret (agent-client runs the stage through `ci_yaml.py exec`). A mapping wins over the `DIRECTUS_`
-upload-key repository list.
+vault secret (agent-client runs the stage through `ci_yaml.py exec`).
 
 - **Standard names:** `DIRECTUS_LICENSE_KEY` (test stage) and, of the release stage, `APP_STORE_CONNECT_KEY_ID`,
   `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`, the six
@@ -562,10 +561,13 @@ test:
   with unlocked dependencies. Targets without a committed Podfile skip this step even with an override. Ordinary builds and
   tests do not run this extra installation.
 - On a machine `before_upload` (ios, macos) gets an ipa or pkg exported from the archive; the archive is what is uploaded.
+- **The upload key before the build:** Google refuses a bundle signed with another upload key only at the upload. It cannot be
+  asked before: the Play API gives the hashes of a bundle and the certificate Google signs the app with, not the one of the
+  upload key (CW#1355). The key is the one `ci.yaml` names, the same on GitHub and on a machine.
 - **google-services.json:** with `CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH` (GitHub), or on a machine the secret `ci.yaml`
   maps to `ANDROID_GOOGLE_SERVICES_JSON_BASE64`, the shared release puts it at `android/app/google-services.json` (mode
   600) for the build alone and removes it however the build ends (not on a `SIGKILL`). A checkout that has the file is
-  refused. On GitHub the mapped secret wins over the `DIRECTUS_` repository list.
+  refused.
 - **A repeated release** is no second upload. Google Play: the version code in a completed release of the requested track
   passes, "already released", before the build; the same code on another track, in a draft or only among the uploaded
   bundles is refused with the place. App Store Connect, after the build: on GitHub the same version and build passes; on a
@@ -726,7 +728,7 @@ them in Git Bash (a `python3` shim is added there for the shared steps).
 
 | target | OS / default runner | build (`build.sh`), no release | release: what the build step makes → what the release step publishes | publishing secrets and settings |
 | --- | --- | --- | --- | --- |
-| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter build appbundle` (signed aab) → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (the same names with `DIRECTUS_` for a repository listed in the variable `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES`, comma separated without spaces; the same script as on a machine writes it for the build and the upload hook and the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine signs with the vault's key, else its own (below) |
+| android | linux / `ubuntu-latest` | `flutter build apk --debug` | `flutter build appbundle` (signed aab) → `publish/play.sh` (Google Play, track `options.play_track`, else internal) | `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON_BASE64`; package `options.package_name`, else `applicationId`; upload keystore: on GitHub `ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64`/`_PASSWORD`, `ANDROID_PLAY_UPLOAD_KEY_ALIAS`/`_PASSWORD` as android.yml (or the secrets `ci.yaml` maps them to; the same script as on a machine writes it for the build and the upload hook and the build reads `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH`, `…_PASSWORD`, `…_KEY_ALIAS`, `…_KEY_PASSWORD`); a machine signs with the vault's key, else its own (below) |
 | ios | macos / `macos-latest` | `flutter build ios --simulator --debug` | `flutter build ios --config-only`, `xcodebuild archive` + `-exportArchive` with manual signing (`apple_manual_signing.py`, [apple-signing-keychain.md](apple-signing-keychain.md); export options from `ios/ExportOptions.plist`) → `publish/testflight.sh` | `APP_STORE_CONNECT_KEY_ID`, `APP_STORE_CONNECT_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8_BASE64`, `APPLE_TEAM_ID`; on GitHub the Apple Distribution identity (`APPLE_DISTRIBUTION_P12_BASE64`/`_PASSWORD`) and the existing development identity (`APPLE_DEVELOPMENT_P12_BASE64`/`_PASSWORD`); the bundle id registered in the Apple account |
 | macos | macos / `macos-latest` | `flutter build macos --debug` | `flutter build macos --config-only`, then as ios with `macos/ExportOptions.plist` (a pkg) → `publish/testflight.sh` (`altool --type macos`) | as ios, and an installer identity in the signing keychain |
 | windows | windows / `windows-latest` | `flutter build windows --debug` | `flutter build windows`, `dart run msix:create` (the project's `msix_config`) → `publish/registry.sh generic` | `REGISTRY_USERNAME`, `REGISTRY_WRITE_TOKEN` (on GitHub: `FORGEJO_REGISTRY_USERNAME`, `FORGEJO_REGISTRY_TOKEN`); `package_registry` |
@@ -740,9 +742,7 @@ them in Git Bash (a `python3` shim is added there for the shared steps).
   ends, also when it fails or the job is stopped (not on a `SIGKILL`). With no mapping and none of the four, the machine's
   own key signs; with only some, or with a mapping and any missing, the release fails and names the missing variables. When
   `CI_ANDROID_PLAY_UPLOAD_KEYSTORE_PATH` is already set, nothing changes. Only the shared flutter release does this, and the
-  project's Gradle build must read the `CI_ANDROID_PLAY_UPLOAD_*` variables. The repository list
-  `DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES` is GitHub's alone: on a machine a listed project gets the `DIRECTUS_` key only
-  when its `ci.yaml` maps the names to it.
+  project's Gradle build must read the `CI_ANDROID_PLAY_UPLOAD_*` variables.
 - **Names:** the package is the repository name in lower case with `_` as `-`; files are `<package>_<version>_x64.msix` and
   `<package>_<version>_amd64.deb`. With a build number (`options.build_number`) the version there is `<version>.<build>` for
   MSIX and `<version>-<build>` for Debian, so every build of a version has its own package.
