@@ -148,6 +148,14 @@ class WalkLabTest(unittest.TestCase):
             "App dev.example.app (android), installed fresh and open on device emulator-5554",
             "Server: http://127.0.0.1:20700"])
 
+    def test_the_app_alone_is_made_when_the_server_runs_on_another_machine(self) -> None:
+        box = Box(self)
+        box.with_server()
+        self.assert_passed(box.run(WALK_LAB_SERVER="none"))
+        self.assertEqual(len(box.builds()), 1)
+        self.assertEqual(box.calls("server "), [])
+        self.assertNotIn("Server:", box.facts.read_text())
+
     def test_the_test_server_is_started_and_its_ports_are_forwarded_to_the_emulator(self) -> None:
         box = Box(self)
         box.executable(box.log.parent / "bin/docker", '#!/usr/bin/env bash\necho "docker $*" >> "${STUB_LOG}"\n')
