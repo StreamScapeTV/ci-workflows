@@ -5,7 +5,7 @@
 set -euo pipefail
 kind=gradle
 p="$(cd "$(dirname "$0")/../publish" && pwd)"
-. "${p}/release-part.sh"
+. "${p}/../java.sh"; . "${p}/release-part.sh"
 
 build_gradle() {
   ./gradlew bundleRelease -PversionName="${CI_VERSION}" -PversionCode="${CI_BUILD_NUMBER}"
