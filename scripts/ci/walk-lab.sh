@@ -2,7 +2,8 @@
 # The lab of a walk (Agent State NS-54.25), sourced by scripts/ci/<kind>/walk-lab.sh and run in the project's checkout: build
 # the app with the kind's build.sh, start the server of ci.yaml (test_server, or walk_lab.server) beside it, install the app
 # fresh, open it.
-# Gets WALK_LAB_FILE (the facts), _TARGET and _DEVICE (space-separated, in the same order), _NAME and _PORT (the server's).
+# Gets WALK_LAB_FILE (the facts), _TARGET and _DEVICE (space-separated, in the same order), _NAME and _PORT (the server's),
+# and _SERVER=none for the app alone.
 # The sourcing script sets `kind` (its folder) and walk_lab_app <target>: the debug app(s) that build.sh left, and 2 for a
 # target the kind has no app for.
 set -euo pipefail
@@ -79,6 +80,8 @@ if test -n "${standard}"; then
   server=test_server
   ports="$(python3 "${here}/ci_yaml.py" get test_server.ports | grep -c . || true)"
 fi
+# The app for an agent on another machine: the server runs there.
+if test "${WALK_LAB_SERVER:-}" = none; then server="" ports=0; fi
 
 now="$(stamp)"
 # An old source-only stamp may refer to an unsigned simulator app.
