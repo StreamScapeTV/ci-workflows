@@ -86,9 +86,10 @@ class ScreenCodeTests(unittest.TestCase):
         self.assertEqual(len(beds), 4)
         # A navigator opens a screen, a value that is only read is no function, and a callback of a shared widget
         # with another name than on... is followed where it is given.
+        prune = {"class": "Store", "function": "prune", "file": "lib/work.dart"}
         self.assertEqual(functions["/menu"], [
-            {"control": "go", "navigation": True}, {"control": "leave", "navigation": True},
-            {"control": "prune", "class": "Store", "function": "prune", "file": "lib/work.dart"}])
+            {"control": "again", **prune}, {"control": "go", "navigation": True}, {"control": "last", **prune},
+            {"control": "leave", "navigation": True}, {"control": "prune", **prune}])
         # Work given to one method is named by what is given; a static helper that takes a context only shows something.
         self.assertEqual([(entry["control"], entry["class"], entry["function"]) for entry in functions["/jobs"]],
                          [("mow", "Jobs", "start(Mow)"), ("rake", "Jobs", "start(Jobs.rake)")])

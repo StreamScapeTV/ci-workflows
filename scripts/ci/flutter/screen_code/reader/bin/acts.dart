@@ -333,20 +333,46 @@ class Bodies extends RecursiveAstVisitor<void> {
     super.visitFunctionDeclaration(node);
   }
 
-  /// `if (field case final run?)`: calling `run` calls what the field holds.
+  /// `case final run?`, in an `if` or a `switch`: calling `run` calls what was matched.
+  void _bind(DartPattern? pattern, Expression matched) {
+    if (pattern is NullCheckPattern) pattern = pattern.pattern;
+    if (pattern is! DeclaredVariablePattern) return;
+    final element = pattern.declaredFragment?.element;
+    if (element != null && element.type is FunctionType) {
+      final at = '${relative(unit)}:${line(pattern.offset)}';
+      final does = bodies.putIfAbsent(_key(element, unit), Does.new);
+      Calls(does, unit, at).value(matched);
+    }
+  }
+
   @override
   void visitIfStatement(IfStatement node) {
-    var pattern = node.caseClause?.guardedPattern.pattern;
-    if (pattern is NullCheckPattern) pattern = pattern.pattern;
-    if (pattern is DeclaredVariablePattern) {
-      final element = pattern.declaredFragment?.element;
-      if (element != null && element.type is FunctionType) {
-        final at = '${relative(unit)}:${line(node.offset)}';
-        final does = bodies.putIfAbsent(_key(element, unit), Does.new);
-        Calls(does, unit, at).value(node.expression);
+    _bind(node.caseClause?.guardedPattern.pattern, node.expression);
+    super.visitIfStatement(node);
+  }
+
+  @override
+  void visitIfElement(IfElement node) {
+    _bind(node.caseClause?.guardedPattern.pattern, node.expression);
+    super.visitIfElement(node);
+  }
+
+  @override
+  void visitSwitchExpression(SwitchExpression node) {
+    for (final each in node.cases) {
+      _bind(each.guardedPattern.pattern, node.expression);
+    }
+    super.visitSwitchExpression(node);
+  }
+
+  @override
+  void visitSwitchStatement(SwitchStatement node) {
+    for (final each in node.members) {
+      if (each is SwitchPatternCase) {
+        _bind(each.guardedPattern.pattern, node.expression);
       }
     }
-    super.visitIfStatement(node);
+    super.visitSwitchStatement(node);
   }
 
   @override

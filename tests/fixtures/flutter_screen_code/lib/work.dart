@@ -106,6 +106,10 @@ class MenuPage extends StatelessWidget {
       GestureDetector(key: const ValueKey('go'), onTap: () => _go(context)),
       GestureDetector(key: const ValueKey('leave'), onTap: leave),
       PruneTile(key: const ValueKey('prune'), prune: store.prune),
+      if (store.prune case final again) GestureDetector(key: const ValueKey('again'), onTap: () => again()),
+      switch (store.prune) {
+        final last => GestureDetector(key: const ValueKey('last'), onTap: () => last()),
+      },
     ]);
   }
 }
