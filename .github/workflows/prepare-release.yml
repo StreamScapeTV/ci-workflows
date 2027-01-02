@@ -4,7 +4,8 @@
 # wins), commits that if anything changed, and pushes the branch and the new tag options.tag together. The stamping runs
 # before any write token exists. The message of the annotated tag is "Release <tag>". A branch that moved meanwhile gets
 # the finished commit and the tag again on its new head, at most five times (scripts/ci/prepare-push.sh). ci-broker reads the stage from the "stage prepare ..." steps; when the job passes, Agent
-# State records the tag (the release version it asked for) and the release job checks it out. The job name is never an operation name.
+# State records the tag (the release version it asked for) and the release job checks it out. The run itself records the
+# tagged commit with the release (scripts/ci/release_commit.py). The job name is never an operation name.
 name: Central CI release preparation
 
 run-name: CI prepare-release ${{ inputs.request_id }}
