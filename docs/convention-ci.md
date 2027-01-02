@@ -561,6 +561,9 @@ test:
   with unlocked dependencies. Targets without a committed Podfile skip this step even with an override. Ordinary builds and
   tests do not run this extra installation.
 - On a machine `before_upload` (ios, macos) gets an ipa or pkg exported from the archive; the archive is what is uploaded.
+- **The upload key before the build:** Google refuses a bundle signed with another upload key only at the upload. It cannot be
+  asked before: the Play API gives the hashes of a bundle and the certificate Google signs the app with, not the one of the
+  upload key (CW#1355). The key is the one `ci.yaml` names, the same on GitHub and on a machine.
 - **google-services.json:** with `CI_ANDROID_PLAY_GOOGLE_SERVICES_PATH` (GitHub), or on a machine the secret `ci.yaml`
   maps to `ANDROID_GOOGLE_SERVICES_JSON_BASE64`, the shared release puts it at `android/app/google-services.json` (mode
   600) for the build alone and removes it however the build ends (not on a `SIGKILL`). A checkout that has the file is

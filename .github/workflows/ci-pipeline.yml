@@ -930,7 +930,7 @@ jobs:
           (umask 077 && printf '%s' "${ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64}" | base64 --decode > "${root}/upload-key.jks")
           test -s "${root}/upload-key.jks"
           keytool -list -keystore "${root}/upload-key.jks" -storepass "${ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD}" -alias "${ANDROID_PLAY_UPLOAD_KEY_ALIAS}" >/dev/null
-          # Optional Firebase client configuration (a repository of the same variable list); the project's release script reads it.
+          # Optional Firebase client configuration (the secret ci.yaml maps, else the standard name); the project's release script reads it.
           google_services_path=""
           if test -n "${ANDROID_GOOGLE_SERVICES_JSON_BASE64}"; then
             google_services_path="${root}/google-services.json"
