@@ -6,7 +6,7 @@ java_wanted="$(jq -r '.java_version // 25' 2>/dev/null <<<"${CI_OPTIONS_JSON:-}"
 java_wanted="${java_wanted:-25}"
 java_found=""
 for java_home in "${JAVA_HOME:-}" ${JAVA_FOLDERS:-/opt/homebrew/opt/openjdk@"${java_wanted}"/libexec/openjdk.jdk/Contents/Home \
-  /Library/Java/JavaVirtualMachines/*/Contents/Home "${HOME}"/Library/Java/JavaVirtualMachines/*/Contents/Home /usr/lib/jvm/*}; do
+  /Library/Java/JavaVirtualMachines/*/Contents/Home "${HOME:-}"/Library/Java/JavaVirtualMachines/*/Contents/Home /usr/lib/jvm/*}; do
   # The release file of a Java names its version: JAVA_VERSION="25.0.5".
   if grep -qsE "^JAVA_VERSION=\"${java_wanted}[.\"]" "${java_home:-/nowhere}/release"; then java_found="${java_home}"; break; fi
 done
