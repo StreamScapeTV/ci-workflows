@@ -657,6 +657,8 @@ target, same order), `WALK_LAB_FILE`, `WALK_LAB_NAME` and `WALK_LAB_PORT`.
 - Each target is built with the kind's `build.sh`, but not when nothing changed since the last build in this folder: a change
   is any committed or uncommitted file except root `*.md`, `docs/`, `.ci/`, `tool/`, `tools/` and tests. The stamps, the
   logs and the Xcode output lie in `.scratch/walk-lab/`.
+- The Debug app of an Xcode project for the iOS simulator is signed ad hoc, so that it can write to the Keychain; every
+  other build stays unsigned.
 - The app is removed from the device, installed and opened. `WALK_LAB_FILE` gets one line per target with app, target and
   device. A failure leaves no facts file.
 - `walk_lab.server` in `ci.yaml` names a script of the project that starts a throwaway backend. It runs beside the build

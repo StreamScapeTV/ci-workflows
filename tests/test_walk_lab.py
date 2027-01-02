@@ -257,7 +257,17 @@ class WalkLabTest(unittest.TestCase):
         self.assert_passed(box.run("ios", "UDID-1", CI_SCHEME="Demo"))
         self.assertEqual(len(box.builds()), 1)
         self.assertIn("generic/platform=iOS Simulator", box.builds()[0])
+        args = box.builds()[0].split()
+        for flag in ("CODE_SIGNING_ALLOWED=YES", "CODE_SIGN_IDENTITY=-", "DEVELOPMENT_TEAM="):
+            self.assertIn(flag, args)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", args)
         self.assertIn("com.example.app (ios)", box.facts.read_text())
+        # A previous unsigned build left only the source hash beside the app.
+        work = box.project / ".scratch/walk-lab"
+        old = subprocess.check_output(["git", "hash-object", "sources"], cwd=work)
+        (work / "ios.stamp").write_bytes(old)
+        self.assert_passed(box.run("ios", "UDID-1", CI_SCHEME="Demo"))
+        self.assertEqual(len(box.builds()), 1)
         self.assert_passed(box.run("ios", "UDID-1", CI_SCHEME="Demo"))
         self.assertEqual(box.builds(), [])
 
