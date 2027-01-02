@@ -1,0 +1,358 @@
+// What the controls of a widget and the opening of a screen call (Agent State NS-59.7): from a callback through the
+// widgets' own methods to the first function outside them.
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
+
+import 'read.dart' show constantString, relative;
+
+/// What one body calls; [follow] names other bodies of widgets that it calls.
+class Does {
+  final functions = <String>{};
+  final unknown = <String>{};
+  final follow = <String>{};
+  bool navigation = false;
+}
+
+/// One control, or with [open] what runs when the screen opens.
+class Act {
+  Act(this.at, {this.control = '', this.open = false});
+
+  final String control, at;
+  final bool open;
+  final does = Does();
+
+  /// With everything the followed bodies do; one that was not read cannot be followed.
+  Map<String, Object?> json() {
+    final all = Does();
+    final seen = <String>{};
+    final waiting = <Does>[does];
+    while (waiting.isNotEmpty) {
+      final from = waiting.removeLast();
+      all.functions.addAll(from.functions);
+      all.unknown.addAll(from.unknown);
+      all.navigation |= from.navigation;
+      for (final key in from.follow) {
+        if (!seen.add(key)) continue;
+        if (bodies[key] case final body?) {
+          waiting.add(body);
+        } else {
+          all.unknown.add(at);
+        }
+      }
+    }
+    return {
+      'control': control,
+      if (open) 'open': true,
+      if (all.functions.isNotEmpty) 'functions': all.functions.toList()..sort(),
+      if (all.unknown.isNotEmpty) 'unknown': all.unknown.toList()..sort(),
+      if (all.navigation) 'navigation': true,
+    };
+  }
+}
+
+/// The bodies that may be followed, by [_key].
+final bodies = <String, Does>{};
+
+const _opening = {'initState', 'didChangeDependencies'};
+
+/// Of the framework or a package: what shows another screen or closes this one.
+const _navigators = {'Navigator', 'NavigatorState', 'GoRouter', 'GoRouterHelper'};
+const _sheets = {
+  'showBottomSheet',
+  'showCupertinoDialog',
+  'showCupertinoModalPopup',
+  'showDatePicker',
+  'showDialog',
+  'showGeneralDialog',
+  'showMenu',
+  'showModalBottomSheet',
+  'showTimePicker',
+};
+
+/// Methods of data classes, no function of the app.
+const _ofData = {'copyWith', 'toJson', 'toString'};
+
+final _callbackName = RegExp(r'^on[A-Z]');
+
+String? _path(Element element) {
+  final path = element.firstFragment.libraryFragment?.source.fullName;
+  return path == null ? null : relative(path);
+}
+
+bool _isUi(Element? owner) {
+  bool ui(InterfaceElement element) => [element.thisType, ...element.allSupertypes]
+      .any((each) => const {'Widget', 'State'}.contains(each.element.name));
+  return switch (owner) {
+    InterfaceElement() => ui(owner),
+    ExtensionElement(extendedType: InterfaceType(:final element)) =>
+      element.name == 'BuildContext' || ui(element),
+    _ => false,
+  };
+}
+
+bool _isLocal(Element element) =>
+    element.enclosingElement is! LibraryElement &&
+    element.enclosingElement is! InstanceElement;
+
+/// [unit] tells the locals of different files apart.
+String _key(Element element, String unit) {
+  final base = element.baseElement;
+  final file = _isLocal(base) ? relative(unit) : _path(base);
+  return '$file:${base.firstFragment.nameOffset}';
+}
+
+/// A function given to a parameter named `on…`, of a widget or of the project's own function.
+bool _isControl(Argument argument) {
+  if (!_callbackName.hasMatch(argument.correspondingParameter?.name ?? '')) {
+    return false;
+  }
+  if (argument.argumentExpression.staticType is! FunctionType) return false;
+  return switch (argument.parent?.parent) {
+    InstanceCreationExpression() => true,
+    MethodInvocation(:final methodName) =>
+      methodName.element != null && _path(methodName.element!) != null,
+    _ => false,
+  };
+}
+
+/// What a piece of code calls, into [does].
+class Calls extends RecursiveAstVisitor<void> {
+  Calls(this.does, this.unit, this.at);
+
+  final Does does;
+  final String unit, at;
+
+  /// What is given to a callback: of a choice only the two sides, not its condition.
+  void value(Expression expression) {
+    if (expression is ConditionalExpression) {
+      value(expression.thenExpression);
+      value(expression.elseExpression);
+    } else {
+      expression.accept(this);
+    }
+  }
+
+  @override
+  void visitComment(Comment node) {}
+
+  @override
+  void visitArgumentList(ArgumentList node) {
+    // A callback of a widget built in here is a control of its own.
+    for (final argument in node.arguments) {
+      if (!_isControl(argument)) argument.accept(this);
+    }
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (node.inDeclarationContext()) return;
+    var element = node.element?.baseElement;
+    if (element is GetterElement) element = element.variable;
+    switch (element) {
+      case ExecutableElement()
+          when element is! ConstructorElement &&
+              element is! PropertyAccessorElement:
+        _call(element);
+      case VariableElement(type: FunctionType()):
+        _stored(element);
+    }
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    // A setter somebody wrote; a plain field is only a value.
+    if (node.writeElement?.baseElement case final SetterElement setter
+        when setter.isOriginDeclaration) {
+      _call(setter);
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.element == null &&
+        node.realTarget?.staticType is DynamicType) {
+      does.unknown.add(at);
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  void _call(ExecutableElement element) {
+    if (_isLocal(element)) {
+      does.follow.add(_key(element, unit));
+      return;
+    }
+    final owner = element.enclosingElement;
+    final file = _path(element);
+    if (file == null) {
+      if (_navigators.contains(owner?.name) || _sheets.contains(element.name)) {
+        does.navigation = true;
+      }
+    } else if (_isUi(owner)) {
+      does.follow.add(_key(element, unit));
+    } else if (owner is InstanceElement) {
+      final name = owner.name ?? '';
+      if (name.endsWith('Navigator') || name.endsWith('Router')) {
+        does.navigation = true;
+      } else if (owner is! ExtensionElement && !_ofData.contains(element.name)) {
+        does.functions.add('$file#$name.${element.name}');
+      }
+    } else if (element.formalParameters.any(
+      (each) => each.type.element?.name == 'BuildContext',
+    )) {
+      // A helper that shows something.
+      does.follow.add(_key(element, unit));
+    } else if (!_isUi(element.returnType.element)) {
+      does.functions.add('$file#${element.name}');
+    }
+  }
+
+  /// A function held in a variable.
+  void _stored(VariableElement element) {
+    final owner = element.enclosingElement;
+    final name = element.name ?? '';
+    if (element is FormalParameterElement ||
+        (element is FieldElement && _isUi(owner))) {
+      // `on…` is followed where it is given to the widget.
+      if (!_callbackName.hasMatch(name)) does.unknown.add(at);
+    } else if (element is LocalVariableElement) {
+      does.follow.add(_key(element, unit));
+    } else if (_path(element) case final file?) {
+      final of = owner is InstanceElement ? '${owner.name}.' : '';
+      does.functions.add('$file#$of$name');
+    }
+  }
+}
+
+/// The bodies of a file that a callback may lead to.
+class Bodies extends RecursiveAstVisitor<void> {
+  Bodies(this.unit, this.line);
+
+  final String unit;
+  final int Function(int offset) line;
+
+  void _take(Element? element, AstNode? body) {
+    if (element == null || body == null || body is EmptyFunctionBody) return;
+    final at = '${relative(unit)}:${line(body.offset)}';
+    body.accept(
+      Calls(bodies.putIfAbsent(_key(element, unit), Does.new), unit, at),
+    );
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    _take(node.declaredFragment?.element, node.body);
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    _take(node.declaredFragment?.element, node.functionExpression.body);
+    super.visitFunctionDeclaration(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (node.initializer case FunctionExpression(:final body)) {
+      _take(node.declaredFragment?.element, body);
+    }
+    super.visitVariableDeclaration(node);
+  }
+}
+
+/// The controls and the opening calls of one declaration, into [into].
+class Acts extends RecursiveAstVisitor<void> {
+  Acts(this.into, this.unit, this.line, {this.skip = const {}});
+
+  final List<Act> into;
+  final String unit;
+  final int Function(int offset) line;
+  final Set<AstNode> skip;
+
+  Act _act(AstNode node, {String control = '', bool open = false}) {
+    final at = '${relative(unit)}:${line(node.offset)}';
+    final act = Act(at, control: control, open: open);
+    into.add(act);
+    return act;
+  }
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    if (skip.contains(node)) return;
+    if (_opening.contains(node.name.lexeme) &&
+        _isUi(node.declaredFragment?.element.enclosingElement)) {
+      final act = _act(node, open: true);
+      node.body.accept(Calls(act.does, unit, act.at));
+    }
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) {
+    if (!skip.contains(node)) super.visitFieldDeclaration(node);
+  }
+
+  @override
+  void visitArgumentList(ArgumentList node) {
+    final widget = switch (node.parent) {
+      InstanceCreationExpression(:final staticType) => staticType?.element?.name,
+      _ => null,
+    };
+    for (final argument in node.arguments) {
+      final name = argument.correspondingParameter?.name;
+      final Act act;
+      if (_isControl(argument)) {
+        act = _act(argument, control: _controlName(node.parent));
+      } else if ((widget == 'FutureBuilder' && name == 'future') ||
+          (widget == 'StreamBuilder' && name == 'stream')) {
+        act = _act(argument, open: true);
+      } else {
+        continue;
+      }
+      Calls(act.does, unit, act.at).value(argument.argumentExpression);
+    }
+    super.visitArgumentList(node);
+  }
+}
+
+/// The name the scan knows a control by (NS-55.12): the semantics identifier, else the test key, of the widget itself
+/// or of one around it alone. A part made at run time is `*`.
+String _controlName(AstNode? node) {
+  String? identifier, key;
+  while (node != null) {
+    final list = switch (node) {
+      InstanceCreationExpression(:final argumentList) => argumentList,
+      MethodInvocation(:final argumentList) => argumentList,
+      _ => null,
+    };
+    if (list == null) break;
+    for (final argument in list.arguments) {
+      final value = argument.argumentExpression;
+      switch (argument.correspondingParameter?.name) {
+        case 'identifier':
+          identifier ??= _text(value);
+        case 'key':
+          if (value
+              case InstanceCreationExpression(
+                :final argumentList,
+                :final staticType,
+              ) when const {'Key', 'ValueKey'}.contains(staticType?.element?.name)) {
+            key ??= _text(argumentList.arguments.first.argumentExpression);
+          }
+      }
+    }
+    final around = node.parent;
+    node = around is NamedArgument && around.name.lexeme == 'child'
+        ? around.parent?.parent
+        : null;
+  }
+  return identifier ?? key ?? '';
+}
+
+String? _text(Expression value) => value is StringInterpolation
+    ? value.elements
+          .map((each) => each is InterpolationString ? each.value : '*')
+          .join()
+    : constantString(value);

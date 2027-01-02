@@ -25,3 +25,12 @@ abstract final class Words {
   static const plants = 'Plants';
   static const tools = 'Tools';
 }
+
+class ActionTile extends StatelessWidget {
+  const ActionTile({super.key, required this.onPick});
+
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(onTap: onPick);
+}

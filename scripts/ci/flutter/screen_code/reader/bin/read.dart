@@ -10,10 +10,12 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
+import 'acts.dart';
+
 late final String root;
 
-/// file#name -> lines and what it uses.
-final nodes = <String, ({List<int> lines, Set<String> uses})>{};
+/// file#name -> lines, what it uses and what its controls call.
+final nodes = <String, ({List<int> lines, Set<String> uses, List<Act> acts})>{};
 final routes = <Map<String, Object?>>[];
 
 String? relative(String path) =>
@@ -179,7 +181,7 @@ bool _isScreen(DartType? type) =>
       (each) => const {'Widget', 'Page'}.contains(each.element.name),
     );
 
-String? _string(Expression expression) {
+String? constantString(Expression expression) {
   if (expression is StringLiteral) return expression.stringValue;
   var element = switch (expression) {
     SimpleIdentifier(:final element) => element,
@@ -222,7 +224,7 @@ class Routes extends RecursiveAstVisitor<void> {
     final found = _route(node);
     // Without a path (a shell) it is only the wrapper of the routes inside it.
     if (found != null && found.path != null) {
-      var path = _string(found.path!);
+      var path = constantString(found.path!);
       final uses = <String>{};
       for (final builder in found.builders) {
         builder.accept(Uses(uses));
@@ -233,7 +235,7 @@ class Routes extends RecursiveAstVisitor<void> {
         for (final builder in wrapper.builders) {
           builder.accept(Uses(uses));
         }
-        final above = wrapper.path == null ? null : _string(wrapper.path!);
+        final above = wrapper.path == null ? null : constantString(wrapper.path!);
         if (path != null && !path.startsWith('/') && above != null) {
           path = '${above.replaceAll(RegExp(r'/$'), '')}/$path';
         }
@@ -267,7 +269,9 @@ void declare(ResolvedUnitResult unit, Element? element, AstNode node,
     if (known.lines[0] < lines[0]) lines[0] = known.lines[0];
     if (known.lines[1] > lines[1]) lines[1] = known.lines[1];
   }
-  nodes[id] = (lines: lines, uses: uses);
+  final acts = known?.acts ?? <Act>[];
+  (read ?? node).accept(Acts(acts, unit.path, line, skip: skip));
+  nodes[id] = (lines: lines, uses: uses, acts: acts);
 }
 
 /// The static methods and fields of a class, mixin, enum or extension.
@@ -316,6 +320,9 @@ void read(ResolvedUnitResult unit) {
     }
   }
   unit.unit.accept(Routes());
+  unit.unit.accept(
+    Bodies(unit.path, (offset) => unit.lineInfo.getLocation(offset).lineNumber),
+  );
 }
 
 Future<void> main(List<String> arguments) async {
@@ -340,6 +347,7 @@ Future<void> main(List<String> arguments) async {
         entry.key: {
           'lines': entry.value.lines,
           'uses': entry.value.uses.toList()..sort(),
+          'acts': [for (final act in entry.value.acts) act.json()],
         },
     },
     'routes': routes,

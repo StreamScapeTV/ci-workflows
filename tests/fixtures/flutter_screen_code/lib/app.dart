@@ -1,6 +1,7 @@
 import 'package:parts/parts.dart';
 
 import 'pages.dart';
+import 'work.dart';
 
 const plantsPath = '/plants';
 
@@ -11,5 +12,8 @@ final addresses = [
     builder: (_) => const ToolsPage(),
     routes: [Address(path: ':tool', builder: (tool) => ToolPage(tool))],
   ),
+  Address(path: '/water', builder: (_) => const WaterPage()),
+  Address(path: '/beds', builder: (_) => BedsPage(hook: () {})),
+  Address(path: '/menu', builder: (_) => const MenuPage()),
   Address(path: '/lists/:list', builder: (list) => ListPage(list)),
 ];

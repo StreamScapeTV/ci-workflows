@@ -17,7 +17,8 @@ LIST = ROOT / "scripts/ci/flutter/screen_code/list.py"
 COMPARE = ROOT / "scripts/ci/screen_code.py"
 APP = ROOT / "tests/fixtures/flutter_screen_code"
 MISSING = not shutil.which("flutter") and not os.environ.get("REQUIRE_FLUTTER")
-SCREENS = ["/plants", "/tools", "/tools/[tool]", "/lists/pots", "/lists/hoses", "/garden"]
+SCREENS = ["/plants", "/tools", "/tools/[tool]", "/lists/pots", "/lists/hoses", "/garden", "/water", "/beds",
+           "/menu"]
 
 
 @unittest.skipIf(MISSING, "no flutter on PATH")
@@ -69,6 +70,22 @@ class ScreenCodeTests(unittest.TestCase):
         self.assertEqual(self.done.returncode, 1, self.done.stderr)
         failed = [line.split(": ")[0] for line in self.done.stdout.splitlines() if line.startswith("FAIL ")]
         self.assertEqual(failed, ["FAIL /garden", "FAIL /lists/hoses"])
+
+    def test_each_screen_has_the_functions_its_controls_and_its_opening_call(self):
+        water = {"class": "Store", "function": "water", "file": "lib/work.dart"}
+        functions = self.first["functions"]
+        self.assertEqual(functions["/water"], [{"control": "water", **water}])
+        beds = functions["/beds"]
+        self.assertIn({"control": "again", **water}, beds)
+        self.assertIn({"control": "", "open": True, "class": "Store", "function": "load", "file": "lib/work.dart"}, beds)
+        # Through the shared widget: where it is given, with the control's name there.
+        self.assertIn({"control": "sow", "class": "Store", "function": "sow", "file": "lib/work.dart"}, beds)
+        [unknown] = [entry for entry in beds if "unknown" in entry]
+        self.assertEqual((unknown["control"], unknown["unknown"].split(":")[0]), ("hook", "lib/work.dart"))
+        # What only changes the screen itself calls no function of the app.
+        self.assertEqual(len(beds), 4)
+        self.assertEqual(functions["/menu"], [{"control": "go", "navigation": True}])
+        self.assertEqual(functions["/plants"], [])
 
     def test_z_a_change_selects_the_screens_that_use_it_and_removed_code_is_found_in_the_list_before(self):
         pages = self.app / "lib/pages.dart"

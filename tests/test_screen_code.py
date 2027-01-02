@@ -41,6 +41,18 @@ class RouteTests(unittest.TestCase):
                          ["no route: the project has no screen list and its code declares no path"])
 
 
+class FunctionTests(unittest.TestCase):
+    def test_a_scanned_control_the_code_does_not_show_is_unknown_and_one_that_only_changes_the_screen_is_not(self):
+        acts = [{"control": "row-*", "functions": ["f#Store.open"]}, {"control": "fold"},
+                {"control": "", "open": True, "functions": ["f#load"]}]
+        code = {"nodes": {"f#Page": {"acts": acts}}}
+        got = routes.functions_of(code, {"/a": {"f#Page"}}, {"/a": {"row-7", "fold", "gone"}})
+        self.assertEqual(got["/a"], [
+            {"control": "", "open": True, "class": "", "function": "load", "file": "f"},
+            {"control": "gone", "unknown": ""},
+            {"control": "row-*", "class": "Store", "function": "open", "file": "f"}])
+
+
 class CompareTests(unittest.TestCase):
     def test_the_innermost_declaration_of_a_changed_line_selects_its_screens(self):
         old = document("1", {"/a": ["f#Page", "f#Page.title"], "/b": ["f#Page", "f#Gone"]},

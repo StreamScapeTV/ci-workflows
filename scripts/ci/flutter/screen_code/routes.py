@@ -1,7 +1,9 @@
 """Which declarations each route uses, from what ``reader/`` read and what the project's screen list names."""
 from __future__ import annotations
 
+import json
 import re
+from fnmatch import fnmatchcase
 
 
 def parts(path: str) -> list:
@@ -93,3 +95,28 @@ def uses_of(code: dict, screens: list, sources: dict) -> tuple[dict, list]:
     problems += [f"{text}: the screen list names a route the app does not have"
                  for text, _, _ in named if text not in matched]
     return used, problems
+
+
+def functions_of(code: dict, used: dict, scanned: dict) -> dict:
+    """{route: [what its controls and its opening call]}: ``{"control", "class", "function", "file"}``, with
+    ``"open": True`` for the opening, else ``{"control", "navigation": True}`` or ``{"control", "unknown": place}``.
+    A control the scan found (``scanned``: route to names) and no callback names is unknown, with no place."""
+    result = {}
+    for route, names in used.items():
+        entries, known = [], []
+        for act in (act for name in sorted(names) for act in code["nodes"][name].get("acts", [])):
+            head = {"control": act["control"], **({"open": True} if act.get("open") else {})}
+            if act["control"]:
+                known.append(act["control"])
+            for function in act.get("functions", []):
+                file, _, qualified = function.partition("#")
+                owner, _, name = qualified.rpartition(".")
+                entries.append({**head, "class": owner, "function": name, "file": file})
+            entries += [{**head, "unknown": place} for place in act.get("unknown", [])]
+            if act.get("navigation") and not act.get("functions") and not act.get("unknown") and not act.get("open"):
+                entries.append({**head, "navigation": True})
+        entries += [{"control": control, "unknown": ""} for control in scanned.get(route, ())
+                    if not any(fnmatchcase(control, pattern) for pattern in known)]
+        unique = {(entry["control"], json.dumps(entry, sort_keys=True)): entry for entry in entries}
+        result[route] = [unique[key] for key in sorted(unique)]
+    return result
