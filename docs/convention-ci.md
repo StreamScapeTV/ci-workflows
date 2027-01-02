@@ -308,7 +308,7 @@ innermost declaration that holds it, in the list before for removed lines; a rou
 
 `python3 scripts/ci/flutter/screen_code/list.py OUT [--routes FILE] [--target ios] [--controls FILE]`, in the project's folder, reads the
 resolved code of the project's own packages with Dart's `analyzer`. The routes are the screen list the screenshots draw
-(`--routes`: such a list from a file). A route's page is the builder of the declared `path` that ends it; the pages that
+(`--routes`: such a list from a file). A route's page is the builder (a parameter `…builder` or `build`) of the declared `path` that ends it; the pages that
 wrap it come with it. Framework and pub packages are left out.
 
 A control is any function given to a parameter named `on…` (`onPressed`, `onTap`, a shared widget's `onPick`), or an
