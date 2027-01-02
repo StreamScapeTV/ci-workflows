@@ -171,3 +171,55 @@ Future<void> apply(Future<void> Function(Source) run, bool other) async {
   await run(orderList);
   await (other ? run : run)(orderList);
 }
+
+/// A shared widget that is given how to open, not what.
+class Streamed extends StatefulWidget {
+  const Streamed({super.key, required this.open});
+
+  final Stream<int> Function() open;
+
+  @override
+  State<Streamed> createState() => _StreamedState();
+}
+
+class _StreamedState extends State<Streamed> {
+  late final _stream = widget.open();
+
+  @override
+  Widget build(BuildContext context) =>
+      StreamBuilder(stream: _stream, builder: (context, _) => const SizedBox());
+}
+
+class Viewed extends StatelessWidget {
+  const Viewed(this.source, {super.key});
+
+  final Source source;
+
+  @override
+  Widget build(BuildContext context) => Streamed(open: () => feed.watch(source));
+}
+
+class Once extends StatefulWidget {
+  const Once({super.key, required this.load});
+
+  final Future<void> Function() load;
+
+  @override
+  State<Once> createState() => _OnceState();
+}
+
+class _OnceState extends State<Once> {
+  late final _answer = widget.load();
+
+  @override
+  Widget build(BuildContext context) =>
+      FutureBuilder(future: _answer, builder: (context, _) => const SizedBox());
+}
+
+class ViewedPage extends StatelessWidget {
+  const ViewedPage({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(children: [Viewed(orderDetail('2')), Once(load: Plot().dig)]);
+}

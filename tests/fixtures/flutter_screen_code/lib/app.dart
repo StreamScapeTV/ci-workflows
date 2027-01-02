@@ -20,6 +20,7 @@ final addresses = [
   Address(path: '/order', builder: (id) => OrderPage(id)),
   Address(path: '/recent', builder: (_) => const RecentPage()),
   Address(path: '/lost', builder: (_) => const LostPage({})),
+  Address(path: '/viewed', builder: (_) => const ViewedPage()),
   Address(path: '/shed', builder: (_) => const ShedPage()),
   Door(path: '/menu', build: (_) => const MenuPage()),
   Address(path: '/lists/:list', builder: (list) => ListPage(list)),

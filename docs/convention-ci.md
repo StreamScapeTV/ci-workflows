@@ -325,7 +325,8 @@ apart. A method that takes a `BuildContext` is a helper, whoever owns it. The op
 What is loaded names the opening, not the loader: where a call of the opening is given a source (an object of a class of
 the project that holds a function answering a `Future` or a `Stream`), as an argument or as the object whose function is
 called (`source.load()`), the entry names that source instead of the call. A source is a top-level or static variable,
-function or constructor. One held in a field or a parameter is followed to where it is given, through any number of
+function or constructor. A widget that is given how to load instead (a function answering a `Future` or a `Stream`, that
+its opening calls) is named by what that function calls. One held in a field or a parameter is followed to where it is given, through any number of
 widgets and methods, and listed on the screens that give it; one that cannot be followed (a value from a map, a
 closure's parameter) is `unknown` with its place. A control that calls the loader keeps the loader's name. `--controls` takes the file of a scan (`SCREENSHOT_DISCOVERY`).
 

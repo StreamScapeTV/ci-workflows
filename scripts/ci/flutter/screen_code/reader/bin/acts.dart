@@ -23,18 +23,21 @@ class Does {
 
 /// One control, or with [open] what runs when the screen opens.
 class Act {
-  Act(this.at, {this.control = '', this.open = false, this.site});
+  Act(this.at, {this.control = '', this.open = false, this.site, this.unless});
 
   final String control, at;
   final bool open;
 
-  /// The variable this act gives a value to; listed only where that variable is loaded.
-  final String? site;
+  /// The variable this act gives a value to: with [site] listed only where that variable is loaded, with [unless] only
+  /// where it is not.
+  final String? site, unless;
   final does = Does();
 
   /// Null for a value that nothing loads.
   Map<String, Object?>? json() {
-    if (site != null && !_loaded.contains(site)) return null;
+    if (site != null && !_loaded.contains(site) || _loaded.contains(unless)) {
+      return null;
+    }
     final all = _all(does, open, at);
     return {
       'control': control,
@@ -160,17 +163,17 @@ String _key(Element element, String unit) {
   return '$file:${base.firstFragment.nameOffset}';
 }
 
+/// A function that loads: it answers a `Future` or a `Stream`.
+bool _loadsBy(DartType type) =>
+    type is FunctionType && (type.returnType.isDartAsyncFuture || type.returnType.isDartAsyncStream);
+
 /// An object of the project that holds the function that loads: it says what a shared loader loads.
 bool _isSource(DartType? type) {
   if (type is! InterfaceType || _path(type.element) == null || _isUi(type.element)) {
     return false;
   }
-  return [type, ...type.allSupertypes].any((each) => each.element.fields.any((field) {
-        final held = field.type;
-        return !field.isStatic &&
-            held is FunctionType &&
-            (held.returnType.isDartAsyncFuture || held.returnType.isDartAsyncStream);
-      }));
+  return [type, ...type.allSupertypes].any((each) => each.element.fields
+      .any((field) => !field.isStatic && _loadsBy(field.type)));
 }
 
 /// A variable by where it is declared: the same in every file that names it.
@@ -266,7 +269,8 @@ void give(Expression value, Does into, String at) {
 String? _takes(Argument argument) {
   final parameter = argument.correspondingParameter?.baseElement;
   if (parameter == null || _path(parameter) == null) return null;
-  if (!_isSource(argument.correspondingParameter!.type)) return null;
+  final type = argument.correspondingParameter!.type;
+  if (!_isSource(type) && !_loadsBy(type)) return null;
   if (argument.parent?.parent case InstanceCreationExpression(:final staticType)) {
     if (staticType is InterfaceType) {
       for (final type in [staticType, ...staticType.allSupertypes]) {
@@ -580,6 +584,11 @@ class Calls extends RecursiveAstVisitor<void> {
       // One that answers a value is nothing the app does. An action is followed where it is given, but a closure's
       // own parameter is given by nobody.
       final type = element.type as FunctionType;
+      // A function that loads, called when a screen opens, is followed to where it is given.
+      if (_loadsBy(type)) {
+        does.params[_declared(element)] = at;
+        return;
+      }
       if (_isValue(type.returnType)) return;
       if (!_isAction(type) || owner?.name == null) does.unknown.add(at);
     } else if (element is LocalVariableElement) {
@@ -730,9 +739,9 @@ class Acts extends RecursiveAstVisitor<void> {
   final int Function(int offset) line;
   final Set<AstNode> skip;
 
-  Act _act(AstNode node, {String control = '', bool open = false}) {
+  Act _act(AstNode node, {String control = '', bool open = false, String? unless}) {
     final at = '${relative(unit)}:${line(node.offset)}';
-    final act = Act(at, control: control, open: open);
+    final act = Act(at, control: control, open: open, unless: unless);
     into.add(act);
     return act;
   }
@@ -761,15 +770,20 @@ class Acts extends RecursiveAstVisitor<void> {
     };
     for (final argument in node.arguments) {
       final name = argument.correspondingParameter?.name;
-      if (_takes(argument) case final taken?) {
+      final taken = _takes(argument);
+      if (taken != null) {
         final given = Act('${relative(unit)}:${line(argument.offset)}', open: true, site: taken);
-        give(argument.argumentExpression, given.does, given.at);
+        if (_isSource(argument.correspondingParameter!.type)) {
+          give(argument.argumentExpression, given.does, given.at);
+        } else {
+          Calls(given.does, unit, given.at).value(argument.argumentExpression);
+        }
         into.add(given);
         sites.putIfAbsent(taken, () => []).add(given);
       }
       final Act act;
       if (_isControl(argument)) {
-        act = _act(argument, control: _controlName(node.parent));
+        act = _act(argument, control: _controlName(node.parent), unless: taken);
       } else if ((widget == 'FutureBuilder' && name == 'future') ||
           (widget == 'StreamBuilder' && name == 'stream')) {
         act = _act(argument, open: true);

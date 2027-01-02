@@ -18,7 +18,7 @@ COMPARE = ROOT / "scripts/ci/screen_code.py"
 APP = ROOT / "tests/fixtures/flutter_screen_code"
 MISSING = not shutil.which("flutter") and not os.environ.get("REQUIRE_FLUTTER")
 SCREENS = ["/plants", "/tools", "/tools/[tool]", "/lists/pots", "/lists/hoses", "/garden", "/water", "/beds",
-           "/menu", "/jobs", "/orders", "/order", "/recent", "/lost", "/shed"]
+           "/menu", "/jobs", "/orders", "/order", "/recent", "/lost", "/shed", "/viewed"]
 
 
 @unittest.skipIf(MISSING, "no flutter on PATH")
@@ -105,6 +105,9 @@ class ScreenCodeTests(unittest.TestCase):
         self.assertEqual(sorted(self.loaded("/recent")), [("", "orderList"), ("Sources", "tags")])
         # The same source is the same function on both screens.
         self.assertIn(self.first["functions"]["/orders"][0], self.first["functions"]["/recent"])
+        # A widget that is given how to load, not what: what is given there is followed the same way.
+        self.assertEqual(sorted(self.loaded("/viewed")), [("", "orderDetail"), ("Digging", "dig")])
+        self.assertEqual(len(self.first["functions"]["/viewed"]), 2)
         [lost] = self.first["functions"]["/lost"]
         self.assertEqual((lost["open"], lost["unknown"].split(":")[0]), (True, "lib/loads.dart"))
 
