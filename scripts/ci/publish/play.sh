@@ -2,8 +2,9 @@
 # Upload the app bundle in CI_OUT/dist to Google Play track CI_PLAY_TRACK (default internal) for package CI_PACKAGE_NAME.
 # A version code already in a completed release of that track ends as passed, "already released" (NS-50.15); the code
 # anywhere else (another track, a draft, only an uploaded bundle) is refused with the place. A higher version code that
-# testers of the track have (a completed or staged release, no draft) ends as passed, "replaced by CODE", with nothing uploaded (CW#1356). `play.sh --check` only reads
-# that before the build: 0 go on, 10 nothing to upload (already released or replaced), else refused.
+# testers of the track have (a completed or staged release, no draft) ends as passed, "replaced by CODE", with nothing
+# uploaded (CW#1356). `play.sh --check` only reads that before the build: 0 go on, 10 nothing to upload (already
+# released or replaced), else refused.
 # CI_PACKAGE_NAME, else options.package_name, else the applicationId of android/app/build.gradle(.kts); CI_PLAY_TRACK, else
 # options.play_track, else internal. The release is a completed one; Google's own message is printed when it refuses.
 # A review that is running at Google is never cancelled: the commit is refused instead (ASS#942).
