@@ -138,6 +138,7 @@ scripts:
   screen_code: scripts/ci/screen_code.py
   flutter_screen_code_list: scripts/ci/flutter/screen_code/list.py
   flutter_screen_code_routes: scripts/ci/flutter/screen_code/routes.py
+  flutter_screen_code_acts: scripts/ci/flutter/screen_code/reader/bin/acts.dart
   flutter_screen_code_reader: scripts/ci/flutter/screen_code/reader/bin/read.dart
   flutter_screenshots_draw: scripts/ci/flutter/screenshots/draw.py
   flutter_screenshots_engine: scripts/ci/flutter/screenshots/engine/engine.dart

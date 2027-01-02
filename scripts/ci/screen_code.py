@@ -3,7 +3,8 @@
 between two commits touches of it: screen_code.py OLD NEW, in the checkout.
 
 A list is ``{"version": 1, "commit": ..., "routes": {route: ["file#name", ...]}, "lines": {"file#name": [first, last]}}``;
-``lines`` holds every declaration of a file some screen uses. The comparison prints
+``lines`` holds every declaration of a file some screen uses. ``functions``, where an adapter knows them, is
+{route: [{control, class, function, file}]} (NS-59.7, docs/convention-ci.md). The comparison prints
 ``{"routes": {route: [what changed]}, "removed_routes": [...], "unused": [...]}``, ``unused``: changed files and
 declarations no screen uses.
 """
@@ -18,12 +19,14 @@ from pathlib import Path
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
-def write(file: Path, commit: str, routes: dict, lines: dict) -> None:
+def write(file: Path, commit: str, routes: dict, lines: dict, functions: dict | None = None) -> None:
     """``routes``: route to the ids it uses; ``lines``: every known declaration, cut here to the files in use."""
     used = {name.split("#")[0] for names in routes.values() for name in names}
     document = {"version": 1, "commit": commit,
                 "routes": {route: sorted(names) for route, names in sorted(routes.items())},
                 "lines": {name: span for name, span in sorted(lines.items()) if name.split("#")[0] in used}}
+    if functions is not None:
+        document["functions"] = functions
     file.write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
 
 

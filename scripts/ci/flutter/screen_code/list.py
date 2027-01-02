@@ -4,7 +4,8 @@ project's folder; the format and the comparison of two lists are ``scripts/ci/sc
 
 The routes are the app's screen list (``draw.py --list``, without the states), else the paths the code declares; those
 named in the screen list of sources too. ``--routes FILE`` takes the screens from a file of ``--list`` instead, and
-``--target`` asks for another target than ``ios``. ``reader/`` reads the code with Dart's analyzer; ``routes.py``
+``--target`` asks for another target than ``ios``; ``--controls FILE``, the file a scan wrote (NS-55.12), adds the
+controls the scan found and the code does not show. ``reader/`` reads the code with Dart's analyzer; ``routes.py``
 joins routes and declarations. Every route without a source is a line ``FAIL <route>: ...`` and the exit code is then 1.
 """
 from __future__ import annotations
@@ -53,22 +54,38 @@ def screens_of(file: str, target: str) -> list:
     return sorted({screen["route"] for screen in listed})
 
 
+def scanned_controls(file: str) -> dict:
+    """{route: the names of its controls} of every device of a scan's file."""
+    found = {}
+    if file:
+        for device in json.loads(Path(file).read_text(encoding="utf-8"))["devices"].values():
+            for route in device["routes"]:
+                found.setdefault(route["route"], set()).update(entry["control"] for entry in route["controls"])
+    return found
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(prog="list.py")
     parser.add_argument("out", type=Path)
     parser.add_argument("--routes", default="")
     parser.add_argument("--target", default="ios")
+    parser.add_argument("--controls", default="")
     options = parser.parse_args(argv)
     root = screen_code.git("rev-parse", "--show-toplevel").strip()
     sources = json.loads(SOURCES.read_text(encoding="utf-8")) if SOURCES.is_file() else {}
     flutter, dart = (shutil.which(name) or name for name in ("flutter", "dart"))
     code = read_code(root, flutter, dart)
     used, problems = matching.uses_of(code, screens_of(options.routes, options.target), sources)
+    functions = matching.functions_of(code, used, scanned_controls(options.controls))
     screen_code.write(options.out, screen_code.git("rev-parse", "HEAD").strip(), used,
-                      {name: node["lines"] for name, node in code["nodes"].items()})
+                      {name: node["lines"] for name, node in code["nodes"].items()}, functions)
     for line in problems:
         print(f"FAIL {line}", flush=True)
-    print(f"screen code: {len(used)} routes, {len(problems)} problems", flush=True)
+    entries = [entry for listed in functions.values() for entry in listed]
+    found = {(entry["file"], entry["class"], entry["function"]) for entry in entries if "function" in entry}
+    unknown = {(entry["control"], entry["unknown"]) for entry in entries if "unknown" in entry}
+    print(f"screen code: {len(used)} routes, {len(problems)} problems, {len(found)} functions, "
+          f"{len(unknown)} unknown", flush=True)
     return 1 if problems else 0
 
 

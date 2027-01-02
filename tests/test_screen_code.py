@@ -2,8 +2,11 @@
 routes and declarations are joined (flutter/screen_code/routes.py). What is read of an app: test_flutter_screen_code.py."""
 from __future__ import annotations
 
+import importlib
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +42,29 @@ class RouteTests(unittest.TestCase):
         self.assertIn("/gone: no source: the code declares no page for it and the screen list names none", problems)
         self.assertEqual(routes.uses_of({"nodes": {}, "routes": []}, [], {})[1],
                          ["no route: the project has no screen list and its code declares no path"])
+
+
+class FunctionTests(unittest.TestCase):
+    def test_a_scanned_control_the_code_does_not_show_is_unknown_and_one_that_only_changes_the_screen_is_not(self):
+        acts = [{"control": "row-*", "functions": ["f#Store.open"]}, {"control": "fold"},
+                {"control": "", "open": True, "functions": ["f#load"]}]
+        code = {"nodes": {"f#Page": {"acts": acts}}}
+        got = routes.functions_of(code, {"/a": {"f#Page"}}, {"/a": {"row-7", "fold", "gone"}})
+        self.assertEqual(got["/a"], [
+            {"control": "", "open": True, "class": "", "function": "load", "file": "f"},
+            {"control": "gone", "unknown": ""},
+            {"control": "row-*", "class": "Store", "function": "open", "file": "f"}])
+
+
+    def test_the_controls_of_a_scan_are_those_of_every_device(self):
+        screen_list = importlib.import_module("list")
+        scan_file = {"devices": {device: {"complete": True, "routes": [
+            {"route": "/a", "controls": [{"control": name, "state": "", "kind": "ui"}], "unreached": [], "unnamed": 0}]}
+            for device, name in (("iphone", "save"), ("ipad", "more"))}}
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "discovery.json")
+            file.write_text(json.dumps(scan_file))
+            self.assertEqual(screen_list.scanned_controls(str(file)), {"/a": {"save", "more"}})
 
 
 class CompareTests(unittest.TestCase):
