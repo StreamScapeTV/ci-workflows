@@ -470,7 +470,7 @@ wrong signature or a compile error of the release build fails before the tests.
   build step of the same job it is refused.
 - **GitHub only:** an upload whose version check got no token fails; a signing identity that cannot be removed after the
   build step stops the tests and the publishing.
-- **Already released** is asked of Google Play before the build (nothing is built, the job passes) and again at the upload;
+- **Already released** or replaced is asked of Google Play before the build (nothing is built, the job passes) and again at the upload;
   App Store Connect is asked at the upload.
 - **Gradle:** the release builds `bundleRelease` and tests `testReleaseUnitTest`, or `testDebugUnitTest` where the project has no
   such task (Android Gradle Plugin 9 makes none by default). A gradle release on a machine uploads to Google Play too.
@@ -569,6 +569,9 @@ test:
   passes, "already released", before the build; the same code on another track, in a draft or only among the uploaded
   bundles is refused with the place. App Store Connect, after the build: on GitHub the same version and build passes; on a
   machine only Apple's "Redundant Binary Upload" answer that names this version and build passes.
+- **An older build that is ready last** does not replace a newer one on Google Play (CW#1356): with a higher version
+  code in a completed or staged release of the requested track, the job passes, "replaced by CODE", and
+  nothing is uploaded. A draft does not count: no tester has it. TestFlight keeps all builds.
 - **A first release:** releases stay completed releases. When Google refuses because the app was never published, the job
   fails with Google's message; do the first rollout once in Play Console. No draft is made.
 - **A review that is running** is never cancelled by an upload. Google Play refuses the release while it runs and the job
