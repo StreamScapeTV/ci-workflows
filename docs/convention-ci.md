@@ -314,11 +314,20 @@ wrap it come with it. Framework and pub packages are left out.
 A control is any function given to a parameter named `on…` (`onPressed`, `onTap`, a shared widget's `onPick`), or an
 action (it answers `void` or a `Future`) given under any name to a widget or helper of the project. It is
 followed through the methods of widgets and `State`s, local functions and helpers that take a `BuildContext`, up to the
-first method or function outside them. One that answers at once with a value (a formatter, a check) is not listed. A
+first method or function outside them, also one of an extension on a class that is no widget. One that answers at once
+with a value is not listed where the value is used (a formatter, a check); where it is thrown away (a statement, what a
+`void` callback answers) it is. A dynamic value given to an `on…` parameter is `unknown`. A
 class named `…Navigator`, `…Navigation` or `…Router` only navigates. Where a method is given a subclass or a static factory of an
 abstract class of the project, the function names it (`start(InviteUsers)`), so work that goes through one method stays
 apart. A method that takes a `BuildContext` is a helper, whoever owns it. The opening is `initState`, `didChangeDependencies`, `FutureBuilder.future` and
-`StreamBuilder.stream`. `--controls` takes the file of a scan (`SCREENSHOT_DISCOVERY`).
+`StreamBuilder.stream`, with the widget's `final answer = load();` fields that they read.
+
+What is loaded names the opening, not the loader: where a call of the opening is given a source (an object of a class of
+the project that holds a function answering a `Future` or a `Stream`), as an argument or as the object whose function is
+called (`source.load()`), the entry names that source instead of the call. A source is a top-level or static variable,
+function or constructor. One held in a field or a parameter is followed to where it is given, through any number of
+widgets and methods, and listed on the screens that give it; one that cannot be followed (a value from a map, a
+closure's parameter) is `unknown` with its place. A control that calls the loader keeps the loader's name. `--controls` takes the file of a scan (`SCREENSHOT_DISCOVERY`).
 
 Where the code cannot show the link, `tools/screenshots/sources.json` names it; a source is `<file>#<name>` or a file:
 

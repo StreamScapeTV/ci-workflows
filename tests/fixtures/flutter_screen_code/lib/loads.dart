@@ -1,0 +1,167 @@
+import 'package:flutter/widgets.dart';
+
+class Source {
+  const Source(this.load);
+
+  final Future<void> Function() load;
+}
+
+final orderList = Source(() async {});
+
+Source orderDetail(String id) => Source(() async {});
+
+abstract final class Sources {
+  static final tags = Source(() async {});
+}
+
+class Feed {
+  Stream<int> watch(Source source) => const Stream.empty();
+}
+
+final feed = Feed();
+
+/// A shared widget: it loads what it is given when it opens.
+class Shelf extends StatefulWidget {
+  const Shelf({super.key, required this.source});
+
+  final Source source;
+
+  @override
+  State<Shelf> createState() => _ShelfState();
+}
+
+class _ShelfState extends State<Shelf> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _watch();
+  }
+
+  void _watch() => feed.watch(widget.source).listen((_) {});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+}
+
+/// A shared widget around the other one: what it is given is passed on.
+class Framed extends StatelessWidget {
+  const Framed({super.key, required this.source});
+
+  final Source source;
+
+  @override
+  Widget build(BuildContext context) => Shelf(source: source);
+}
+
+/// It loads by what it is given, into a field that is first read by the builder.
+class Asked extends StatefulWidget {
+  const Asked({super.key, required this.source});
+
+  final Source source;
+
+  @override
+  State<Asked> createState() => _AskedState();
+}
+
+class _AskedState extends State<Asked> {
+  late final _answer = widget.source.load();
+
+  @override
+  Widget build(BuildContext context) =>
+      FutureBuilder(future: _answer, builder: (context, _) => const SizedBox());
+}
+
+class OrdersPage extends StatelessWidget {
+  const OrdersPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Shelf(source: orderList);
+}
+
+class OrderPage extends StatelessWidget {
+  const OrderPage(this.id, {super.key});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => Shelf(source: orderDetail(id));
+}
+
+class RecentPage extends StatefulWidget {
+  const RecentPage({super.key});
+
+  @override
+  State<RecentPage> createState() => _RecentPageState();
+}
+
+class _RecentPageState extends State<RecentPage> {
+  late final _own = orderList;
+
+  Widget _row(Source source) => Framed(source: source);
+
+  @override
+  Widget build(BuildContext context) =>
+      Column(children: [_row(_own), Asked(source: Sources.tags)]);
+}
+
+class LostPage extends StatelessWidget {
+  const LostPage(this.known, {super.key});
+
+  final Map<String, Source> known;
+
+  @override
+  Widget build(BuildContext context) => Shelf(source: known['x']!);
+}
+
+class Plot {}
+
+extension Digging on Plot {
+  Future<void> dig() async {}
+  int rows() => 1;
+}
+
+class Shed {
+  bool save() => true;
+  bool keep() => true;
+  int sweep() => 0;
+  String name() => '';
+  bool full() => false;
+}
+
+final shed = Shed();
+
+class ShedPage extends StatefulWidget {
+  const ShedPage({super.key, this.hook});
+
+  final dynamic hook;
+
+  @override
+  State<ShedPage> createState() => _ShedPageState();
+}
+
+class _ShedPageState extends State<ShedPage> {
+  var _saved = false;
+  var _title = '';
+
+  void _sweep() {
+    shed.sweep();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        GestureDetector(key: const ValueKey('save'), onTap: () => shed.save()),
+        GestureDetector(key: const ValueKey('keep'), onTap: shed.keep),
+        GestureDetector(key: const ValueKey('sweep'), onTap: _sweep),
+        GestureDetector(key: const ValueKey('dig'), onTap: () => Plot().dig()),
+        GestureDetector(
+            key: const ValueKey('rows'),
+            onTap: () => setState(() => _title = '${Plot().rows()}')),
+        GestureDetector(
+            key: const ValueKey('check'),
+            onTap: () {
+              if (shed.full()) setState(() => _saved = true);
+            }),
+        GestureDetector(key: const ValueKey('hook'), onTap: widget.hook),
+        Text(_saved ? _title : shed.name()),
+      ]);
+}

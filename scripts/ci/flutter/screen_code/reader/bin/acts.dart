@@ -13,35 +13,29 @@ class Does {
   final unknown = <String>{};
   final follow = <String>{};
   bool navigation = false;
+
+  /// A call that is given what it loads: its own name and what is given. Only the opening is named by the latter.
+  final loads = <({Set<String> loader, Does given})>[];
+
+  /// Variables whose value is what is loaded, by [_declared], with the place.
+  final params = <String, String>{};
 }
 
 /// One control, or with [open] what runs when the screen opens.
 class Act {
-  Act(this.at, {this.control = '', this.open = false});
+  Act(this.at, {this.control = '', this.open = false, this.site});
 
   final String control, at;
   final bool open;
+
+  /// The variable this act gives a value to; listed only where that variable is loaded.
+  final String? site;
   final does = Does();
 
-  /// With everything the followed bodies do; one that was not read cannot be followed.
-  Map<String, Object?> json() {
-    final all = Does();
-    final seen = <String>{};
-    final waiting = <Does>[does];
-    while (waiting.isNotEmpty) {
-      final from = waiting.removeLast();
-      all.functions.addAll(from.functions);
-      all.unknown.addAll(from.unknown);
-      all.navigation |= from.navigation;
-      for (final key in from.follow) {
-        if (!seen.add(key)) continue;
-        if (bodies[key] case final body?) {
-          waiting.add(body);
-        } else {
-          all.unknown.add(at);
-        }
-      }
-    }
+  /// Null for a value that nothing loads.
+  Map<String, Object?>? json() {
+    if (site != null && !_loaded.contains(site)) return null;
+    final all = _all(does, open, at);
     return {
       'control': control,
       if (open) 'open': true,
@@ -52,8 +46,71 @@ class Act {
   }
 }
 
-/// The bodies that may be followed, by [_key].
+/// With everything the followed bodies do; one that was not read cannot be followed. [Does.params] of the result are
+/// the variables that are named where they are given.
+Does _all(Does start, bool open, String at) {
+  final all = Does();
+  final seen = <String>{};
+  final waiting = <Does>[start];
+  void follow(String key) {
+    if (!seen.add(key)) return;
+    if (bodies[key] case final body?) {
+      waiting.add(body);
+    } else {
+      all.unknown.add(at);
+    }
+  }
+
+  while (waiting.isNotEmpty) {
+    final from = waiting.removeLast();
+    all.functions.addAll(from.functions);
+    all.unknown.addAll(from.unknown);
+    all.navigation |= from.navigation;
+    from.follow.forEach(follow);
+    for (final load in from.loads) {
+      if (open) {
+        waiting.add(load.given);
+      } else {
+        all.functions.addAll(load.loader);
+      }
+    }
+    for (final MapEntry(:key, value: place) in from.params.entries) {
+      final value = '=$key';
+      if (bodies.containsKey(value)) {
+        follow(value);
+      } else if (sites.containsKey(key)) {
+        all.params[key] = place;
+      } else {
+        all.unknown.add(place);
+      }
+    }
+  }
+  return all;
+}
+
+/// The bodies that may be followed, by [_key]; with a leading `=` what a variable or method gives as its value.
 final bodies = <String, Does>{};
+
+/// Where a variable that says what to load is given a value, by [_declared].
+final sites = <String, List<Act>>{};
+
+/// The variables that are loaded when a screen opens, also through others.
+final _loaded = <String>{};
+
+/// From the openings back to where the loaded values are given; call once, after every file was read.
+void findLoaded(Iterable<Act> acts) {
+  final waiting = <String>[
+    for (final act in acts)
+      if (act.open && act.site == null) ..._all(act.does, true, act.at).params.keys,
+  ];
+  while (waiting.isNotEmpty) {
+    final key = waiting.removeLast();
+    if (!_loaded.add(key)) continue;
+    for (final act in sites[key] ?? const <Act>[]) {
+      waiting.addAll(_all(act.does, true, act.at).params.keys);
+    }
+  }
+}
 
 const _opening = {'initState', 'didChangeDependencies'};
 
@@ -103,6 +160,156 @@ String _key(Element element, String unit) {
   return '$file:${base.firstFragment.nameOffset}';
 }
 
+/// An object of the project that holds the function that loads: it says what a shared loader loads.
+bool _isSource(DartType? type) {
+  if (type is! InterfaceType || _path(type.element) == null || _isUi(type.element)) {
+    return false;
+  }
+  return [type, ...type.allSupertypes].any((each) => each.element.fields.any((field) {
+        final held = field.type;
+        return !field.isStatic &&
+            held is FunctionType &&
+            (held.returnType.isDartAsyncFuture || held.returnType.isDartAsyncStream);
+      }));
+}
+
+/// A variable by where it is declared: the same in every file that names it.
+String _declared(Element element) {
+  final base = element.baseElement;
+  return '${_path(base)}:${base.firstFragment.nameOffset}';
+}
+
+/// What [value] gives, into [into]: the names of functions, statics and constructors of the project, variables that are
+/// named where they get their value, or [at] as unknown.
+void give(Expression value, Does into, String at) {
+  void named(Element? element) {
+    var found = element?.baseElement;
+    var isStatic = false;
+    if (found is PropertyAccessorElement) {
+      isStatic = found.isStatic;
+      // A getter somebody wrote has no variable of its own.
+      if (found.isOriginDeclaration && !isStatic) {
+        _isUi(found.enclosingElement) ? into.follow.add('=${_declared(found)}') : into.unknown.add(at);
+        return;
+      }
+      if (!found.isOriginDeclaration) found = found.variable;
+    }
+    final owner = found?.enclosingElement;
+    final file = found == null ? null : _path(found);
+    if (found == null || file == null) {
+      into.unknown.add(at);
+    } else if (found is FieldElement && !found.isStatic || found is LocalVariableElement || found is FormalParameterElement) {
+      into.params[_declared(found)] = at;
+    } else if (owner is LibraryElement) {
+      into.functions.add('$file#${found.name}');
+    } else if (owner is InstanceElement && (isStatic || found is FieldElement)) {
+      into.functions.add('$file#${owner.name}.${found.name}');
+    } else {
+      into.unknown.add(at);
+    }
+  }
+
+  switch (value) {
+    case NullLiteral():
+      break;
+    case ParenthesizedExpression(:final expression):
+      give(expression, into, at);
+    case PostfixExpression(:final operand) when value.operator.lexeme == '!':
+      give(operand, into, at);
+    case AsExpression(:final expression):
+      give(expression, into, at);
+    case ConditionalExpression(:final thenExpression, :final elseExpression):
+      give(thenExpression, into, at);
+      give(elseExpression, into, at);
+    case BinaryExpression(:final leftOperand, :final rightOperand) when value.operator.lexeme == '??':
+      give(leftOperand, into, at);
+      give(rightOperand, into, at);
+    case SwitchExpression(:final cases):
+      for (final each in cases) {
+        give(each.expression, into, at);
+      }
+    case SimpleIdentifier(:final element):
+      named(element);
+    case PrefixedIdentifier(:final identifier):
+      named(identifier.element);
+    case PropertyAccess(:final propertyName):
+      named(propertyName.element);
+    case InstanceCreationExpression(:final constructorName):
+      final made = constructorName.element?.baseElement;
+      final of = made?.enclosingElement;
+      final file = of == null ? null : _path(of);
+      if (file == null) {
+        into.unknown.add(at);
+      } else {
+        final name = constructorName.name?.name;
+        into.functions.add(name == null ? '$file#${of!.name}' : '$file#${of!.name}.$name');
+      }
+    case MethodInvocation(:final methodName):
+      final method = methodName.element?.baseElement;
+      final owner = method?.enclosingElement;
+      final file = method == null ? null : _path(method);
+      if (method is! ExecutableElement || file == null) {
+        into.unknown.add(at);
+      } else if (_isUi(owner)) {
+        // A widget's own helper: what it answers.
+        into.follow.add('=${_declared(method)}');
+      } else {
+        final of = owner is InstanceElement ? '${owner.name}.' : '';
+        into.functions.add('$file#$of${method.name}');
+      }
+    default:
+      into.unknown.add(at);
+  }
+}
+
+/// The variable an argument gives its value to: of a constructor the field of that name, else the parameter.
+String? _takes(Argument argument) {
+  final parameter = argument.correspondingParameter?.baseElement;
+  if (parameter == null || _path(parameter) == null) return null;
+  if (!_isSource(argument.correspondingParameter!.type)) return null;
+  if (argument.parent?.parent case InstanceCreationExpression(:final staticType)) {
+    if (staticType is InterfaceType) {
+      for (final type in [staticType, ...staticType.allSupertypes]) {
+        final field = type.element.getField(parameter.name ?? '');
+        if (field != null) return _declared(field);
+      }
+    }
+  }
+  return _declared(parameter);
+}
+
+/// A value that nothing uses: a statement, a part of a cascade, or what a `void` callback answers.
+bool _isThrown(Expression node) {
+  final parent = node.parent;
+  switch (parent) {
+    case ExpressionStatement() || CascadeExpression():
+      return true;
+    case ParenthesizedExpression():
+      return _isThrown(parent);
+    case ConditionalExpression() when parent.condition != node:
+      return _isThrown(parent);
+    case ExpressionFunctionBody(parent: final MethodDeclaration method):
+      return method.returnType?.type is VoidType;
+    case ExpressionFunctionBody(parent: final FunctionExpression closure):
+      return switch (closure.parent) {
+        FunctionDeclaration(:final returnType) => returnType?.type is VoidType,
+        VariableDeclaration(:final declaredFragment) => _answersNothing(declaredFragment?.element.type),
+        _ => _answersNothing(_wanted(closure)),
+      };
+    default:
+      return false;
+  }
+}
+
+/// The type of the parameter that [node] is given to.
+DartType? _wanted(Expression node) => switch (node.parent) {
+      NamedArgument(:final correspondingParameter) => correspondingParameter?.type,
+      ArgumentList() => node.correspondingParameter?.type,
+      _ => null,
+    };
+
+bool _answersNothing(DartType? type) => type is FunctionType && type.returnType is VoidType;
+
 /// A function that does something and answers nothing at once: no builder, formatter or check.
 bool _isAction(DartType type) =>
     type is FunctionType &&
@@ -111,8 +318,10 @@ bool _isAction(DartType type) =>
 /// A function given to a parameter named `on…`, or an action given to a widget or helper of the project under any name.
 bool _isControl(Argument argument) {
   final parameter = argument.correspondingParameter;
-  if (argument.argumentExpression.staticType is! FunctionType) return false;
   final named = _callbackName.hasMatch(parameter?.name ?? '');
+  if (argument.argumentExpression.staticType is! FunctionType && !_isDynamic(argument)) {
+    return false;
+  }
   switch (argument.parent?.parent) {
     case InstanceCreationExpression(:final constructorName):
       final of = constructorName.element?.enclosingElement;
@@ -131,6 +340,15 @@ bool _isControl(Argument argument) {
     default:
       return false;
   }
+}
+
+/// A dynamic value where a callback is wanted: what it calls cannot be seen.
+bool _isDynamic(Argument argument) {
+  final parameter = argument.correspondingParameter;
+  final wanted = parameter?.type;
+  return argument.argumentExpression.staticType is DynamicType &&
+      _callbackName.hasMatch(parameter?.name ?? '') &&
+      (wanted is FunctionType || wanted is DynamicType || (wanted?.isDartCoreFunction ?? false));
 }
 
 /// In a repository or service a callback is no control: only a widget's code, or a top-level function, has them.
@@ -218,12 +436,26 @@ class Calls extends RecursiveAstVisitor<void> {
     if (node.inDeclarationContext()) return;
     var element = node.element?.baseElement;
     if (element is GetterElement) element = element.variable;
+    // `late final answer = load();` runs when a builder first reads it.
+    if (element is FieldElement && element.hasInitializer && _isUi(element.enclosingElement) &&
+        (element.type.isDartAsyncFuture || element.type.isDartAsyncStream)) {
+      does.follow.add(_key(element, unit));
+    }
     switch (element) {
       case ExecutableElement()
           when element is! ConstructorElement &&
               element is! PropertyAccessorElement:
         final parent = node.parent;
-        _call(element, parent is MethodInvocation && parent.methodName == node ? parent.argumentList : null);
+        if (parent is MethodInvocation && parent.methodName == node) {
+          _call(element, arguments: parent.argumentList, thrown: _isThrown(parent));
+        } else {
+          // Torn off: thrown away is what a `void` callback gets from it.
+          final whole = parent is PrefixedIdentifier && parent.identifier == node ||
+                  parent is PropertyAccess && parent.propertyName == node
+              ? parent! as Expression
+              : node;
+          _call(element, thrown: _answersNothing(_wanted(whole)));
+        }
       case VariableElement(type: FunctionType()):
         _stored(element);
     }
@@ -245,10 +477,60 @@ class Calls extends RecursiveAstVisitor<void> {
         node.realTarget?.staticType is DynamicType) {
       does.unknown.add(at);
     }
-    super.visitMethodInvocation(node);
+    // `source.load(reader)` on a method nobody wrote as one: the object says what is loaded.
+    final object = node.methodName.element is MethodElement ? null : node.realTarget;
+    _loading(object, node.argumentList, () => _name(node.methodName),
+        () => super.visitMethodInvocation(node), [node.target, node.typeArguments]);
   }
 
-  void _call(ExecutableElement element, [ArgumentList? arguments]) {
+  /// `widget.source.load()`, where `load` is a field that holds a function.
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    final (object, name) = switch (node.function) {
+      PropertyAccess(:final realTarget, :final propertyName) => (realTarget, propertyName),
+      PrefixedIdentifier(:final prefix, :final identifier) => (prefix, identifier),
+      _ => (null, null),
+    };
+    _loading(object, node.argumentList, () => _name(name!),
+        () => super.visitFunctionExpressionInvocation(node), [object, node.typeArguments]);
+  }
+
+  /// What the called name stands for, without its arguments.
+  Does _name(SimpleIdentifier name) {
+    final called = Does();
+    Calls(called, unit, at).visitSimpleIdentifier(name);
+    return called;
+  }
+
+  /// A call that is given a source, as its [object] or an argument, loads: [called] is what it is named by else.
+  void _loading(Expression? object, ArgumentList arguments, Does Function() called, void Function() plain,
+      List<AstNode?> rest) {
+    final given = Does();
+    for (final value in [
+      ?object,
+      for (final argument in arguments.arguments) argument.argumentExpression,
+    ]) {
+      if (_isSource(value.staticType)) give(value, given, at);
+    }
+    if (given.functions.isEmpty && given.params.isEmpty && given.follow.isEmpty && given.unknown.isEmpty) {
+      plain();
+      return;
+    }
+    final loader = called();
+    does.follow.addAll(loader.follow);
+    does.navigation |= loader.navigation;
+    does.unknown.addAll(loader.unknown);
+    // A widget's own method is followed; what it loads is found inside it.
+    if (loader.functions.isNotEmpty) {
+      does.loads.add((loader: loader.functions, given: given));
+    }
+    for (final part in rest) {
+      part?.accept(this);
+    }
+    arguments.accept(this);
+  }
+
+  void _call(ExecutableElement element, {ArgumentList? arguments, bool thrown = false}) {
     if (_isLocal(element)) {
       does.follow.add(_key(element, unit));
       return;
@@ -268,12 +550,11 @@ class Calls extends RecursiveAstVisitor<void> {
       // A widget's own method, or a helper that shows something.
       does.follow.add(_key(element, unit));
     } else if (owner is InstanceElement) {
-      if (owner is! ExtensionElement &&
-          !_ofData.contains(element.name) &&
-          !_isValue(element.returnType)) {
+      if (!_ofData.contains(element.name) &&
+          (thrown || !_isValue(element.returnType))) {
         does.functions.add('$file#${owner.name}.${element.name}${_given(arguments)}');
       }
-    } else if (!_isValue(element.returnType)) {
+    } else if (thrown || !_isValue(element.returnType)) {
       does.functions.add('$file#${element.name}');
     }
   }
@@ -321,8 +602,32 @@ class Bodies extends RecursiveAstVisitor<void> {
     );
   }
 
+  /// What [element] gives as its value, for a shared loader that loads it.
+  void _value(Element element, Expression value) {
+    final at = '${relative(unit)}:${line(value.offset)}';
+    give(value, bodies.putIfAbsent('=${_declared(element)}', Does.new), at);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    var written = node.writeElement?.baseElement;
+    if (written is SetterElement && !written.isOriginDeclaration) written = written.variable;
+    if ((written is FieldElement || written is LocalVariableElement) && _isSource(node.writeType)) {
+      _value(written!, node.rightHandSide);
+    }
+    super.visitAssignmentExpression(node);
+  }
+
   @override
   void visitMethodDeclaration(MethodDeclaration node) {
+    final element = node.declaredFragment?.element;
+    if (element != null && _isSource(element.returnType)) {
+      final answers = Answers();
+      node.body.accept(answers);
+      for (final answer in answers.found) {
+        _value(element, answer);
+      }
+    }
     _take(node.declaredFragment?.element, node.body);
     super.visitMethodDeclaration(node);
   }
@@ -379,16 +684,36 @@ class Bodies extends RecursiveAstVisitor<void> {
   void visitVariableDeclaration(VariableDeclaration node) {
     final element = node.declaredFragment?.element;
     final initializer = node.initializer;
-    if (element != null &&
-        initializer != null &&
-        element is LocalVariableElement &&
-        element.type is FunctionType) {
+    if (element != null && initializer != null && _isSource(element.type)) {
+      _value(element, initializer);
+    }
+    final runs = element is LocalVariableElement && element.type is FunctionType ||
+        element is FieldElement &&
+            _isUi(element.enclosingElement) &&
+            (element.type.isDartAsyncFuture || element.type.isDartAsyncStream);
+    if (element != null && initializer != null && runs) {
       final at = '${relative(unit)}:${line(node.offset)}';
       final does = bodies.putIfAbsent(_key(element, unit), Does.new);
       Calls(does, unit, at).value(initializer);
     }
     super.visitVariableDeclaration(node);
   }
+}
+
+/// What a body returns; a closure inside it returns for itself.
+class Answers extends RecursiveAstVisitor<void> {
+  final found = <Expression>[];
+
+  @override
+  void visitExpressionFunctionBody(ExpressionFunctionBody node) => found.add(node.expression);
+
+  @override
+  void visitReturnStatement(ReturnStatement node) {
+    if (node.expression case final answer?) found.add(answer);
+  }
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {}
 }
 
 /// The controls and the opening calls of one declaration, into [into].
@@ -431,6 +756,12 @@ class Acts extends RecursiveAstVisitor<void> {
     };
     for (final argument in node.arguments) {
       final name = argument.correspondingParameter?.name;
+      if (_takes(argument) case final taken?) {
+        final given = Act('${relative(unit)}:${line(argument.offset)}', open: true, site: taken);
+        give(argument.argumentExpression, given.does, given.at);
+        into.add(given);
+        sites.putIfAbsent(taken, () => []).add(given);
+      }
       final Act act;
       if (_isControl(argument)) {
         act = _act(argument, control: _controlName(node.parent));
@@ -440,6 +771,7 @@ class Acts extends RecursiveAstVisitor<void> {
       } else {
         continue;
       }
+      if (_isDynamic(argument)) act.does.unknown.add(act.at);
       Calls(act.does, unit, act.at).value(argument.argumentExpression);
     }
     super.visitArgumentList(node);

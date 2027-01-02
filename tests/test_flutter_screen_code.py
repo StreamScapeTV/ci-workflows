@@ -18,7 +18,7 @@ COMPARE = ROOT / "scripts/ci/screen_code.py"
 APP = ROOT / "tests/fixtures/flutter_screen_code"
 MISSING = not shutil.which("flutter") and not os.environ.get("REQUIRE_FLUTTER")
 SCREENS = ["/plants", "/tools", "/tools/[tool]", "/lists/pots", "/lists/hoses", "/garden", "/water", "/beds",
-           "/menu", "/jobs"]
+           "/menu", "/jobs", "/orders", "/order", "/recent", "/lost", "/shed"]
 
 
 @unittest.skipIf(MISSING, "no flutter on PATH")
@@ -94,6 +94,26 @@ class ScreenCodeTests(unittest.TestCase):
         self.assertEqual([(entry["control"], entry["class"], entry["function"]) for entry in functions["/jobs"]],
                          [("mow", "Jobs", "start(Mow)"), ("rake", "Jobs", "start(Jobs.rake)")])
         self.assertEqual(functions["/plants"], [])
+
+    def loaded(self, route):
+        return [(entry["class"], entry["function"]) for entry in self.first["functions"][route] if entry.get("open")]
+
+    def test_what_a_screen_loads_is_named_by_what_is_loaded_not_by_the_shared_loader(self):
+        self.assertEqual(self.loaded("/orders"), [("", "orderList")])
+        self.assertEqual(self.loaded("/order"), [("", "orderDetail")])
+        # Through a wrapper, a method and a field, and by a widget that loads it itself.
+        self.assertEqual(sorted(self.loaded("/recent")), [("", "orderList"), ("Sources", "tags")])
+        # The same source is the same function on both screens.
+        self.assertIn(self.first["functions"]["/orders"][0], self.first["functions"]["/recent"])
+        [lost] = self.first["functions"]["/lost"]
+        self.assertEqual((lost["open"], lost["unknown"].split(":")[0]), (True, "lib/loads.dart"))
+
+    def test_nothing_the_controls_call_is_left_out_silently(self):
+        shed = {entry["control"]: entry.get("function", "unknown") for entry in self.first["functions"]["/shed"]}
+        # An answer thrown away is work; one that is used (rows, full, name) is none.
+        self.assertEqual(shed, {"save": "save", "keep": "keep", "sweep": "sweep", "dig": "dig", "hook": "unknown"})
+        [hook] = [entry for entry in self.first["functions"]["/shed"] if entry["control"] == "hook"]
+        self.assertEqual(hook["unknown"].split(":")[0], "lib/loads.dart")
 
     def test_z_a_change_selects_the_screens_that_use_it_and_removed_code_is_found_in_the_list_before(self):
         pages = self.app / "lib/pages.dart"

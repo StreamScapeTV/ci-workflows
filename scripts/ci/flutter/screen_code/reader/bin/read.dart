@@ -341,13 +341,14 @@ Future<void> main(List<String> arguments) async {
       if (unit is ResolvedUnitResult) read(unit);
     }
   }
+  findLoaded(nodes.values.expand((node) => node.acts));
   File(arguments[1]).writeAsStringSync(jsonEncode({
     'nodes': {
       for (final entry in nodes.entries)
         entry.key: {
           'lines': entry.value.lines,
           'uses': entry.value.uses.toList()..sort(),
-          'acts': [for (final act in entry.value.acts) act.json()],
+          'acts': [for (final act in entry.value.acts) ?act.json()],
         },
     },
     'routes': routes,
