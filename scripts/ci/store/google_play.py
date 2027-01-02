@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 API = "https://androidpublisher.googleapis.com"
 TOKEN = "https://oauth2.googleapis.com/token"
@@ -24,6 +25,7 @@ PICTURES = {"icon": "icon", "feature_graphic": "featureGraphic", "screenshots_ph
 COMMIT = "changesInReviewBehavior=ERROR_IF_IN_REVIEW"
 DRAFT = f"changesNotSentForReview=true&{COMMIT}"
 NO_PICTURES = "Agent State holds a text and no pictures for it: upload them with work store picture."
+AT_ONCE = 8  # languages whose pictures are uploaded at the same time
 BY_HAND = "Google has no way for a program: an agent in the browser, or the owner."
 
 
@@ -154,13 +156,21 @@ class GooglePlay:
                 self.call("PATCH", f"{edit}/details", {"contactWebsite": row["value"]})
         for language, listing in changed.items():
             self.call("PUT", f"{edit}/listings/{urllib.parse.quote(language)}", listing)
+        languages = {}
         for row in rows:
             if row["field"] in PICTURES:
-                place = self.pictures(edit, row["language"] or details["defaultLanguage"], row["field"])
-                self.call("DELETE", place)
-                for picture in row["value"]:
-                    with open(picture["path"], "rb") as file:
-                        self.call("POST", f"{place}?uploadType=media", file.read(), "image/png", "/upload")
+                languages.setdefault(row["language"] or details["defaultLanguage"], []).append(row)
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            list(pool.map(lambda language: self.upload(edit, language, languages[language]), languages))
+
+    def upload(self, edit: str, language: str, rows: list) -> None:
+        """The pictures of one language, one after another: Google keeps the order they arrive in."""
+        for row in rows:
+            place = self.pictures(edit, language, row["field"])
+            self.call("DELETE", place)
+            for picture in row["value"]:
+                with open(picture["path"], "rb") as file:
+                    self.call("POST", f"{place}?uploadType=media", file.read(), "image/png", "/upload")
 
 
 def plain(text: str | None) -> str:

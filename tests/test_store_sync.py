@@ -91,6 +91,41 @@ class GooglePlayTests(unittest.TestCase):
         self.assertEqual(google.live["listings"]["de-DE"]["fullDescription"], "Text")
         self.assertEqual(google.commits, ["changesNotSentForReview=true&changesInReviewBehavior=ERROR_IF_IN_REVIEW"])
 
+    def test_the_pictures_of_every_language_keep_their_order(self):
+        google = Google()
+        folder = Path(self.enterContext(sync.tempfile.TemporaryDirectory()))
+        languages = [f"l{n}" for n in range(12)]
+        google.live["listings"].update({name: {"language": name} for name in languages})
+        rows = []
+        for name in languages:
+            for field in ("screenshots_phone", "screenshots_tablet_7"):
+                wanted = []
+                for n in range(4):
+                    body = f"{name} {field} {n}".encode()
+                    (folder / f"{name}-{field}-{n}").write_bytes(body)
+                    wanted.append({"file": "a.png", "sha256": sync.hashlib.sha256(body).hexdigest(), "path": str(folder / f"{name}-{field}-{n}")})
+                rows.append(row(field, wanted, name))
+        out = self.run_rows(google, rows, True)
+        self.assertEqual(set(self.did(out)), {"changed"})
+        self.assertEqual(len(google.commits), 1)
+
+    def test_a_refused_picture_saves_nothing(self):
+        google = Google()
+        google.live["listings"]["de-DE"] = {"language": "de-DE"}
+        path = Path(self.enterContext(sync.tempfile.TemporaryDirectory())) / "a.png"
+        path.write_bytes(b"picture")
+        wanted = [{"file": "a.png", "sha256": sync.hashlib.sha256(b"picture").hexdigest(), "path": str(path)}]
+
+        def refusing(method, url, body, headers):
+            if method == "POST" and "/de-DE/" in url:
+                raise google_play.Refused("Google Play answered 400: too large")
+            return google(method, url, body, headers)
+
+        out = self.run_rows(refusing, [row("screenshots_phone", wanted), row("screenshots_phone", wanted, "de-DE")], True)
+        self.assertEqual(self.did(out), ["cannot", "cannot"])
+        self.assertIn("too large. Nothing was saved.", out["note"])
+        self.assertEqual((google.commits, google.live["images"]), ([], {}))
+
     def test_changes_go_for_review_only_when_asked(self):
         google = Google()
         self.assertEqual(self.did(self.run_rows(google, [row("short_description", "New")], True, True)), ["changed"])
