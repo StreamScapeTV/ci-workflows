@@ -235,6 +235,8 @@ class WalkLabTest(unittest.TestCase):
                          ["xcrun simctl uninstall UDID-1 com.example.app",
                           "xcrun simctl install UDID-1 build/ios/iphonesimulator/Runner.app"])
         self.assertEqual(box.calls("xcrun simctl launch"), ["xcrun simctl launch UDID-1 com.example.app"])
+        # only waits: booting is agent-client's, and refused in a job (-b)
+        self.assertEqual(box.calls("xcrun simctl bootstatus"), ["xcrun simctl bootstatus UDID-1"])
         self.assertEqual(box.facts.read_text().splitlines(), [
             "App com.example.app (ios), installed fresh and open on device UDID-1",
             "App dev.example.app (android), installed fresh and open on device emulator-5554"])
