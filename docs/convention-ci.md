@@ -37,6 +37,8 @@ Status: accepted by the owner (22 Dec 2026). This design replaces the earlier Py
   sets `concurrency`.
 - **Override:** a project's tracked executable `.ci/<stage>.sh` replaces the standard script of that stage.
 - **Scripts ref:** `scripts/ci` is checked out at `options.ci_scripts_ref` when it is given, else at the workflow's own commit.
+- **Java of Gradle:** `options.java_version`, else 25, on a GitHub runner and on a machine of our own (`scripts/ci/java.sh`).
+  A machine without it says so in the log and uses its own Java.
 
 ## Report lines (Agent State NS-37.6 to 37.8)
 

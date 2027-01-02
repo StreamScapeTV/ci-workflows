@@ -5,6 +5,7 @@
 set -euo pipefail
 kind=gradle
 p="$(cd "$(dirname "$0")/../publish" && pwd)"
+. "${p}/../java.sh"
 . "${p}/release-part.sh"
 
 build_gradle() {

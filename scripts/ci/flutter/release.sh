@@ -15,7 +15,7 @@
 set -euo pipefail
 kind=flutter; part="${1:-}"
 here="$(cd "$(dirname "$0")" && pwd)"; p="${here}/../publish"; t="${CI_PRODUCT_TARGET:-android}"; d="${CI_OUT:?}/dist"; n="$(basename "$(git remote get-url origin 2>/dev/null || pwd)" .git | tr 'A-Z_' 'a-z-')"
-. "${p}/release-part.sh"; . "${p}/release-steps.sh"; [[ -z "${CI_RELEASE_CHECK:-}" ]] || start_release_check
+. "${here}/../java.sh"; . "${p}/release-part.sh"; . "${p}/release-steps.sh"; [[ -z "${CI_RELEASE_CHECK:-}" ]] || start_release_check
 b="$(printf '%s' "${CI_OPTIONS_JSON:-}" | jq -r '.build_number // empty' 2>/dev/null || true)"; [[ "${CI_VERSION}" != *_* ]] || { b="${b:-${CI_VERSION##*_}}"; CI_BUILD_NUMBER="${CI_BUILD_NUMBER:-${b}}"; CI_VERSION="${CI_VERSION%_*}"; }; v=(--release --build-name "${CI_VERSION}" --build-number "${CI_BUILD_NUMBER}"); export CI_ALTOOL_TYPE="${t}" CI_EXPORT_OPTIONS="${t}/ExportOptions.plist"; mkdir -p "${d}"
 export CI_PRODUCT_TARGET="${t}" CI_VERSION CI_BUILD_NUMBER; load_release_settings
 flutter pub get; source "${p}/dart-defines.sh"
