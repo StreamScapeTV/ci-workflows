@@ -317,8 +317,14 @@ Where the code cannot show the link, `tools/screenshots/sources.json` names it; 
 A route without a source, a source the code does not have and an entry for a route the app does not have each print a
 `FAIL` line; the exit status is 1 and the list is still written.
 
-Not seen: a class chosen at run time behind an interface (an implementation put in at the app's root), and files that are
-not Dart, which the comparison lists as `unused`.
+Not seen, so the project names it:
+
+- a class chosen at run time behind an interface (a device's or a demo's implementation put in at the app's root, a
+  module's card on the home page);
+- the frame around a route whose path the app joins at run time (`"/m/*": ["<frame>"]`);
+- the app's root and theme, when no page uses them itself (`all`).
+
+Files that are not Dart are listed as `unused` by the comparison.
 
 ## Quality stage
 
