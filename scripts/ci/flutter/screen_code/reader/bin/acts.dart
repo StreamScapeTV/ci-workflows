@@ -489,9 +489,14 @@ class Calls extends RecursiveAstVisitor<void> {
     final (object, name) = switch (node.function) {
       PropertyAccess(:final realTarget, :final propertyName) => (realTarget, propertyName),
       PrefixedIdentifier(:final prefix, :final identifier) => (prefix, identifier),
+      final SimpleIdentifier local => (null, local),
       _ => (null, null),
     };
-    _loading(object, node.argumentList, () => _name(name!),
+    if (name == null) {
+      super.visitFunctionExpressionInvocation(node);
+      return;
+    }
+    _loading(object, node.argumentList, () => _name(name),
         () => super.visitFunctionExpressionInvocation(node), [object, node.typeArguments]);
   }
 

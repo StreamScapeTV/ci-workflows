@@ -165,3 +165,9 @@ class _ShedPageState extends State<ShedPage> {
         Text(_saved ? _title : shed.name()),
       ]);
 }
+
+/// A source given to a function that has no name of its own must not stop the reader.
+Future<void> apply(Future<void> Function(Source) run, bool other) async {
+  await run(orderList);
+  await (other ? run : run)(orderList);
+}
