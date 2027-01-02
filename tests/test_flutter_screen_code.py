@@ -106,8 +106,8 @@ class ScreenCodeTests(unittest.TestCase):
         # The same source is the same function on both screens.
         self.assertIn(self.first["functions"]["/orders"][0], self.first["functions"]["/recent"])
         # A widget that is given how to load, not what: what is given there is followed the same way.
-        self.assertEqual(sorted(self.loaded("/viewed")), [("", "orderDetail"), ("Digging", "dig")])
-        self.assertEqual(len(self.first["functions"]["/viewed"]), 2)
+        self.assertEqual(sorted(self.loaded("/viewed")), [("", "orderDetail"), ("Digging", "dig"), ("Feed", "pull")])
+        self.assertEqual(len(self.first["functions"]["/viewed"]), 3)
         [lost] = self.first["functions"]["/lost"]
         self.assertEqual((lost["open"], lost["unknown"].split(":")[0]), (True, "lib/loads.dart"))
 

@@ -16,6 +16,7 @@ abstract final class Sources {
 
 class Feed {
   Stream<int> watch(Source source) => const Stream.empty();
+  Future<void> pull() async {}
 }
 
 final feed = Feed();
@@ -221,5 +222,10 @@ class ViewedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      Column(children: [Viewed(orderDetail('2')), Once(load: Plot().dig)]);
+      Column(children: [
+        Viewed(orderDetail('2')),
+        Once(load: Plot().dig),
+        // Made in place: named by what it loads with, not by its class.
+        Shelf(source: Source(() => feed.pull())),
+      ]);
 }

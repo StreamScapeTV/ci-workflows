@@ -237,7 +237,21 @@ void give(Expression value, Does into, String at) {
       named(identifier.element);
     case PropertyAccess(:final propertyName):
       named(propertyName.element);
-    case InstanceCreationExpression(:final constructorName):
+    case InstanceCreationExpression(:final constructorName, :final argumentList):
+      // A source made in place is named by what it loads with.
+      final loads = Does();
+      final unit = (value.root as CompilationUnit).declaredFragment!.source.fullName;
+      for (final argument in argumentList.arguments) {
+        if (_loadsBy(argument.correspondingParameter?.type ?? argument.argumentExpression.staticType!)) {
+          Calls(loads, unit, at).value(argument.argumentExpression);
+        }
+      }
+      if (loads.functions.isNotEmpty || loads.follow.isNotEmpty) {
+        into.functions.addAll(loads.functions);
+        into.follow.addAll(loads.follow);
+        into.unknown.addAll(loads.unknown);
+        return;
+      }
       final made = constructorName.element?.baseElement;
       final of = made?.enclosingElement;
       final file = of == null ? null : _path(of);
