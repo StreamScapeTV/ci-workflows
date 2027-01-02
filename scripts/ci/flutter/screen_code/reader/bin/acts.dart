@@ -260,8 +260,11 @@ class Calls extends RecursiveAstVisitor<void> {
       // Followed where it is given.
     } else if (element is FormalParameterElement ||
         (element is FieldElement && _isUi(owner))) {
-      // An action is followed where it is given; a closure's own parameter is given by nobody.
-      if (!_isAction(element.type) || owner?.name == null) does.unknown.add(at);
+      // One that answers a value is nothing the app does. An action is followed where it is given, but a closure's
+      // own parameter is given by nobody.
+      final type = element.type as FunctionType;
+      if (_isValue(type.returnType)) return;
+      if (!_isAction(type) || owner?.name == null) does.unknown.add(at);
     } else if (element is LocalVariableElement) {
       does.follow.add(_key(element, unit));
     } else if (_path(element) case final file?) {
