@@ -45,5 +45,7 @@ class PruneTile extends StatelessWidget {
   final Future<void> Function() prune;
 
   @override
-  Widget build(BuildContext context) => GestureDetector(onTap: () => prune());
+  Widget build(BuildContext context) => GestureDetector(onTap: () {
+        if (prune case final run) run();
+      });
 }

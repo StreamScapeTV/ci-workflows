@@ -301,6 +301,22 @@ class Bodies extends RecursiveAstVisitor<void> {
     super.visitFunctionDeclaration(node);
   }
 
+  /// `if (field case final run?)`: calling `run` calls what the field holds.
+  @override
+  void visitIfStatement(IfStatement node) {
+    var pattern = node.caseClause?.guardedPattern.pattern;
+    if (pattern is NullCheckPattern) pattern = pattern.pattern;
+    if (pattern is DeclaredVariablePattern) {
+      final element = pattern.declaredFragment?.element;
+      if (element != null && element.type is FunctionType) {
+        final at = '${relative(unit)}:${line(node.offset)}';
+        final does = bodies.putIfAbsent(_key(element, unit), Does.new);
+        Calls(does, unit, at).value(node.expression);
+      }
+    }
+    super.visitIfStatement(node);
+  }
+
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
     final element = node.declaredFragment?.element;
