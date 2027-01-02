@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,16 +40,19 @@ class Stopped(Exception):
 
 def fetch(rows: list, folder: Path) -> None:
     """The pictures of the rows that may be saved, with their checksums (Apple compares by MD5)."""
-    for row in rows:
-        for picture in row["value"] if isinstance(row["value"], list) else []:
-            with urllib.request.urlopen(picture["url"], timeout=60) as answer:
-                body = answer.read()
-            if hashlib.sha256(body).hexdigest() != picture["sha256"]:
-                raise Stopped(f"{picture['file']} is not the picture Agent State names")
-            path = folder / picture["sha256"] / Path(picture["file"]).name
-            path.parent.mkdir(exist_ok=True)
-            path.write_bytes(body)
-            picture.update(path=str(path), md5=hashlib.md5(body, usedforsecurity=False).hexdigest())
+    with ThreadPoolExecutor(google_play.AT_ONCE) as pool:
+        list(pool.map(lambda picture: load(picture, folder), [p for row in rows if isinstance(row["value"], list) for p in row["value"]]))
+
+
+def load(picture: dict, folder: Path) -> None:
+    with urllib.request.urlopen(picture["url"], timeout=60) as answer:
+        body = answer.read()
+    if hashlib.sha256(body).hexdigest() != picture["sha256"]:
+        raise Stopped(f"{picture['file']} is not the picture Agent State names")
+    path = folder / picture["sha256"] / Path(picture["file"]).name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(body)
+    picture.update(path=str(path), md5=hashlib.md5(body, usedforsecurity=False).hexdigest())
 
 
 def ruby() -> str:
