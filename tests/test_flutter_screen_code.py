@@ -18,7 +18,7 @@ COMPARE = ROOT / "scripts/ci/screen_code.py"
 APP = ROOT / "tests/fixtures/flutter_screen_code"
 MISSING = not shutil.which("flutter") and not os.environ.get("REQUIRE_FLUTTER")
 SCREENS = ["/plants", "/tools", "/tools/[tool]", "/lists/pots", "/lists/hoses", "/garden", "/water", "/beds",
-           "/menu"]
+           "/menu", "/jobs"]
 
 
 @unittest.skipIf(MISSING, "no flutter on PATH")
@@ -89,6 +89,9 @@ class ScreenCodeTests(unittest.TestCase):
         self.assertEqual(functions["/menu"], [
             {"control": "go", "navigation": True}, {"control": "leave", "navigation": True},
             {"control": "prune", "class": "Store", "function": "prune", "file": "lib/work.dart"}])
+        # Work given to one method is named by what is given; a static helper that takes a context only shows something.
+        self.assertEqual([(entry["control"], entry["class"], entry["function"]) for entry in functions["/jobs"]],
+                         [("mow", "Jobs", "start(Mow)"), ("rake", "Jobs", "start(Jobs.rake)")])
         self.assertEqual(functions["/plants"], [])
 
     def test_z_a_change_selects_the_screens_that_use_it_and_removed_code_is_found_in_the_list_before(self):

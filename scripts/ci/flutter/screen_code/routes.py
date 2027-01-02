@@ -110,8 +110,9 @@ def functions_of(code: dict, used: dict, scanned: dict) -> dict:
                 known.append(act["control"])
             for function in act.get("functions", []):
                 file, _, qualified = function.partition("#")
-                owner, _, name = qualified.rpartition(".")
-                entries.append({**head, "class": owner, "function": name, "file": file})
+                called, bracket, given = qualified.partition("(")
+                owner, _, name = called.rpartition(".")
+                entries.append({**head, "class": owner, "function": name + bracket + given, "file": file})
             entries += [{**head, "unknown": place} for place in act.get("unknown", [])]
             if act.get("navigation") and not act.get("functions") and not act.get("unknown") and not act.get("open"):
                 entries.append({**head, "navigation": True})

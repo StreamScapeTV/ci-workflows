@@ -9,6 +9,31 @@ class Store {
   String label(String seed) => seed;
 }
 
+abstract class Job {}
+
+class Mow extends Job {}
+
+class Jobs {
+  Future<void> start(Job job) async {}
+
+  static Job rake() => Mow();
+
+  static Future<void> ask(BuildContext context) async {}
+}
+
+final jobs = Jobs();
+
+class JobsPage extends StatelessWidget {
+  const JobsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        GestureDetector(key: const ValueKey('mow'), onTap: () => jobs.start(Mow())),
+        GestureDetector(key: const ValueKey('rake'), onTap: () => jobs.start(Jobs.rake())),
+        GestureDetector(key: const ValueKey('ask'), onTap: () => Jobs.ask(context)),
+      ]);
+}
+
 class GardenNavigator extends InheritedWidget {
   const GardenNavigator({super.key, required this.open, required super.child});
 

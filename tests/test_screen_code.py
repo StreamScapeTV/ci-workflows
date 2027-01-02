@@ -2,8 +2,11 @@
 routes and declarations are joined (flutter/screen_code/routes.py). What is read of an app: test_flutter_screen_code.py."""
 from __future__ import annotations
 
+import importlib
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +54,17 @@ class FunctionTests(unittest.TestCase):
             {"control": "", "open": True, "class": "", "function": "load", "file": "f"},
             {"control": "gone", "unknown": ""},
             {"control": "row-*", "class": "Store", "function": "open", "file": "f"}])
+
+
+    def test_the_controls_of_a_scan_are_those_of_every_device(self):
+        screen_list = importlib.import_module("list")
+        scan_file = {"devices": {device: {"complete": True, "routes": [
+            {"route": "/a", "controls": [{"control": name, "state": "", "kind": "ui"}], "unreached": [], "unnamed": 0}]}
+            for device, name in (("iphone", "save"), ("ipad", "more"))}}
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "discovery.json")
+            file.write_text(json.dumps(scan_file))
+            self.assertEqual(screen_list.scanned_controls(str(file)), {"/a": {"save", "more"}})
 
 
 class CompareTests(unittest.TestCase):

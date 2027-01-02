@@ -139,6 +139,30 @@ bool _insideControl(AstNode node) {
   return false;
 }
 
+/// `(Name)` of what a method is given to do: a subclass, or a static factory, of an abstract class of the project. Many
+/// functions of an app can go through one method.
+String _given(ArgumentList? arguments) {
+  for (final argument in arguments?.arguments ?? const <Argument>[]) {
+    final wanted = argument.correspondingParameter?.type.element;
+    if (wanted is! ClassElement || !wanted.isAbstract || _path(wanted) == null) {
+      continue;
+    }
+    switch (argument.argumentExpression) {
+      case InstanceCreationExpression(:final staticType?):
+        final made = staticType.element;
+        if (made != null && made != wanted && _path(made) != null) {
+          return '(${made.name})';
+        }
+      case MethodInvocation(:final methodName):
+        if (methodName.element case final MethodElement factory
+            when factory.isStatic && _path(factory) != null) {
+          return '(${factory.enclosingElement?.name}.${factory.name})';
+        }
+    }
+  }
+  return '';
+}
+
 bool _isNavigator(InstanceElement owner) {
   final name = owner.name ?? '';
   return name.endsWith('Navigator') || name.endsWith('Router');
@@ -191,7 +215,8 @@ class Calls extends RecursiveAstVisitor<void> {
       case ExecutableElement()
           when element is! ConstructorElement &&
               element is! PropertyAccessorElement:
-        _call(element);
+        final parent = node.parent;
+        _call(element, parent is MethodInvocation && parent.methodName == node ? parent.argumentList : null);
       case VariableElement(type: FunctionType()):
         _stored(element);
     }
@@ -216,7 +241,7 @@ class Calls extends RecursiveAstVisitor<void> {
     super.visitMethodInvocation(node);
   }
 
-  void _call(ExecutableElement element) {
+  void _call(ExecutableElement element, [ArgumentList? arguments]) {
     if (_isLocal(element)) {
       does.follow.add(_key(element, unit));
       return;
@@ -229,19 +254,18 @@ class Calls extends RecursiveAstVisitor<void> {
       if (_navigators.contains(owner?.name) || _sheets.contains(element.name)) {
         does.navigation = true;
       }
-    } else if (_isUi(owner)) {
+    } else if (_isUi(owner) ||
+        element.formalParameters.any(
+          (each) => each.type.element?.name == 'BuildContext',
+        )) {
+      // A widget's own method, or a helper that shows something.
       does.follow.add(_key(element, unit));
     } else if (owner is InstanceElement) {
       if (owner is! ExtensionElement &&
           !_ofData.contains(element.name) &&
           !_isValue(element.returnType)) {
-        does.functions.add('$file#${owner.name}.${element.name}');
+        does.functions.add('$file#${owner.name}.${element.name}${_given(arguments)}');
       }
-    } else if (element.formalParameters.any(
-      (each) => each.type.element?.name == 'BuildContext',
-    )) {
-      // A helper that shows something.
-      does.follow.add(_key(element, unit));
     } else if (!_isValue(element.returnType)) {
       does.functions.add('$file#${element.name}');
     }
@@ -267,7 +291,8 @@ class Calls extends RecursiveAstVisitor<void> {
       if (!_isAction(type) || owner?.name == null) does.unknown.add(at);
     } else if (element is LocalVariableElement) {
       does.follow.add(_key(element, unit));
-    } else if (_path(element) case final file?) {
+    } else if (_path(element) case final file?
+        when !_isValue((element.type as FunctionType).returnType)) {
       final of = owner is InstanceElement ? '${owner.name}.' : '';
       does.functions.add('$file#$of$name');
     }
