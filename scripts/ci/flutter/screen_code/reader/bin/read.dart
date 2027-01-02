@@ -196,7 +196,7 @@ String? constantString(Expression expression) {
 }
 
 /// A route declaration is any object made with a `path` and a builder of a screen: `GoRoute(path:,
-/// builder:)`, or a class of the project's own with such a field.
+/// builder:)`, a `build:`, or a class of the project's own with such a field.
 ({Expression? path, List<Expression> builders})? _route(AstNode node) {
   if (node is! InstanceCreationExpression) return null;
   Expression? path;
@@ -207,7 +207,7 @@ String? constantString(Expression expression) {
     final name = argument.correspondingParameter?.name;
     if (type is FunctionType &&
         _isScreen(type.returnType) &&
-        (name ?? '').toLowerCase().endsWith('builder')) {
+        (name == 'build' || (name ?? '').toLowerCase().endsWith('builder'))) {
       builders.add(value);
     } else if (name == 'path' &&
         type != null &&

@@ -8,6 +8,10 @@ class Address {
   final List<Address> routes;
 }
 
+class Door extends Address {
+  Door({required super.path, required Widget Function(String part) build}) : super(builder: build);
+}
+
 class Panel extends StatelessWidget {
   const Panel(this.title, {super.key});
 

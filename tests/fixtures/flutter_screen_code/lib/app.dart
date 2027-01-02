@@ -14,6 +14,6 @@ final addresses = [
   ),
   Address(path: '/water', builder: (_) => const WaterPage()),
   Address(path: '/beds', builder: (_) => const BedsPage(hook: null)),
-  Address(path: '/menu', builder: (_) => const MenuPage()),
+  Door(path: '/menu', build: (_) => const MenuPage()),
   Address(path: '/lists/:list', builder: (list) => ListPage(list)),
 ];
