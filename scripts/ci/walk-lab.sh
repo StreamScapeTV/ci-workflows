@@ -142,7 +142,7 @@ open_app() {
   local component
   if test "$1" = ios; then
     id="$(python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleIdentifier"])' "$2/Info.plist")"
-    xcrun simctl bootstatus "$3" -b > /dev/null || fail "simulator $3 did not start"
+    xcrun simctl bootstatus "$3" > /dev/null || fail "simulator $3 did not start"
     xcrun simctl uninstall "$3" "${id}" > /dev/null 2>&1 || true
     xcrun simctl install "$3" "$2" || fail "not installed on simulator $3"
     xcrun simctl launch "$3" "${id}" > /dev/null || fail "not opened on simulator $3"
