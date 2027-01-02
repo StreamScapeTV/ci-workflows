@@ -4,8 +4,7 @@
 set -euo pipefail
 release="$(python3 "$(dirname "$0")/../release_artifact.py" wanted)"
 test -z "${release}" || exec bash "$(dirname "$0")/release.sh" build
-. "$(dirname "$0")/../java.sh"
-flutter pub get
+. "$(dirname "$0")/../java.sh"; flutter pub get
 case "${CI_PRODUCT_TARGET:-android}" in
   android) flutter build apk --debug ;;
   ios) flutter build ios --simulator --debug ;;

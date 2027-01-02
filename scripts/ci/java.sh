@@ -1,7 +1,7 @@
+#!/usr/bin/env bash
 # Sourced by the stages that start Gradle: the project's Java (options.java_version, else 25, as the workflows set up on a
 # GitHub runner). Flutter gives Gradle the Java of the machine's own Flutter setting; Gradle's option wins over it (CW#1359).
 # JAVA_FOLDERS: where a machine keeps its Javas (tests name their own).
-# shellcheck shell=bash
 java_wanted="$(jq -r '.java_version // 25' 2>/dev/null <<<"${CI_OPTIONS_JSON:-}" || true)"
 java_wanted="${java_wanted:-25}"
 java_found=""
