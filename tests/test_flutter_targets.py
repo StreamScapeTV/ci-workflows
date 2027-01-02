@@ -642,48 +642,26 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         self.assertEqual(check["PRODUCT_TARGET"], "${{ env.FLUTTER_TARGET }}")
         self.assertIn("inputs.kind == 'flutter'", job["env"]["FLUTTER_TARGET"])
 
-    def test_the_android_upload_key_follows_the_repository(self):
-        listed = {"DIRECTUS_ANDROID_PLAY_UPLOAD_REPOSITORIES": "owner/front,owner/directus"}
-        cases = {"owner/directus": "DIRECTUS_", "owner/other": "",
-                 "owner/directus-other": ""}  # a name that only starts like a listed one
-
-        def evaluate(expression, repository, variables, mapped=()):
+    def test_the_android_upload_key_is_the_one_ci_yaml_names(self):
+        def evaluate(expression, mapped):
             code = expression.strip().removeprefix("${{").removesuffix("}}").strip()
             code = re.sub(r"fromJSON\(steps\.ci_yaml\.outputs\.secrets \|\| '\{\}'\)\.(\w+)", r"mapped['\1']", code)
-            code = code.replace("&&", " and ").replace("||", " or ")
-            code = re.sub(r"(vars|inputs|secrets)\.(\w+)", r"\1['\2']", code)
-            return eval(code, {"contains": lambda text, part: part in text,
-                               "format": lambda pattern, value: pattern.format(value),
-                               "vars": collections.defaultdict(str, variables),
-                               "mapped": collections.defaultdict(str, mapped),
-                               "inputs": {"repository": repository},
-                               # every secret answers with its own name, so the result says which one was chosen
-                               "secrets": collections.defaultdict(str, {n: n for n in declared})})
+            # every secret answers with its own name, so the result says which one was chosen
+            return eval(code.replace("||", " or "), {"mapped": collections.defaultdict(str, mapped),
+                                                     "secrets": collections.defaultdict(str, {n: n for n in declared})})
 
-        for workflow, step in (("ci-pipeline.yml", "Release: prepare the Android upload keystore"),):
-            document = load(WORKFLOWS / workflow)
-            steps = document["jobs"]["pipeline"]["steps"]
-            env = next(s for s in steps if s.get("name") == step)["env"]
-            triggers = document.get("on", document.get(True))
-            declared = set(triggers["workflow_call"]["secrets"])
-            for repository, prefix in cases.items():
-                with self.subTest(workflow=workflow, repository=repository):
-                    for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
-                        self.assertEqual(evaluate(env[f"ANDROID_PLAY_UPLOAD_{name}"], repository, listed),
-                                         f"{prefix}ANDROID_PLAY_UPLOAD_{name}")
-                    self.assertEqual(evaluate(env["ANDROID_GOOGLE_SERVICES_JSON_BASE64"], repository, listed),
-                                     "DIRECTUS_ANDROID_GOOGLE_SERVICES_JSON_BASE64" if prefix == "DIRECTUS_" else "")
-            # a name ci.yaml maps wins over the list, and a mapped secret that is missing gets nothing
-            declared.add("XYZ")
-            for repository in cases:
-                key = "ANDROID_PLAY_UPLOAD_KEY_ALIAS"
-                self.assertEqual(evaluate(env[key], repository, listed, {key: "XYZ"}), "XYZ")
-                self.assertEqual(evaluate(env[key], repository, listed, {key: "NOT_THERE"}), "")
-            # a listed repository whose secret is missing gets nothing (the step then fails), never another key
-            declared = {n for n in declared if not n.startswith("DIRECTUS_")}
-            for name in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
-                with self.subTest(workflow=workflow, missing=name):
-                    self.assertEqual(evaluate(env[f"ANDROID_PLAY_UPLOAD_{name}"], "owner/directus", listed), "")
+        document = load(WORKFLOWS / "ci-pipeline.yml")
+        env = next(s for s in document["jobs"]["pipeline"]["steps"]
+                   if s.get("name") == "Release: prepare the Android upload keystore")["env"]
+        declared = set(document.get("on", document.get(True))["workflow_call"]["secrets"])
+        google = "ANDROID_GOOGLE_SERVICES_JSON_BASE64"
+        for name in (*(f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")),
+                     google):
+            with self.subTest(secret=name):
+                self.assertEqual(evaluate(env[name], {}), "" if name == google else name)
+                self.assertEqual(evaluate(env[name], {name: f"DIRECTUS_{name}"}), f"DIRECTUS_{name}")
+                # a mapped secret that is missing gets nothing (the step then fails), never another key
+                self.assertEqual(evaluate(env[name], {name: "NOT_THERE"}), "")
 
     def test_no_token_or_private_host_in_the_new_scripts(self):
         for path in [*(ROOT / "scripts/ci/flutter").glob("*.sh"), *(ROOT / "scripts/ci/publish").glob("*.sh")]:
