@@ -3,6 +3,10 @@ import 'package:parts/parts.dart';
 
 class Store {
   void water() {}
+
+  /// A callback handed on in a repository is no control.
+  void careful() => retried(() => water());
+  void retried(void Function() work) => work();
   void load() {}
   void sow(String seed) {}
   Future<void> prune() async {}

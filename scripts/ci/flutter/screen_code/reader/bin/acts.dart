@@ -72,7 +72,7 @@ const _sheets = {
 };
 
 /// Methods of data classes, no function of the app.
-const _ofData = {'copyWith', 'toJson', 'toString'};
+const _ofData = {'copyWith', 'dispose', 'toJson', 'toString'};
 
 final _callbackName = RegExp(r'^on[A-Z]');
 
@@ -124,12 +124,19 @@ bool _isControl(Argument argument) {
     case MethodInvocation(:final methodName):
       final method = methodName.element;
       if (method == null || _path(method) == null) return false;
+      if (!_inUi(argument)) return false;
       // Inside another control the call is a part of what that one does.
       return (named || _isAction(parameter!.type)) &&
           !_insideControl(argument.parent!.parent!);
     default:
       return false;
   }
+}
+
+/// In a repository or service a callback is no control: only a widget's code, or a top-level function, has them.
+bool _inUi(AstNode node) {
+  final within = node.thisOrAncestorOfType<ClassDeclaration>();
+  return within == null || _isUi(within.declaredFragment?.element);
 }
 
 bool _insideControl(AstNode node) {
@@ -165,7 +172,7 @@ String _given(ArgumentList? arguments) {
 
 bool _isNavigator(InstanceElement owner) {
   final name = owner.name ?? '';
-  return name.endsWith('Navigator') || name.endsWith('Router');
+  return const ['Navigation', 'Navigator', 'Router'].any(name.endsWith);
 }
 
 /// What answers at once with a value reads or formats; it is nothing the app does.

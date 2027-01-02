@@ -315,7 +315,7 @@ A control is any function given to a parameter named `on…` (`onPressed`, `onTa
 action (it answers `void` or a `Future`) given under any name to a widget or helper of the project. It is
 followed through the methods of widgets and `State`s, local functions and helpers that take a `BuildContext`, up to the
 first method or function outside them. One that answers at once with a value (a formatter, a check) is not listed. A
-class named `…Navigator` or `…Router` only navigates. Where a method is given a subclass or a static factory of an
+class named `…Navigator`, `…Navigation` or `…Router` only navigates. Where a method is given a subclass or a static factory of an
 abstract class of the project, the function names it (`start(InviteUsers)`), so work that goes through one method stays
 apart. A method that takes a `BuildContext` is a helper, whoever owns it. The opening is `initState`, `didChangeDependencies`, `FutureBuilder.future` and
 `StreamBuilder.stream`. `--controls` takes the file of a scan (`SCREENSHOT_DISCOVERY`).
