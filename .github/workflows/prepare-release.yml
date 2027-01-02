@@ -196,6 +196,16 @@ jobs:
         # git only, never a file of the project: a moved branch gets the finished commit cherry-picked, not stamped again
         run: bash "${GITHUB_WORKSPACE}/central-ci/scripts/ci/prepare-push.sh"
 
+      # The release keeps the commit its tag points to, so a deleted tag is made again at that commit, never at the branch head.
+      - name: Record the tagged commit with the release
+        shell: bash
+        env:
+          AGENT_STATE_URL: ${{ vars.AGENT_STATE_URL }}
+          AGENT_STATE_KEY: ${{ secrets.AGENT_STATE_KEY }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          COMMIT: ${{ steps.publish.outputs.commit }}
+        run: python3 central-ci/scripts/ci/release_commit.py
+
       - name: Stop live log stream and flush the rest
         if: ${{ always() }}
         uses: ./central-ci/actions/loki-log-stream

@@ -1,13 +1,18 @@
 """prepare-release.yml (a plain job ci-broker dispatches) and scripts/ci/set-version.sh."""
 from __future__ import annotations
 
+import contextlib
+import importlib
+import io
 import json
 import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 
 import yaml
@@ -16,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/prepare-release.yml"
 SET_VERSION = ROOT / "scripts/ci/set-version.sh"
 PUSH = ROOT / "scripts/ci/prepare-push.sh"
+RECORD = ROOT / "scripts/ci/release_commit.py"
 
 
 class PrepareReleaseWorkflowTests(unittest.TestCase):
@@ -71,6 +77,48 @@ class PrepareReleaseWorkflowTests(unittest.TestCase):
     def test_inputs_never_interpolated_into_scripts(self):
         for step in self.job["steps"]:
             self.assertNotIn("${{", step.get("run", ""), step.get("name"))
+
+
+class ReleaseCommitTests(unittest.TestCase):
+    """The tagged commit reaches Agent State with the release (release_commit.py)."""
+
+    JOB = "11111111-2222-3333-4444-555555555555"
+    ENV = {"AGENT_STATE_URL": "https://state.example.invalid", "AGENT_STATE_KEY": "k", "REQUEST_ID": JOB, "COMMIT": "a" * 40}
+
+    def run_script(self, opener, **env):
+        sys.path.insert(0, str(RECORD.parent))
+        self.addCleanup(sys.path.remove, str(RECORD.parent))
+        module = importlib.import_module(RECORD.stem)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            code = module.main({**self.ENV, **env}, opener)
+        return code, out.getvalue() + err.getvalue()
+
+    def test_the_workflow_records_what_the_publish_step_tagged(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["preparation"]["steps"]
+        ids = [step.get("id") for step in steps]
+        record = next(i for i, step in enumerate(steps) if "release_commit.py" in step.get("run", ""))
+        self.assertGreater(record, ids.index("publish"))
+        self.assertEqual(steps[record]["env"]["COMMIT"], "${{ steps.publish.outputs.commit }}")
+        self.assertNotIn("if", steps[record], "a failed push records nothing")
+
+    def test_the_commit_is_recorded_for_the_job_of_the_hosted_machine(self):
+        sent = []
+
+        def opener(request, timeout):
+            sent.append((request.full_url, json.loads(request.data)))
+            return io.BytesIO(b'{"commit_sha": null}')
+
+        self.assertEqual(self.run_script(opener)[0], 0)
+        self.assertEqual(sent, [("https://state.example.invalid/rpc/record_release_commit",
+                                 {"p_job_id": self.JOB, "p_machine": "github", "p_commit": "a" * 40})])
+
+    def test_an_unreachable_agent_state_warns_and_does_not_fail_a_pushed_release(self):
+        def opener(request, timeout):
+            raise urllib.error.URLError("down")
+
+        code, said = self.run_script(opener)
+        self.assertEqual(code, 0)
+        self.assertIn("::warning::", said)
 
 
 class PushTests(unittest.TestCase):
