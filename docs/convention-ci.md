@@ -571,8 +571,8 @@ test:
   bundles is refused with the place. App Store Connect, after the build: on GitHub the same version and build passes; on a
   machine only Apple's "Redundant Binary Upload" answer that names this version and build passes.
 - **An older build that is ready last** does not replace a newer one on Google Play (CW#1356): with a higher version
-  code in any release of the requested track, a draft or a staged one included, the job passes, "replaced by CODE", and
-  nothing is uploaded. TestFlight keeps all builds.
+  code in a completed or staged release of the requested track, the job passes, "replaced by CODE", and
+  nothing is uploaded. A draft does not count: no tester has it. TestFlight keeps all builds.
 - **A first release:** releases stay completed releases. When Google refuses because the app was never published, the job
   fails with Google's message; do the first rollout once in Play Console. No draft is made.
 - **A review that is running** is never cancelled by an upload. Google Play refuses the release while it runs and the job

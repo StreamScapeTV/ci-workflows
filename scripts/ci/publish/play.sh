@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Upload the app bundle in CI_OUT/dist to Google Play track CI_PLAY_TRACK (default internal) for package CI_PACKAGE_NAME.
 # A version code already in a completed release of that track ends as passed, "already released" (NS-50.15); the code
-# anywhere else (another track, a draft, only an uploaded bundle) is refused with the place. A higher version code in any
-# release of the track ends as passed, "replaced by CODE", with nothing uploaded (CW#1356). `play.sh --check` only reads
+# anywhere else (another track, a draft, only an uploaded bundle) is refused with the place. A higher version code that
+# testers of the track have (a completed or staged release, no draft) ends as passed, "replaced by CODE", with nothing uploaded (CW#1356). `play.sh --check` only reads
 # that before the build: 0 go on, 10 nothing to upload (already released or replaced), else refused.
 # CI_PACKAGE_NAME, else options.package_name, else the applicationId of android/app/build.gradle(.kts); CI_PLAY_TRACK, else
 # options.play_track, else internal. The release is a completed one; Google's own message is printed when it refuses.
@@ -63,10 +63,11 @@ if grep -qxF "${track} completed" <<<"${places}"; then
   test "${mode}" != --check || exit 10
   exit 0
 fi
-# replaced_by <track>: the highest version code of its releases, whatever their status, if it is above this build's.
+# replaced_by <track>: the highest version code its testers have, if it is above this build's; a draft reached nobody.
 replaced_by() {
   jq -r --arg track "$1" --argjson code "${CI_BUILD_NUMBER}" \
-    '[.tracks[]? | select(.track == $track) | .releases[]?.versionCodes[]? | tonumber] | max // empty | select(. > $code)' <<<"${tracks}"
+    '[.tracks[]? | select(.track == $track) | .releases[]?
+    | select(.status == "completed" or .status == "inProgress") | .versionCodes[]? | tonumber] | max // empty | select(. > $code)' <<<"${tracks}"
 }
 newer="$(replaced_by "${track}")"
 if test -n "${newer}"; then
