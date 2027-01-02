@@ -6,7 +6,14 @@
 
 # build_one <name of the result bundle> <destination> [configuration]
 build_one() {
-  run_tool xcodebuild_run build -resultBundlePath "${report_dir}/$1.xcresult" -scheme "${s}" ${3:+-configuration "$3"} -destination "$2" -derivedDataPath "${CI_OUT}/dd" CODE_SIGNING_ALLOWED=NO ${CI_COMPILATION_CACHE_DIR:+COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=${CI_COMPILATION_CACHE_DIR}"}
+  local signing=(CODE_SIGNING_ALLOWED=NO)
+  # The installed simulator app needs its Keychain entitlements. The same stage can also build macOS.
+  if [[ -n ${WALK_LAB_FILE:-} && ${CI_BUILD_CONFIGURATION:-} == debug ]]; then
+    case "${2#generic/}," in
+      "platform=iOS Simulator,"*) signing=(CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=) ;;
+    esac
+  fi
+  run_tool xcodebuild_run build -resultBundlePath "${report_dir}/$1.xcresult" -scheme "${s}" ${3:+-configuration "$3"} -destination "$2" -derivedDataPath "${CI_OUT}/dd" "${signing[@]}" ${CI_COMPILATION_CACHE_DIR:+COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=${CI_COMPILATION_CACHE_DIR}"}
   report xcresult "${report_dir}/$1.xcresult" --tool xcodebuild
 }
 

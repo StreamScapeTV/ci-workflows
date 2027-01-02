@@ -81,6 +81,8 @@ if test -n "${standard}"; then
 fi
 
 now="$(stamp)"
+# An old source-only stamp may refer to an unsigned simulator app.
+if test -n "${now}" && test "${kind##*/}" = xcode; then now="adhoc-${now}"; fi
 changed=()
 for target in ${targets[@]+"${targets[@]}"}; do
   if test -n "${now}" && test "$(cat "${work}/${target}.stamp" 2>/dev/null)" = "${now}" && app_of "${target}" > /dev/null; then

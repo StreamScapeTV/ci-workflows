@@ -145,6 +145,17 @@ class Builds(XcodeCase):
         self.assertEqual(self.built(CI_PRODUCT_TARGET="ios"), [("Debug", "generic/platform=iOS Simulator"),
                          ("Debug", "generic/platform=macOS"), ("Release", "generic/platform=iOS")])
 
+    def test_only_the_walk_lab_debug_simulator_is_signed(self) -> None:
+        self.built(CI_BUILD_CONFIGURATION="debug", WALK_LAB_FILE="facts")
+        simulator, mac = self.calls()
+        self.assertIn("CODE_SIGN_IDENTITY=-", simulator)
+        self.assertIn("CODE_SIGNING_ALLOWED=NO", mac)
+        self.assertNotIn("CODE_SIGN_IDENTITY=-", mac)
+        self.built(CI_BUILD_CONFIGURATION="debug")
+        self.assertTrue(all("CODE_SIGNING_ALLOWED=NO" in call for call in self.calls()))
+        self.built(CI_BUILD_CONFIGURATION="release", WALK_LAB_FILE="facts")
+        self.assertIn("CODE_SIGNING_ALLOWED=NO", self.calls()[0])
+
     def test_a_configuration_keeps_its_lines(self) -> None:
         self.assertEqual(self.built(CI_BUILD_CONFIGURATION="release"), [("Release", "generic/platform=iOS")])
         done = self.run_script("xcode/build.sh", CI_BUILD_CONFIGURATION="profile")
