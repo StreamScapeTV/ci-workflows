@@ -13,7 +13,7 @@ final addresses = [
     routes: [Address(path: ':tool', builder: (tool) => ToolPage(tool))],
   ),
   Address(path: '/water', builder: (_) => const WaterPage()),
-  Address(path: '/beds', builder: (_) => BedsPage(hook: () {})),
+  Address(path: '/beds', builder: (_) => const BedsPage(hook: null)),
   Address(path: '/menu', builder: (_) => const MenuPage()),
   Address(path: '/lists/:list', builder: (list) => ListPage(list)),
 ];

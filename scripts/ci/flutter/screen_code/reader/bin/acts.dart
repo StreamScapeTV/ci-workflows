@@ -103,19 +103,54 @@ String _key(Element element, String unit) {
   return '$file:${base.firstFragment.nameOffset}';
 }
 
-/// A function given to a parameter named `on…`, of a widget or of the project's own function.
+/// A function that does something and answers nothing at once: no builder, formatter or check.
+bool _isAction(DartType type) =>
+    type is FunctionType &&
+    (type.returnType is VoidType || type.returnType.isDartAsyncFuture);
+
+/// A function given to a parameter named `on…`, or an action given to a widget or helper of the project under any name.
 bool _isControl(Argument argument) {
-  if (!_callbackName.hasMatch(argument.correspondingParameter?.name ?? '')) {
-    return false;
-  }
+  final parameter = argument.correspondingParameter;
   if (argument.argumentExpression.staticType is! FunctionType) return false;
-  return switch (argument.parent?.parent) {
-    InstanceCreationExpression() => true,
-    MethodInvocation(:final methodName) =>
-      methodName.element != null && _path(methodName.element!) != null,
-    _ => false,
-  };
+  final named = _callbackName.hasMatch(parameter?.name ?? '');
+  switch (argument.parent?.parent) {
+    case InstanceCreationExpression(:final constructorName):
+      final of = constructorName.element?.enclosingElement;
+      return named ||
+          (of != null &&
+              _path(of) != null &&
+              _isUi(of) &&
+              _isAction(parameter!.type));
+    case MethodInvocation(:final methodName):
+      final method = methodName.element;
+      if (method == null || _path(method) == null) return false;
+      // Inside another control the call is a part of what that one does.
+      return (named || _isAction(parameter!.type)) &&
+          !_insideControl(argument.parent!.parent!);
+    default:
+      return false;
+  }
 }
+
+bool _insideControl(AstNode node) {
+  for (var outer = node.parent; outer != null; outer = outer.parent) {
+    if (outer is Argument && _isControl(outer as Argument)) return true;
+  }
+  return false;
+}
+
+bool _isNavigator(InstanceElement owner) {
+  final name = owner.name ?? '';
+  return name.endsWith('Navigator') || name.endsWith('Router');
+}
+
+/// What answers at once with a value reads or formats; it is nothing the app does.
+bool _isValue(DartType type) =>
+    type is! VoidType &&
+    type is! DynamicType &&
+    !type.isDartAsyncFuture &&
+    !type.isDartAsyncFutureOr &&
+    !type.isDartAsyncStream;
 
 /// What a piece of code calls, into [does].
 class Calls extends RecursiveAstVisitor<void> {
@@ -141,7 +176,9 @@ class Calls extends RecursiveAstVisitor<void> {
   void visitArgumentList(ArgumentList node) {
     // A callback of a widget built in here is a control of its own.
     for (final argument in node.arguments) {
-      if (!_isControl(argument)) argument.accept(this);
+      if (node.parent is! InstanceCreationExpression || !_isControl(argument)) {
+        argument.accept(this);
+      }
     }
   }
 
@@ -186,25 +223,26 @@ class Calls extends RecursiveAstVisitor<void> {
     }
     final owner = element.enclosingElement;
     final file = _path(element);
-    if (file == null) {
+    if (file != null && owner is InstanceElement && _isNavigator(owner)) {
+      does.navigation = true;
+    } else if (file == null) {
       if (_navigators.contains(owner?.name) || _sheets.contains(element.name)) {
         does.navigation = true;
       }
     } else if (_isUi(owner)) {
       does.follow.add(_key(element, unit));
     } else if (owner is InstanceElement) {
-      final name = owner.name ?? '';
-      if (name.endsWith('Navigator') || name.endsWith('Router')) {
-        does.navigation = true;
-      } else if (owner is! ExtensionElement && !_ofData.contains(element.name)) {
-        does.functions.add('$file#$name.${element.name}');
+      if (owner is! ExtensionElement &&
+          !_ofData.contains(element.name) &&
+          !_isValue(element.returnType)) {
+        does.functions.add('$file#${owner.name}.${element.name}');
       }
     } else if (element.formalParameters.any(
       (each) => each.type.element?.name == 'BuildContext',
     )) {
       // A helper that shows something.
       does.follow.add(_key(element, unit));
-    } else if (!_isUi(element.returnType.element)) {
+    } else if (!_isValue(element.returnType)) {
       does.functions.add('$file#${element.name}');
     }
   }
@@ -213,10 +251,17 @@ class Calls extends RecursiveAstVisitor<void> {
   void _stored(VariableElement element) {
     final owner = element.enclosingElement;
     final name = element.name ?? '';
-    if (element is FormalParameterElement ||
+    if (element is FieldElement &&
+        owner is InstanceElement &&
+        _path(element) != null &&
+        _isNavigator(owner)) {
+      does.navigation = true;
+    } else if (_callbackName.hasMatch(name)) {
+      // Followed where it is given.
+    } else if (element is FormalParameterElement ||
         (element is FieldElement && _isUi(owner))) {
-      // `on…` is followed where it is given to the widget.
-      if (!_callbackName.hasMatch(name)) does.unknown.add(at);
+      // An action is followed where it is given; a closure's own parameter is given by nobody.
+      if (!_isAction(element.type) || owner?.name == null) does.unknown.add(at);
     } else if (element is LocalVariableElement) {
       does.follow.add(_key(element, unit));
     } else if (_path(element) case final file?) {
@@ -255,8 +300,15 @@ class Bodies extends RecursiveAstVisitor<void> {
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
-    if (node.initializer case FunctionExpression(:final body)) {
-      _take(node.declaredFragment?.element, body);
+    final element = node.declaredFragment?.element;
+    final initializer = node.initializer;
+    if (element != null &&
+        initializer != null &&
+        element is LocalVariableElement &&
+        element.type is FunctionType) {
+      final at = '${relative(unit)}:${line(node.offset)}';
+      final does = bodies.putIfAbsent(_key(element, unit), Does.new);
+      Calls(does, unit, at).value(initializer);
     }
     super.visitVariableDeclaration(node);
   }

@@ -286,11 +286,19 @@ The list, one JSON file:
 ```json
 {"version": 1, "commit": "<sha>",
  "routes": {"<route>": ["<file>#<name>"]},
- "lines": {"<file>#<name>": [12, 40]}}
+ "lines": {"<file>#<name>": [12, 40]},
+ "functions": {"<route>": [{"control": "<name>", "class": "<class>", "function": "<name>", "file": "<file>"}]}}
 ```
 
 `<file>` is the path in the repository, `<name>` a top-level class, function or variable, or `Class.member` for a static
 member. `lines` covers every declaration of a file some screen uses, without doc comments.
+
+`functions` is what each screen's controls and its opening call (NS-59.7); an adapter that cannot tell leaves it out, and
+a reader that does not know it ignores it. A function is `file`, `class` (empty for a top-level one) and `function`, the
+same on every screen that uses it. `control` is the name the scan knows (NS-55.12), `*` for a part made at run time,
+empty without a name. An entry of the opening has `"open": true`. In place of a function an entry says
+`"navigation": true` (the control only shows another screen) or `"unknown": "<file>:<line>"` (it cannot be followed;
+empty for a scanned control that the code does not show). A control that only changes what the screen shows has no entry.
 
 The comparison prints `{"routes": {"<route>": [why]}, "removed_routes": [], "unused": []}`. A changed line selects the
 innermost declaration that holds it, in the list before for removed lines; a route whose set differs is selected too.
@@ -298,10 +306,17 @@ innermost declaration that holds it, in the list before for removed lines; a rou
 
 ### Flutter
 
-`python3 scripts/ci/flutter/screen_code/list.py OUT [--routes FILE] [--target ios]`, in the project's folder, reads the
+`python3 scripts/ci/flutter/screen_code/list.py OUT [--routes FILE] [--target ios] [--controls FILE]`, in the project's folder, reads the
 resolved code of the project's own packages with Dart's `analyzer`. The routes are the screen list the screenshots draw
 (`--routes`: such a list from a file). A route's page is the builder of the declared `path` that ends it; the pages that
 wrap it come with it. Framework and pub packages are left out.
+
+A control is any function given to a parameter named `on…` (`onPressed`, `onTap`, a shared widget's `onPick`), or an
+action (it answers `void` or a `Future`) given under any name to a widget or helper of the project. It is
+followed through the methods of widgets and `State`s, local functions and helpers that take a `BuildContext`, up to the
+first method or function outside them. One that answers at once with a value (a formatter, a check) is not listed. A
+class named `…Navigator` or `…Router` only navigates. The opening is `initState`, `didChangeDependencies`, `FutureBuilder.future` and
+`StreamBuilder.stream`. `--controls` takes the file of a scan (`SCREENSHOT_DISCOVERY`).
 
 Where the code cannot show the link, `tools/screenshots/sources.json` names it; a source is `<file>#<name>` or a file:
 
@@ -325,6 +340,8 @@ Not seen, so the project names it:
   module's card on the home page);
 - the frame around a route whose path the app joins at run time (`"/m/*": ["<frame>"]`);
 - the app's root and theme, when no page uses them itself (`all`).
+
+Also not seen: what a value-answering method does besides (`bool save()`), and an implementation behind an interface is named by the interface.
 
 Files that are not Dart are listed as `unused` by the comparison.
 

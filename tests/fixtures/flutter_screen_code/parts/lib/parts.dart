@@ -34,3 +34,12 @@ class ActionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => GestureDetector(onTap: onPick);
 }
+
+class PruneTile extends StatelessWidget {
+  const PruneTile({super.key, required this.prune});
+
+  final Future<void> Function() prune;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(onTap: () => prune());
+}

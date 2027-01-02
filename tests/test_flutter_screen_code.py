@@ -84,7 +84,11 @@ class ScreenCodeTests(unittest.TestCase):
         self.assertEqual((unknown["control"], unknown["unknown"].split(":")[0]), ("hook", "lib/work.dart"))
         # What only changes the screen itself calls no function of the app.
         self.assertEqual(len(beds), 4)
-        self.assertEqual(functions["/menu"], [{"control": "go", "navigation": True}])
+        # A navigator opens a screen, a value that is only read is no function, and a callback of a shared widget
+        # with another name than on... is followed where it is given.
+        self.assertEqual(functions["/menu"], [
+            {"control": "go", "navigation": True}, {"control": "leave", "navigation": True},
+            {"control": "prune", "class": "Store", "function": "prune", "file": "lib/work.dart"}])
         self.assertEqual(functions["/plants"], [])
 
     def test_z_a_change_selects_the_screens_that_use_it_and_removed_code_is_found_in_the_list_before(self):
