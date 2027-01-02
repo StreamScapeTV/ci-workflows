@@ -1,0 +1,4 @@
+{
+  "data": ["lib/data.dart#entries"],
+  "routes": {"/lists/pots": ["lib/lists/pots.dart#pots"]}
+}

@@ -1,0 +1,9 @@
+name: screen_code_reader
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  # BSD-3-Clause, of the Dart SDK team.
+  analyzer: 14.8.0

@@ -1,0 +1,27 @@
+import 'package:flutter/widgets.dart';
+
+class Address {
+  const Address({required this.path, required this.builder, this.routes = const []});
+
+  final String path;
+  final Widget Function(String part) builder;
+  final List<Address> routes;
+}
+
+class Panel extends StatelessWidget {
+  const Panel(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Text(heading(title));
+}
+
+String heading(String text) {
+  return text.toUpperCase();
+}
+
+abstract final class Words {
+  static const plants = 'Plants';
+  static const tools = 'Tools';
+}

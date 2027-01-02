@@ -1,0 +1,1 @@
+const hoses = {'hoses': 'Green'};

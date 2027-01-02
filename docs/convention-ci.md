@@ -274,6 +274,52 @@ With `options.screenshot_issue` the pictures are those of that issue: they lie b
 `screenshots/<project>/issues/<KEY>/<device>/` with their `index.json`, the copy before below `previous/` there, and never
 replace those of the integration branch.
 
+## The code behind each screen (Agent State `code-screens`, CW#1357)
+
+Which code each screen uses is read from the code, never written by hand. One adapter per technology writes the same
+list; `scripts/ci/screen_code.py OLD NEW` compares two of them. No job runs either yet.
+
+The list, one JSON file:
+
+```json
+{"version": 1, "commit": "<sha>",
+ "routes": {"<route>": ["<file>#<name>"]},
+ "lines": {"<file>#<name>": [12, 40]}}
+```
+
+`<file>` is the path in the repository, `<name>` a top-level class, function or variable, or `Class.member` for a static
+member. `lines` covers every declaration of a file some screen uses, without doc comments.
+
+The comparison prints `{"routes": {"<route>": [why]}, "removed_routes": [], "unused": []}`. A changed line selects the
+innermost declaration that holds it, in the list before for removed lines; a route whose set differs is selected too.
+`unused` names changed files and declarations that no screen uses.
+
+### Flutter
+
+`python3 scripts/ci/flutter/screen_code/list.py OUT [--routes FILE] [--target ios]`, in the project's folder, reads the
+resolved code of the project's own packages with Dart's `analyzer`. The routes are the screen list the screenshots draw
+(`--routes`: such a list from a file). A route's page is the builder of the declared `path` that ends it; the pages that
+wrap it come with it. Framework and pub packages are left out.
+
+Where the code cannot show the link, `tools/screenshots/sources.json` names it; a source is `<file>#<name>` or a file:
+
+```json
+{"data": ["lib/lists.dart#everyList"],
+ "all": ["lib/main.dart#main"],
+ "routes": {"/lists/pots": ["lib/pots.dart#pots"], "/tools/*": []}}
+```
+
+- `data`: a registry many screens are made from. It is not followed unless the route's entry names it, and a route that
+  meets one needs an entry (it may be empty).
+- `all`: code every screen uses.
+- `routes`: route or pattern with `*`, and its sources.
+
+A route without a source, a source the code does not have and an entry for a route the app does not have each print a
+`FAIL` line; the exit status is 1 and the list is still written.
+
+Not seen: a class chosen at run time behind an interface (an implementation put in at the app's root), and files that are
+not Dart, which the comparison lists as `unused`.
+
 ## Quality stage
 
 `quality` reports findings; it never gates a merge or a release. It runs **nightly or on demand** (Agent State or
