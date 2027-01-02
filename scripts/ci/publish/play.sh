@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Upload the app bundle in CI_OUT/dist to Google Play track CI_PLAY_TRACK (default internal) for package CI_PACKAGE_NAME.
 # A version code already in a completed release of that track ends as passed, "already released" (NS-50.15); the code
-# anywhere else (another track, a draft, only an uploaded bundle) is refused with the place. `play.sh --check` only reads
-# that before the build: 0 go on, 10 already released, else refused.
+# anywhere else (another track, a draft, only an uploaded bundle) is refused with the place. A higher version code in any
+# release of the track ends as passed, "replaced by CODE", with nothing uploaded (CW#1356). `play.sh --check` only reads
+# that before the build: 0 go on, 10 nothing to upload (already released or replaced), else refused.
 # CI_PACKAGE_NAME, else options.package_name, else the applicationId of android/app/build.gradle(.kts); CI_PLAY_TRACK, else
 # options.play_track, else internal. The release is a completed one; Google's own message is printed when it refuses.
 # A review that is running at Google is never cancelled: the commit is refused instead (ASS#942).
@@ -59,6 +60,17 @@ places="$(jq -r --arg code "${CI_BUILD_NUMBER}" '.tracks[]? | .track as $track |
   | select(any(.versionCodes[]?; tostring == $code)) | "\($track) \(.status)"' <<<"${tracks}")"
 if grep -qxF "${track} completed" <<<"${places}"; then
   echo "version code ${CI_BUILD_NUMBER} is in a completed release of ${track}: already released, not uploaded again"
+  test "${mode}" != --check || exit 10
+  exit 0
+fi
+# replaced_by <track>: the highest version code of its releases, whatever their status, if it is above this build's.
+replaced_by() {
+  jq -r --arg track "$1" --argjson code "${CI_BUILD_NUMBER}" \
+    '[.tracks[]? | select(.track == $track) | .releases[]?.versionCodes[]? | tonumber] | max // empty | select(. > $code)' <<<"${tracks}"
+}
+newer="$(replaced_by "${track}")"
+if test -n "${newer}"; then
+  echo "replaced by ${newer}: ${track} has a newer version code than ${CI_BUILD_NUMBER}, nothing is uploaded"
   test "${mode}" != --check || exit 10
   exit 0
 fi

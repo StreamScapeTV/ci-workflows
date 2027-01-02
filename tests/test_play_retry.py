@@ -98,6 +98,27 @@ class PlayTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(log, ["POST token", "POST edits", "GET tracks", "GET bundles"])
 
+    def test_a_higher_code_on_the_track_replaces_this_build(self):
+        several = {"track": "internal", "releases": [{"status": "completed", "versionCodes": ["41"]},
+                                                     {"status": "inProgress", "versionCodes": ["9", "100"]},
+                                                     {"status": "draft", "versionCodes": ["44"]}]}
+        cases = [([release("internal", "completed", "43")], {}, "43"), ([release("internal", "draft", "43")], {}, "43"),
+                 ([several], {}, "100"), ([release("beta", "completed", "43")], {"CI_PLAY_TRACK": "beta"}, "43")]
+        for tracks, env, newer in cases:
+            for args, code in (((), 0), (("--check",), 10)):
+                with self.subTest(tracks=tracks, args=args):
+                    result, log = self.play(*args, tracks=tracks, bundles=[{"versionCode": 42}], **env)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertIn(f"replaced by {newer}", result.stdout)
+                    self.assertEqual(log, ["POST token", "POST edits", "GET tracks"])
+
+    def test_a_lower_code_on_the_track_or_a_higher_one_elsewhere_uploads(self):
+        for tracks in ([release("internal", "completed", "9")], [release("beta", "completed", "43")], [{"track": "internal"}]):
+            with self.subTest(tracks=tracks):
+                result, log = self.play(tracks=tracks)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(log[-3:], ["POST bundles", "PUT internal", COMMIT])
+
     def test_a_first_release_prints_googles_message_and_makes_no_draft(self):
         message = "Only releases with status draft may be created on draft app."
         result, log = self.play(REFUSE=f"e:commit={message}")
