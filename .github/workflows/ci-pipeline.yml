@@ -508,7 +508,7 @@ jobs:
           CI_SECRET_ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD']) || '' }}
           CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS']) || '' }}
           CI_SECRET_ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ contains(inputs.stages, 'release') && (secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD']) || '' }}
-          CI_SECRET_ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '-'] || '' }}
+          CI_SECRET_ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || 'ANDROID_GOOGLE_SERVICES_JSON_BASE64'] || '' }}
           CI_SECRET_REVENUECAT_IOS_KEY: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_IOS_KEY || 'REVENUECAT_IOS_KEY'] || '' }}
           CI_SECRET_REVENUECAT_ANDROID_KEY: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').REVENUECAT_ANDROID_KEY || 'REVENUECAT_ANDROID_KEY'] || '' }}
           CI_SECRET_CLOUDFLARE_API_TOKEN: ${{ contains(inputs.stages, 'release') && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').CLOUDFLARE_API_TOKEN || 'CLOUDFLARE_API_TOKEN'] || '' }}
@@ -829,7 +829,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] || '' }}
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] || '' }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] || '' }}
-          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '-'] || '' }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ env.RELEASE_KEYS == 'true' && env.FLUTTER_TARGET == 'android' && steps.release_plan.outputs.old != 'true' && secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || 'ANDROID_GOOGLE_SERVICES_JSON_BASE64'] || '' }}
           CI_IMAGE_BUILD: ${{ (contains(fromJSON('["node","python","dotnet"]'), inputs.kind) && contains(fromJSON(inputs.stages), 'release') && (steps.release_secrets.outcome == 'failure' || steps.release_guard.outcome == 'failure') || steps.own_build.outputs.result == 'failed' || steps.release_checkout.outcome == 'failure' || steps.release_login.outcome == 'failure') && 'failure' || steps.release_images.outcome }}
           CI_IMAGE_REFUSED: ${{ steps.release_guard.outcome == 'failure' && 'the version is already published or could not be checked (step Release, refuse an already published version)' || steps.release_secrets.outcome == 'failure' && 'a secret ci.yaml names is missing (step Release, check the secrets ci.yaml names)' || '' }}
         shell: bash
@@ -918,7 +918,7 @@ jobs:
           ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD'] }}
           ANDROID_PLAY_UPLOAD_KEY_ALIAS: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_ALIAS || 'ANDROID_PLAY_UPLOAD_KEY_ALIAS'] }}
           ANDROID_PLAY_UPLOAD_KEY_PASSWORD: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_PLAY_UPLOAD_KEY_PASSWORD || 'ANDROID_PLAY_UPLOAD_KEY_PASSWORD'] }}
-          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || '-'] }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets[fromJSON(steps.ci_yaml.outputs.secrets || '{}').ANDROID_GOOGLE_SERVICES_JSON_BASE64 || 'ANDROID_GOOGLE_SERVICES_JSON_BASE64'] }}
         shell: bash
         run: |
           set -Eeuo pipefail

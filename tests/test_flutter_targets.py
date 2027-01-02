@@ -654,11 +654,10 @@ class FlutterTargetWorkflowTests(unittest.TestCase):
         env = next(s for s in document["jobs"]["pipeline"]["steps"]
                    if s.get("name") == "Release: prepare the Android upload keystore")["env"]
         declared = set(document.get("on", document.get(True))["workflow_call"]["secrets"])
-        google = "ANDROID_GOOGLE_SERVICES_JSON_BASE64"
         for name in (*(f"ANDROID_PLAY_UPLOAD_{n}" for n in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")),
-                     google):
+                     "ANDROID_GOOGLE_SERVICES_JSON_BASE64"):
             with self.subTest(secret=name):
-                self.assertEqual(evaluate(env[name], {}), "" if name == google else name)
+                self.assertEqual(evaluate(env[name], {}), name)
                 self.assertEqual(evaluate(env[name], {name: f"DIRECTUS_{name}"}), f"DIRECTUS_{name}")
                 # a mapped secret that is missing gets nothing (the step then fails), never another key
                 self.assertEqual(evaluate(env[name], {name: "NOT_THERE"}), "")
