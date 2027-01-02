@@ -47,7 +47,8 @@ jobs:
       - name: Run the helper and workflow tests
         run: python3 scripts/ci/run_tests.py discover -s tests -t . -v
 
-  # The shared Flutter drawing (Agent State NS-55.2) draws the example app of tests/fixtures with the real SDK.
+  # The shared Flutter drawing (Agent State NS-55.2) and the list of the code behind each screen (NS-59.2) run on the
+  # example apps of the tests with the real SDK.
   flutter-drawing:
     runs-on: ubuntu-latest
     steps:
@@ -67,7 +68,7 @@ jobs:
           echo "${RUNNER_TEMP}/flutter/bin" >> "${GITHUB_PATH}"
           "${RUNNER_TEMP}/flutter/bin/flutter" --version
 
-      - name: Draw the example app
+      - name: Draw the example app and list the code of its screens
         env:
           REQUIRE_FLUTTER: "1"
-        run: python3 scripts/ci/run_tests.py tests.test_flutter_engine -v
+        run: python3 scripts/ci/run_tests.py tests.test_flutter_engine tests.test_flutter_screen_code -v

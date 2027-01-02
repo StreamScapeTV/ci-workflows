@@ -1,0 +1,93 @@
+"""Which code each screen of a Flutter project uses (Agent State NS-59.2), with the real SDK:
+flutter/screen_code/list.py on the invented app of tests/fixtures/flutter_screen_code. Skipped without ``flutter``;
+REQUIRE_FLUTTER=1 fails instead."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+LIST = ROOT / "scripts/ci/flutter/screen_code/list.py"
+COMPARE = ROOT / "scripts/ci/screen_code.py"
+APP = ROOT / "tests/fixtures/flutter_screen_code"
+MISSING = not shutil.which("flutter") and not os.environ.get("REQUIRE_FLUTTER")
+SCREENS = ["/plants", "/tools", "/tools/[tool]", "/lists/pots", "/lists/hoses", "/garden"]
+
+
+@unittest.skipIf(MISSING, "no flutter on PATH")
+class ScreenCodeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.work = Path(temporary.name)
+        cls.app = cls.work / "app"
+        shutil.copytree(APP, cls.app, ignore=shutil.ignore_patterns(".dart_tool", "build", "pubspec.lock"))
+        (cls.app / ".gitignore").write_text(".dart_tool/\npubspec.lock\n")
+        (cls.work / "screens.json").write_text(json.dumps([{"route": route} for route in SCREENS]))
+        cls.git("init", "-q")
+        cls.commit("first")
+        cls.done, cls.first = cls.listed("first.json")
+
+    @classmethod
+    def git(cls, *arguments):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments], cwd=cls.app,
+                       check=True, capture_output=True)
+
+    @classmethod
+    def commit(cls, message):
+        cls.git("add", "-A")
+        cls.git("commit", "-qm", message)
+
+    @classmethod
+    def listed(cls, name):
+        out = cls.work / name
+        done = subprocess.run([sys.executable, str(LIST), str(out), "--routes", str(cls.work / "screens.json")],
+                              cwd=cls.app, capture_output=True, text=True, timeout=900)
+        if not out.is_file():
+            raise AssertionError(done.stdout + done.stderr)
+        return done, json.loads(out.read_text(encoding="utf-8"))
+
+    def names(self, route):
+        return {name.split("#")[1] for name in self.first["routes"][route]}
+
+    def test_each_screen_has_the_classes_and_functions_it_uses_of_the_projects_own_packages(self):
+        self.assertEqual(self.names("/plants"), {"PlantsPage", "Badge", "Panel", "heading", "Words.plants"})
+        self.assertEqual(self.names("/tools"), {"ToolsPage", "Panel", "heading", "Words.tools"})
+        # The page inside another one has its own page and what wraps it.
+        self.assertEqual(self.names("/tools/[tool]"), {"ToolPage", "ToolsPage", "Panel", "heading", "Words.tools"})
+        self.assertIn("parts/lib/parts.dart#heading", self.first["routes"]["/plants"])
+
+    def test_data_is_followed_only_as_the_screen_list_says_and_a_route_without_a_source_fails(self):
+        self.assertEqual(self.names("/lists/pots"), {"ListPage", "entries", "pots"})
+        self.assertEqual(self.done.returncode, 1, self.done.stderr)
+        failed = [line.split(": ")[0] for line in self.done.stdout.splitlines() if line.startswith("FAIL ")]
+        self.assertEqual(failed, ["FAIL /garden", "FAIL /lists/hoses"])
+
+    def test_z_a_change_selects_the_screens_that_use_it_and_removed_code_is_found_in_the_list_before(self):
+        pages = self.app / "lib/pages.dart"
+        text = pages.read_text()
+        start, end = text.index("class Badge"), text.index("class PlantsPage")
+        pages.write_text((text[:start] + text[end:]).replace(", Badge()", "")
+                         .replace("/// The tools.", "/// All tools."))
+        (self.app / "lib/lists/hoses.dart").write_text("const hoses = {'hoses': 'Black'};\n")
+        (self.app / "README.md").write_text("Notes\n")
+        self.commit("second")
+        self.listed("second.json")
+        done = subprocess.run([sys.executable, str(COMPARE), str(self.work / "first.json"),
+                               str(self.work / "second.json")], cwd=self.app, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout)
+        self.assertEqual(sorted(got["routes"]), ["/plants"])
+        self.assertIn("lib/pages.dart#Badge", got["routes"]["/plants"])
+        self.assertEqual(sorted(got["unused"]), ["README.md", "lib/lists/hoses.dart"])
+
+
+if __name__ == "__main__":
+    unittest.main()

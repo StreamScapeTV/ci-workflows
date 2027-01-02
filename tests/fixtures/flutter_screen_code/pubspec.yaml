@@ -1,0 +1,11 @@
+name: garden
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  parts:
+    path: parts
